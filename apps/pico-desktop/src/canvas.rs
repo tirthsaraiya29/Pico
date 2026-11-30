@@ -220,6 +220,79 @@ impl<'a> Canvas<'a> {
         }
     }
 
+    /// Draws a thin antialiased circular stroke in logical coordinates.
+    pub fn stroke_circle(
+        &mut self,
+        center_x: f32,
+        center_y: f32,
+        radius: f32,
+        color: Rgb,
+        thickness: f32,
+        alpha: f32,
+    ) {
+        let cx = self.sf(center_x);
+        let cy = self.sf(center_y);
+        let r = self.sf(radius).max(0.5);
+        let half_t = (self.sf(thickness) * 0.5).max(0.5);
+        let pad = (r + half_t + 1.0).ceil() as i32;
+        let x0 = (cx.round() as i32 - pad).max(0);
+        let y0 = (cy.round() as i32 - pad).max(0);
+        let x1 = (cx.round() as i32 + pad).min(self.width - 1);
+        let y1 = (cy.round() as i32 + pad).min(self.height - 1);
+        for py in y0..=y1 {
+            for px in x0..=x1 {
+                let dx = px as f32 + 0.5 - cx;
+                let dy = py as f32 + 0.5 - cy;
+                let distance = (dx * dx + dy * dy).sqrt();
+                let edge = (distance - r).abs();
+                if edge <= half_t + 0.75 {
+                    let coverage = ((half_t + 0.75 - edge) / 1.5).clamp(0.0, 1.0);
+                    self.blend_pixel(px, py, color, alpha * coverage);
+                }
+            }
+        }
+    }
+
+    /// Draws a clockwise circular progress arc without a GPU or animation library.
+    pub fn stroke_arc(
+        &mut self,
+        center_x: f32,
+        center_y: f32,
+        radius: f32,
+        progress: f32,
+        color: Rgb,
+        thickness: f32,
+        alpha: f32,
+    ) {
+        let cx = self.sf(center_x);
+        let cy = self.sf(center_y);
+        let r = self.sf(radius).max(0.5);
+        let half_t = (self.sf(thickness) * 0.5).max(0.5);
+        let pad = (r + half_t + 1.0).ceil() as i32;
+        let x0 = (cx.round() as i32 - pad).max(0);
+        let y0 = (cy.round() as i32 - pad).max(0);
+        let x1 = (cx.round() as i32 + pad).min(self.width - 1);
+        let y1 = (cy.round() as i32 + pad).min(self.height - 1);
+        let sweep = progress.clamp(0.0, 1.0) * std::f32::consts::TAU;
+        for py in y0..=y1 {
+            for px in x0..=x1 {
+                let dx = px as f32 + 0.5 - cx;
+                let dy = py as f32 + 0.5 - cy;
+                let distance = (dx * dx + dy * dy).sqrt();
+                let edge = (distance - r).abs();
+                if edge > half_t + 0.75 {
+                    continue;
+                }
+                let angle = (dy.atan2(dx) + std::f32::consts::FRAC_PI_2)
+                    .rem_euclid(std::f32::consts::TAU);
+                if angle <= sweep {
+                    let coverage = ((half_t + 0.75 - edge) / 1.5).clamp(0.0, 1.0);
+                    self.blend_pixel(px, py, color, alpha * coverage);
+                }
+            }
+        }
+    }
+
     pub fn stroke_rounded_rect(&mut self, rect: Rect, radius: f32, color: Rgb, thickness: f32) {
         let x0 = (self.s(rect.x) - 1).max(0);
         let y0 = (self.s(rect.y) - 1).max(0);
