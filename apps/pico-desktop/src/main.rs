@@ -727,11 +727,15 @@ impl CompanionApp {
         }
     }
 
-    fn trigger_wake_ui(&mut self, event_loop: &ActiveEventLoop, active_until_ms: u64) {
-        let now_ms = std::time::SystemTime::now()
+    fn now_epoch_ms() -> u64 {
+        std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_millis() as u64)
-            .unwrap_or(0);
+            .map(|duration| duration.as_millis() as u64)
+            .unwrap_or(0)
+    }
+
+    fn trigger_wake_ui(&mut self, event_loop: &ActiveEventLoop, active_until_ms: u64) {
+        let now_ms = Self::now_epoch_ms();
         let remaining_ms = active_until_ms.saturating_sub(now_ms);
         if remaining_ms == 0 {
             return;
@@ -859,6 +863,7 @@ impl CompanionApp {
                 .with_position(position)
                 .with_resizable(false)
                 .with_decorations(false)
+                .with_transparent(true)
                 .with_window_level(WindowLevel::AlwaysOnTop);
             let Ok(window) = event_loop.create_window(attrs) else {
                 continue;
@@ -900,7 +905,7 @@ impl CompanionApp {
         let w = size.width as i32;
         let h = size.height as i32;
         let mut canvas = Canvas::new(&mut buffer, w, h, 1.0);
-        canvas.clear(C_BG);
+        canvas.clear_transparent();
         let elapsed = self
             .wake_animation_started
             .map(|start| start.elapsed().as_secs_f32())
