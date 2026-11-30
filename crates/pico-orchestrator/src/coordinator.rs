@@ -26,6 +26,40 @@ use tracing::{info, warn};
 
 type ClarificationStore = Arc<Mutex<HashMap<SessionId, ClarificationState>>>;
 
+/// Returns the only supported runtime platform. Unknown targets fail closed.
+fn host_os_name() -> Result<&'static str> {
+    #[cfg(target_os = "windows")]
+    {
+        Ok("windows")
+    }
+    #[cfg(target_os = "linux")]
+    {
+        Ok("linux")
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+    {
+        Err(PicoError::Platform(
+            "Pico currently supports Windows and Linux only; refusing to initialize tools".into(),
+        ))
+    }
+}
+
+/// Validates platform-scoped tool names before decision-index ingestion.
+/// Universal/core tools are tagged with the current host, so the live index
+/// contains exactly one platform and can never retrieve a foreign OS catalog.
+fn tool_os_for_host<'a>(tool_name: &str, host_os: &'a str) -> Result<&'a str> {
+    if (tool_name.starts_with("windows.") && host_os != "windows")
+        || (tool_name.starts_with("linux.") && host_os != "linux")
+    {
+        return Err(PicoError::Platform(format!(
+            "Refusing to ingest foreign-platform tool '{}' on {}",
+            tool_name, host_os
+        )));
+    }
+    Ok(host_os)
+}
+
+
 pub struct PicoRuntime {
     config: PicoConfig,
     session_id: Arc<Mutex<SessionId>>,
@@ -45,6 +79,10 @@ pub struct PicoRuntime {
 impl PicoRuntime {
     /// Initializes the full Pico assistant runtime with all non-generative subsystems.
     pub fn new(config: PicoConfig) -> Result<Self> {
+        // Pico 1.0 supports Windows and Linux only. Refuse to start on unknown
+        // targets instead of silently treating them as Linux or loading a mixed catalog.
+        let host_os = host_os_name()?;
+
         let (event_tx, _) = broadcast::channel::<PicoEvent>(256);
 
         let sandbox = Arc::new(PathSandbox::new(
@@ -89,6 +127,10 @@ impl PicoRuntime {
             let tool_idx = decision.tool_index();
             let mut idx = tool_idx.write().unwrap();
             for tool in registry.all_tools() {
+                // The executable registry is the source of truth. Reject any foreign
+                // platform tool before it can enter the decision model, and tag every
+                // cross-platform core tool with this process's host OS (never "all").
+                let os = tool_os_for_host(tool.name(), host_os)?;
                 let parts: Vec<&str> = tool.name().split('.').collect();
                 let cat = if (tool.name().starts_with("windows.")
                     || tool.name().starts_with("linux."))
@@ -112,14 +154,6 @@ impl PicoRuntime {
                         n if n.contains("web") || n.contains("http") => "network",
                         _ => "utility",
                     }
-                };
-
-                let os = if tool.name().starts_with("windows.") {
-                    "windows"
-                } else if tool.name().starts_with("linux.") {
-                    "linux"
-                } else {
-                    "all"
                 };
 
                 idx.add_entry(ToolEntry {
@@ -837,5 +871,24 @@ fn split_compound_queries(input: &str) -> Vec<String> {
         parts
     } else {
         vec![input.trim().to_string()]
+    }
+}
+
+
+#[cfg(test)]
+mod host_platform_ingestion_tests {
+    use super::*;
+
+    #[test]
+    fn host_index_tags_every_tool_as_exactly_one_platform() {
+        assert_eq!(tool_os_for_host("set_master_volume", "windows").unwrap(), "windows");
+        assert_eq!(tool_os_for_host("windows.filesystem.list_directory", "windows").unwrap(), "windows");
+        assert_eq!(tool_os_for_host("linux.filesystem.list_directory", "linux").unwrap(), "linux");
+    }
+
+    #[test]
+    fn foreign_platform_tools_are_rejected_before_indexing() {
+        assert!(tool_os_for_host("linux.filesystem.list_directory", "windows").is_err());
+        assert!(tool_os_for_host("windows.filesystem.list_directory", "linux").is_err());
     }
 }
