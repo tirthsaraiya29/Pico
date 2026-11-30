@@ -6,7 +6,10 @@ use pico_core::traits::PermissionTier;
 use pico_security::PathSandbox;
 use pico_tools::catalog::linux::LINUX_CATEGORIES;
 use pico_tools::catalog::windows::WINDOWS_CATEGORIES;
-use pico_tools::catalog::{get_linux_catalog, get_linux_catalog_with_sandbox, get_windows_catalog, get_windows_catalog_with_sandbox};
+use pico_tools::catalog::{
+    get_linux_catalog, get_linux_catalog_with_sandbox, get_windows_catalog,
+    get_windows_catalog_with_sandbox,
+};
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
