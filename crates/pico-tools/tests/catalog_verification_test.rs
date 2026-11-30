@@ -6,7 +6,7 @@ use pico_core::traits::PermissionTier;
 use pico_security::PathSandbox;
 use pico_tools::catalog::linux::LINUX_CATEGORIES;
 use pico_tools::catalog::windows::WINDOWS_CATEGORIES;
-use pico_tools::catalog::{get_linux_catalog, get_massive_tool_catalog, get_windows_catalog};
+use pico_tools::catalog::{get_linux_catalog, get_linux_catalog_with_sandbox, get_windows_catalog, get_windows_catalog_with_sandbox};
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -46,9 +46,10 @@ fn extract_placeholders(template: &str) -> Vec<String> {
 
 #[test]
 fn test_all_curated_catalogue_entries_structure_and_uniqueness() {
-    let all_tools = get_massive_tool_catalog();
     let windows_tools = get_windows_catalog();
     let linux_tools = get_linux_catalog();
+    let mut all_tools = windows_tools.clone();
+    all_tools.extend(linux_tools.clone());
 
     assert_eq!(all_tools.len(), windows_tools.len() + linux_tools.len());
     assert!(windows_tools.len() >= 40);
@@ -267,7 +268,10 @@ async fn test_sandbox_and_injection_enforcement_across_catalogue() {
         vec![root],
         vec![PathBuf::from("C:\\Windows\\System32")],
     ));
-    let all_tools = pico_tools::catalog::get_massive_tool_catalog_with_sandbox(sandbox);
+    // Verification intentionally combines both catalogs to test the adapters;
+    // production registry construction uses the host-only catalog API.
+    let mut all_tools = get_windows_catalog_with_sandbox(sandbox.clone());
+    all_tools.extend(get_linux_catalog_with_sandbox(sandbox));
 
     let path_tools: Vec<_> = all_tools
         .iter()
