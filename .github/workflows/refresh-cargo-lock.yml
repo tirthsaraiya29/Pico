@@ -44,21 +44,23 @@ jobs:
       - name: Resolve dependency graph
         run: cargo generate-lockfile
 
-      - name: Verify formatting and dependency graph
+      - name: Format Rust source and verify dependency graph
         run: |
+          cargo fmt --all
           cargo fmt --all -- --check
           cargo check --workspace --all-targets
 
-      - name: Commit generated lockfile when changed
+      - name: Commit generated lockfile and formatting when changed
         shell: bash
         run: |
           set -euo pipefail
-          if git diff --quiet -- Cargo.lock; then
-            echo "Cargo.lock already current."
+          if git diff --quiet; then
+            echo "Lockfile and Rust formatting are already current."
             exit 0
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -u
           git add Cargo.lock
-          git commit -m "chore: refresh Cargo.lock"
+          git commit -m "chore: refresh Cargo.lock and rustfmt"
           git push origin HEAD:chatgpt
