@@ -992,8 +992,70 @@ impl CompanionApp {
         cv.stroke_rounded_rect(Rect::new(0, 0, log_w, log_h), 12.0, C_BORDER, 1.0);
 
         let fonts = &self.fonts;
+
+        if self.wake_ui_until.is_some_and(|until| Instant::now() < until) {
+            let started = self.wake_animation_started.unwrap_or_else(Instant::now);
+            let elapsed = started.elapsed().as_secs_f32();
+            match self.state.wake_ui_mode {
+                WakeUiMode::Nudge => {
+                    cv.clear(C_BG);
+                    let panel = Rect::new(8, 6, log_w - 16, log_h - 12);
+                    cv.fill_rounded_gradient(panel, 24.0, C_CARD, C_CARD_ALT, 0.98);
+                    cv.stroke_rounded_rect(panel, 24.0, C_ACCENT, 1.1);
+                    cv.fill_rounded_rect(Rect::new(20, 22, 3, log_h - 44), 1.5, C_ACCENT, 0.9);
+                    let pulse = 0.45 + 0.35 * (elapsed * 2.4).sin().abs();
+                    cv.stroke_circle(54.0, log_h as f32 / 2.0, 18.0, C_ACCENT, 2.0, pulse);
+                    cv.stroke_arc(
+                        54.0,
+                        log_h as f32 / 2.0,
+                        18.0,
+                        0.25 + 0.65 * pulse,
+                        C_GREEN,
+                        2.0,
+                        0.9,
+                    );
+                    cv.draw_text_clipped(fonts, "PICO", 84, 23, 140, 19.0, true, C_FG);
+                    cv.draw_text_clipped(fonts, "I'm listening", 84, 49, 190, 12.0, false, C_MUTED);
+                    let dismiss = Rect::new(log_w - 82, 33, 58, 30);
+                    cv.fill_rounded_rect(dismiss, 9.0, C_CARD_ALT, 1.0);
+                    cv.draw_text_clipped(fonts, "Close", dismiss.x + 12, dismiss.y + 8, 40, 11.0, false, C_FG);
+                    self.hit_boxes.push(HitBox {
+                        rect: dismiss,
+                        action: UiAction::DismissWakeUi,
+                        is_slider: false,
+                    });
+                }
+                WakeUiMode::Halo => {
+                    cv.clear(C_BG);
+                    let panel = Rect::new(6, 6, log_w - 12, log_h - 12);
+                    cv.fill_rounded_rect(panel, 28.0, C_CARD, 0.96);
+                    cv.stroke_rounded_rect(panel, 28.0, C_BORDER, 1.0);
+                    let cx = log_w as f32 / 2.0;
+                    let cy = 78.0;
+                    let pulse = 0.5 + 0.5 * (elapsed * 1.75).sin();
+                    cv.stroke_circle(cx, cy, 43.0 + pulse * 2.5, C_ACCENT, 1.5, 0.32 + pulse * 0.18);
+                    cv.stroke_circle(cx, cy, 36.0, C_CARD_ALT, 1.0, 0.95);
+                    cv.stroke_arc(cx, cy, 36.0, 0.28 + pulse * 0.48, C_ACCENT, 3.0, 0.95);
+                    cv.stroke_arc(cx, cy, 29.0, 0.35 + pulse * 0.2, C_GREEN, 1.8, 0.62);
+                    cv.draw_text_clipped(fonts, "PICO", (cx - 27.0) as i32, 71, 62, 13.0, true, C_FG);
+                    cv.draw_text_clipped(fonts, "LISTENING", 14, 137, log_w - 28, 10.5, true, C_MUTED);
+                    let dismiss = Rect::new(log_w - 62, 14, 42, 24);
+                    cv.fill_rounded_rect(dismiss, 8.0, C_CARD_ALT, 0.95);
+                    cv.draw_text_clipped(fonts, "End", dismiss.x + 9, dismiss.y + 6, 28, 10.0, false, C_FG);
+                    self.hit_boxes.push(HitBox {
+                        rect: dismiss,
+                        action: UiAction::DismissWakeUi,
+                        is_slider: false,
+                    });
+                }
+            }
+            drop(cv);
+            let _ = buffer.present();
+            return;
+        }
+
         // 1. Header Strip (y: 8..38)
-        let drag_rect = Rect::new(8, 6, log_w - 96, 30);
+        let drag_rect = Rect::new(8, 6, log_w - 126, 30);
         self.hit_boxes.push(HitBox {
             rect: drag_rect,
             action: UiAction::DragWindow,
@@ -1015,10 +1077,17 @@ impl CompanionApp {
             if daemon_up { C_GREEN } else { C_MUTED },
         );
 
+        let wake_mode_btn = Rect::new(log_w - 110, 10, 22, 22);
         let compact_btn = Rect::new(log_w - 84, 10, 22, 22);
         let hide_btn = Rect::new(log_w - 58, 10, 22, 22);
         let close_btn = Rect::new(log_w - 32, 10, 22, 22);
         for (idx, (r, lbl, col, act)) in [
+            (
+                wake_mode_btn,
+                if self.state.wake_ui_mode == WakeUiMode::Nudge { "N" } else { "H" },
+                C_ACCENT,
+                UiAction::CycleWakeUiMode,
+            ),
             (
                 compact_btn,
                 if self.state.compact_mode { "+" } else { "-" },
