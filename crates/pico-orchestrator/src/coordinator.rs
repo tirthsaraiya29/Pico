@@ -59,7 +59,6 @@ fn tool_os_for_host<'a>(tool_name: &str, host_os: &'a str) -> Result<&'a str> {
     Ok(host_os)
 }
 
-
 pub struct PicoRuntime {
     config: PicoConfig,
     session_id: Arc<Mutex<SessionId>>,
@@ -874,16 +873,24 @@ fn split_compound_queries(input: &str) -> Vec<String> {
     }
 }
 
-
 #[cfg(test)]
 mod host_platform_ingestion_tests {
     use super::*;
 
     #[test]
     fn host_index_tags_every_tool_as_exactly_one_platform() {
-        assert_eq!(tool_os_for_host("set_master_volume", "windows").unwrap(), "windows");
-        assert_eq!(tool_os_for_host("windows.filesystem.list_directory", "windows").unwrap(), "windows");
-        assert_eq!(tool_os_for_host("linux.filesystem.list_directory", "linux").unwrap(), "linux");
+        assert_eq!(
+            tool_os_for_host("set_master_volume", "windows").unwrap(),
+            "windows"
+        );
+        assert_eq!(
+            tool_os_for_host("windows.filesystem.list_directory", "windows").unwrap(),
+            "windows"
+        );
+        assert_eq!(
+            tool_os_for_host("linux.filesystem.list_directory", "linux").unwrap(),
+            "linux"
+        );
     }
 
     #[test]
