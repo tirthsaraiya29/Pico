@@ -201,10 +201,14 @@ pub struct WakeWordConfig {
 impl WakeWordConfig {
     pub fn validate(&self) -> Result<()> {
         if self.phrase.trim().is_empty() || self.phrase.len() > 64 {
-            return Err(PicoError::Config("wake_word.phrase must contain 1-64 characters".into()));
+            return Err(PicoError::Config(
+                "wake_word.phrase must contain 1-64 characters".into(),
+            ));
         }
         if !(0.05..=0.99).contains(&self.threshold) {
-            return Err(PicoError::Config("wake_word.threshold must be between 0.05 and 0.99".into()));
+            return Err(PicoError::Config(
+                "wake_word.threshold must be between 0.05 and 0.99".into(),
+            ));
         }
         if !(0.01..=0.95).contains(&self.averaged_threshold)
             || self.averaged_threshold >= self.threshold

@@ -298,8 +298,8 @@ impl<'a> Canvas<'a> {
                 if edge > half_t + 0.75 {
                     continue;
                 }
-                let angle = (dy.atan2(dx) + std::f32::consts::FRAC_PI_2)
-                    .rem_euclid(std::f32::consts::TAU);
+                let angle =
+                    (dy.atan2(dx) + std::f32::consts::FRAC_PI_2).rem_euclid(std::f32::consts::TAU);
                 if angle <= sweep {
                     let coverage = ((half_t + 0.75 - edge) / 1.5).clamp(0.0, 1.0);
                     self.blend_pixel(px, py, color, alpha * coverage);

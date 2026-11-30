@@ -279,9 +279,11 @@ impl VoicePipeline {
                             if let Some(hit) = spotter.process(&chunk) {
                                 let now = Self::now_epoch_ms();
                                 let active_until = now.saturating_add(wake_word_window_ms);
-                                let sequence = wake_word_event_sequence.fetch_add(1, Ordering::AcqRel) + 1;
+                                let sequence =
+                                    wake_word_event_sequence.fetch_add(1, Ordering::AcqRel) + 1;
                                 wake_word_active_until_ms.store(active_until, Ordering::Release);
-                                wake_word_last_score_bits.store(hit.score.to_bits(), Ordering::Relaxed);
+                                wake_word_last_score_bits
+                                    .store(hit.score.to_bits(), Ordering::Relaxed);
                                 info!(
                                     phrase = %hit.phrase,
                                     score = hit.score,
@@ -323,8 +325,7 @@ impl VoicePipeline {
                         duration_ms,
                     });
                     let wake_window_open = !wake_word_enabled
-                        || Self::now_epoch_ms()
-                            < wake_word_active_until_ms.load(Ordering::Acquire);
+                        || Self::now_epoch_ms() < wake_word_active_until_ms.load(Ordering::Acquire);
                     if wake_window_open {
                         if speech_tx.send(utterance_pcm).await.is_err() {
                             break;

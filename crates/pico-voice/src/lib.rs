@@ -1,11 +1,10 @@
 pub mod pipeline;
 pub mod stt;
 pub mod tts;
-pub mod wake_word;
 pub mod vad;
+pub mod wake_word;
 
 pub use pipeline::VoicePipeline;
-pub use wake_word::{strip_wake_phrase, WakeWordMatch, WakeWordSpotter};
 pub use stt::{PlatformSpeechRecognizer, SpeechNormalizer, WindowsSpeechRecognizer};
 pub use tts::{
     decode_wav_to_synthesized, encode_synthesized_to_wav, MockSpeechSynthesizer,
@@ -13,6 +12,7 @@ pub use tts::{
     SpeechPreprocessor, WindowsSpeechSynthesizer,
 };
 pub use vad::{VadProcessor, VadState};
+pub use wake_word::{strip_wake_phrase, WakeWordMatch, WakeWordSpotter};
 
 #[cfg(test)]
 mod tests {
