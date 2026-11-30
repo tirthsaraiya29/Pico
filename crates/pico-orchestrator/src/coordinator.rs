@@ -119,7 +119,7 @@ impl PicoRuntime {
         let confirmation_mgr = Arc::new(confirmation_mgr);
         policy.set_confirmation_provider(confirmation_mgr.clone());
 
-        let registry = Arc::new(build_default_registry(policy, sandbox, audit_logger));
+        let registry = Arc::new(build_default_registry(policy, sandbox, audit_logger)?);
         let decision = Arc::new(DecisionEngine::new(config.decision.clone()));
 
         {
