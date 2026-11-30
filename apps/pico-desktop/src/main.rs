@@ -270,6 +270,10 @@ impl CompanionApp {
             WIN_H_FULL as f32
         };
         let audio_state = PlatformAudio::get_state().ok();
+        // The companion stays out of the way until requested by the user or
+        // activated by the locally verified wake phrase.
+        let initially_visible = args.show || args.expanded || args.compact || args.benchmark_self;
+        visible_flag.store(initially_visible, Ordering::Release);
         Self {
             args,
             window: None,
@@ -291,7 +295,7 @@ impl CompanionApp {
             daemon_snapshot: None,
             ask_messages: Vec::new(),
             ask_busy: false,
-            visible: args.show || args.expanded || args.compact || args.benchmark_self,
+            visible: initially_visible,
             hovered_idx: None,
             dragging_slider: false,
             drag_hover_count: 0,
@@ -2592,19 +2596,32 @@ impl ApplicationHandler<CompanionEvent> for CompanionApp {
             let surface = context
                 .as_ref()
                 .and_then(|c| Surface::new(c, win_rc.clone()).ok());
+            win_rc.set_visible(self.visible);
             self.window = Some(win_rc.clone());
             self.context = context;
             self.surface = surface;
             if self.args.benchmark_self {
                 self.bench_started = Some(Instant::now());
             }
-            win_rc.request_redraw();
+            if self.visible {
+                win_rc.request_redraw();
+            }
         }
     }
 
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: CompanionEvent) {
         match event {
-            CompanionEvent::Wake => {}
+            CompanionEvent::Wake => {
+                self.visible = true;
+                self.visible_flag.store(true, Ordering::Release);
+                if let Some(window) = self.window.as_ref() {
+                    window.set_visible(true);
+                    window.focus_window();
+                    window.request_redraw();
+                }
+                let _ = self.daemon_tx.send(DaemonCommand::Refresh);
+                let _ = self.platform_tx.send(PlatformCommand::RefreshMedia);
+            }
             CompanionEvent::Tray(cmd) => match cmd {
                 TrayCommand::ToggleVisible => self.toggle_visible(),
                 TrayCommand::ToggleCompact => {
@@ -2686,6 +2703,14 @@ impl ApplicationHandler<CompanionEvent> for CompanionApp {
                 self.request_redraw();
             }
             CompanionEvent::DaemonSnapshotUpdated(snap) => {
+                if let Some(snapshot) = snap.as_ref() {
+                    if snapshot.wake_word_event_sequence > self.last_wake_sequence {
+                        self.last_wake_sequence = snapshot.wake_word_event_sequence;
+                        if snapshot.wake_word_active_until_ms > Self::now_epoch_ms() {
+                            self.trigger_wake_ui(event_loop, snapshot.wake_word_active_until_ms);
+                        }
+                    }
+                }
                 self.daemon_snapshot = snap;
                 self.request_redraw();
             }
@@ -2708,9 +2733,23 @@ impl ApplicationHandler<CompanionEvent> for CompanionApp {
     fn window_event(
         &mut self,
         event_loop: &ActiveEventLoop,
-        _window_id: WindowId,
+        window_id: WindowId,
         event: WindowEvent,
     ) {
+        let main_window_id = self.window.as_ref().map(|window| window.id());
+        if Some(window_id) != main_window_id {
+            if let Some(index) = self
+                .edge_halos
+                .iter()
+                .position(|overlay| overlay.window.id() == window_id)
+            {
+                if matches!(event, WindowEvent::RedrawRequested) {
+                    self.render_edge_halo(index);
+                }
+            }
+            return;
+        }
+
         match event {
             WindowEvent::CloseRequested => self.execute_action(UiAction::CloseOrHide, event_loop),
             WindowEvent::HoveredFile(_) => {
@@ -2899,6 +2938,20 @@ impl ApplicationHandler<CompanionEvent> for CompanionApp {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        if self.wake_ui_until.is_some_and(|until| Instant::now() >= until) {
+            self.dismiss_wake_ui(event_loop);
+        }
+        if self.wake_ui_until.is_some() {
+            self.request_redraw();
+            for overlay in &self.edge_halos {
+                overlay.window.request_redraw();
+            }
+            event_loop.set_control_flow(ControlFlow::WaitUntil(
+                Instant::now() + Duration::from_millis(33),
+            ));
+            return;
+        }
+
         if let Some(t0) = self.bench_started {
             if t0.elapsed() >= Duration::from_millis(2500) {
                 emit_self_benchmark_metrics();
@@ -3109,11 +3162,23 @@ fn spawn_background_workers(
             let _ = proxy.send_event(CompanionEvent::DaemonSnapshotUpdated(poll_refresh()));
 
             loop {
-                match daemon_rx.recv_timeout(Duration::from_secs(6)) {
-                    Ok(DaemonCommand::Refresh) | Err(mpsc::RecvTimeoutError::Timeout) => {
-                        let _ =
-                            proxy.send_event(CompanionEvent::DaemonSnapshotUpdated(poll_refresh()));
-                    }
+                // Keep the local wake activation latency low, while backing off
+                // when the daemon has no enrolled detector running.
+                let mut poll_interval = Duration::from_secs(6);
+                loop {
+                    match daemon_rx.recv_timeout(poll_interval) {
+                        Ok(DaemonCommand::Refresh) | Err(mpsc::RecvTimeoutError::Timeout) => {
+                            let snapshot = poll_refresh();
+                            poll_interval = if snapshot
+                                .as_ref()
+                                .is_some_and(|s| s.wake_word_enabled && s.wake_word_ready)
+                            {
+                                Duration::from_millis(300)
+                            } else {
+                                Duration::from_secs(6)
+                            };
+                            let _ = proxy.send_event(CompanionEvent::DaemonSnapshotUpdated(snapshot));
+                        }
                     Ok(DaemonCommand::SubmitPrompt(text)) => {
                         let tok = read_ipc_token(&token_path);
                         let res = send_ipc_request_sync(
@@ -3205,7 +3270,8 @@ fn spawn_background_workers(
                             });
                         }
                     }
-                    Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                        Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                    }
                 }
             }
         })
@@ -3431,7 +3497,7 @@ fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
         })
         .ok();
 
-    let visible_flag = Arc::new(AtomicBool::new(true));
+    let visible_flag = Arc::new(AtomicBool::new(false));
     let (daemon_tx, daemon_rx) = mpsc::channel();
     let (platform_tx, platform_rx) = mpsc::channel();
     if !args.benchmark_self {
