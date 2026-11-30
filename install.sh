@@ -93,27 +93,51 @@ for binary in pico-cli pico-desktop; do
     installed+=("$binary")
 done
 
-# Generate a launcher that owns the daemon lifetime and cleans it up on exit.
+# Install a per-user systemd unit. It starts on user login (not as root/system),
+# keeping microphone access inside the interactive user's audio session.
+UNIT_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+AUTOSTART_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/autostart"
+UNIT_FILE="$UNIT_DIR/pico-assistant.service"
+mkdir -p -- "$UNIT_DIR" "$AUTOSTART_DIR"
+
+cat > "$stage/pico-assistant.service" <<EOF
+[Unit]
+Description=Pico Local Assistant Runtime
+After=default.target
+
+[Service]
+Type=simple
+WorkingDirectory=$INSTALL_ROOT
+ExecStart=$INSTALL_ROOT/pico-cli --config $CONFIG_ROOT/pico.toml daemon
+Restart=on-failure
+RestartSec=2
+TimeoutStopSec=10
+KillMode=mixed
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+RestrictRealtime=true
+
+[Install]
+WantedBy=default.target
+EOF
+
 cat > "$stage/pico" <<EOF
 #!/usr/bin/env bash
 # Managed by Pico installer
 set -Eeuo pipefail
-INSTALL_ROOT=$(printf '%q' "$INSTALL_ROOT")
-CONFIG_FILE=$(printf '%q' "$CONFIG_ROOT/pico.toml")
-cd -- "\$INSTALL_ROOT"
-"\$INSTALL_ROOT/pico-cli" --config "\$CONFIG_FILE" daemon &
-daemon_pid=\$!
-cleanup() {
-    kill -TERM "\$daemon_pid" 2>/dev/null || true
-    wait "\$daemon_pid" 2>/dev/null || true
-}
-trap cleanup EXIT INT TERM
-sleep 1
-kill -0 "\$daemon_pid" 2>/dev/null || {
-    echo "Pico daemon failed to start; run pico-cli --config \"\$CONFIG_FILE\" doctor." >&2
+if command -v systemctl >/dev/null 2>&1; then
+    systemctl --user start pico-assistant.service
+else
+    echo "systemctl is unavailable; start the pico-assistant user service manually." >&2
     exit 1
-}
-"\$INSTALL_ROOT/pico-desktop"
+fi
+exec $(printf '%q' "$INSTALL_ROOT/pico-desktop") "\$@"
 EOF
 chmod 0755 "$stage/pico"
 tmp_launcher="$(mktemp "$BIN_ROOT/.pico.XXXXXX")"
@@ -121,12 +145,29 @@ install -m 0755 -- "$stage/pico" "$tmp_launcher"
 mv -f -- "$tmp_launcher" "$launcher_path"
 tmp_launcher=""
 
+install -m 0644 -- "$stage/pico-assistant.service" "$UNIT_FILE"
 for binary in pico-cli pico-desktop; do
     ln -sfn -- "$INSTALL_ROOT/$binary" "$BIN_ROOT/$binary"
 done
 
+cat > "$AUTOSTART_DIR/pico.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Name=Pico Companion
+Comment=Local voice and desktop companion
+Exec=$BIN_ROOT/pico
+Terminal=false
+X-GNOME-Autostart-enabled=true
+Categories=Utility;
+EOF
+
+systemctl --user daemon-reload
+systemctl --user enable --now pico-assistant.service
+
 printf '\nPico installed to: %s\n' "$INSTALL_ROOT"
 printf 'Configuration: %s/pico.toml\n' "$CONFIG_ROOT"
-printf 'Launch the companion with: %s/pico\n' "$BIN_ROOT"
+printf 'Per-user runtime service: pico-assistant.service (enabled at login)\n'
+printf 'Desktop companion autostart: %s/pico.desktop\n' "$AUTOSTART_DIR"
+printf 'Launch manually with: %s/pico\n' "$BIN_ROOT"
 printf 'Ensure %s is on PATH if you want to launch it by name.\n' "$BIN_ROOT"
 printf 'File access remains restricted to configured allowed_directories.\n'
