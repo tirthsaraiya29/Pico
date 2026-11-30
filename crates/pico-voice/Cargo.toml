@@ -20,3 +20,5 @@ regex = { workspace = true }
 
 # RustPotter reference matching keeps the wake path local and avoids model downloads.
 rustpotter = { version = "=3.0.2", default-features = false } # stable local wake-reference detector
+# Candle 0.2 is coupled to rand 0.8; pin half before 2.5 to keep its optional rand_distr bridge compatible.
+half = { version = "=2.4.2", features = ["rand_distr"] }
