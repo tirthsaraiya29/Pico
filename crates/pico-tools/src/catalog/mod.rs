@@ -19,18 +19,19 @@ use pico_core::traits::Tool;
 use pico_security::PathSandbox;
 use std::sync::Arc;
 
-/// Returns all curated Windows and Linux catalog tools with a default sandbox.
+/// Returns the curated catalog for the current host OS with a default sandbox.
+///
+/// Despite the historical function name, this API never returns a mixed
+/// Windows/Linux catalog. Use the explicit per-OS catalog functions only in
+/// catalog verification tests; production callers must use this host-scoped API.
 pub fn get_massive_tool_catalog() -> Vec<Arc<dyn Tool>> {
     let root = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
-    get_massive_tool_catalog_with_sandbox(Arc::new(PathSandbox::new(vec![root], vec![])))
+    get_host_os_catalog_with_sandbox(Arc::new(PathSandbox::new(vec![root], vec![])))
 }
 
-/// Returns all curated Windows and Linux catalog tools initialized with a shared PathSandbox.
+/// Returns only the current host OS catalog initialized with a shared PathSandbox.
 pub fn get_massive_tool_catalog_with_sandbox(sandbox: Arc<PathSandbox>) -> Vec<Arc<dyn Tool>> {
-    let mut catalog = Vec::with_capacity(128);
-    catalog.extend(get_windows_catalog_with_sandbox(sandbox.clone()));
-    catalog.extend(get_linux_catalog_with_sandbox(sandbox));
-    catalog
+    get_host_os_catalog_with_sandbox(sandbox)
 }
 
 /// Returns only verified catalog tools applicable to the running host operating system.
