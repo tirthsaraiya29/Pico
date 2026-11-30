@@ -24,6 +24,20 @@ pub struct DaemonSnapshot {
     pub pending_confirmation: Option<PendingConfirmationView>,
     pub pending_clarification: Option<ClarificationView>,
     pub last_reply: Option<String>,
+    #[serde(default)]
+    pub wake_word_enabled: bool,
+    #[serde(default)]
+    pub wake_word_ready: bool,
+    #[serde(default)]
+    pub wake_word_phrase: String,
+    #[serde(default)]
+    pub wake_word_event_sequence: u64,
+    #[serde(default)]
+    pub wake_word_active_until_ms: u64,
+    #[serde(default)]
+    pub wake_word_last_score: f32,
+    #[serde(default)]
+    pub wake_word_error: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
