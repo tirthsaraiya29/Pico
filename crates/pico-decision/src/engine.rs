@@ -146,11 +146,12 @@ impl DecisionEngine {
         }
 
         // Step 2: Retrieve candidate actions from compact ToolIndex (honoring config.max_candidates)
-        let target_os = if cfg!(target_os = "windows") {
-            "windows"
-        } else {
-            "linux"
-        };
+        #[cfg(target_os = "windows")]
+        let target_os = "windows";
+        #[cfg(target_os = "linux")]
+        let target_os = "linux";
+        #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+        let target_os = "unsupported";
         let max_cands = {
             let cfg = self.config.read().unwrap();
             cfg.max_candidates.max(1)
