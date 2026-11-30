@@ -27,7 +27,7 @@ pub use system_tools::{
 };
 pub use utility_tools::{CalculatorTool, ClipboardTool, FetchWebContentTool, ManageTimerTool};
 
-use pico_core::error::{PicoError, Result};
+use pico_core::error::Result;
 use pico_security::{AuditLogger, PathSandbox, SecurityPolicy};
 use std::sync::Arc;
 
@@ -39,53 +39,57 @@ pub fn build_default_registry(
     audit_logger: Option<Arc<AuditLogger>>,
 ) -> Result<ToolRegistry> {
     #[cfg(not(any(target_os = "windows", target_os = "linux")))]
-    return Err(PicoError::Platform(
-        "Pico tool registry supports Windows and Linux only".into(),
-    ));
+    {
+        let _ = (security_policy, sandbox, audit_logger);
+        return Err(pico_core::error::PicoError::Platform(
+            "Pico tool registry supports Windows and Linux only".into(),
+        ));
+    }
 
     #[cfg(any(target_os = "windows", target_os = "linux"))]
-    let mut reg = ToolRegistry::new(security_policy, audit_logger);
+    {
+        let mut reg = ToolRegistry::new(security_policy, audit_logger);
 
-    // System & Application Lifecycle
-    reg.register(Arc::new(GetSystemInfoTool));
-    reg.register(Arc::new(ListProcessesTool));
-    reg.register(Arc::new(KillProcessTool));
-    reg.register(Arc::new(OpenApplicationTool));
-    reg.register(Arc::new(CloseApplicationTool));
+        // System & Application Lifecycle
+        reg.register(Arc::new(GetSystemInfoTool));
+        reg.register(Arc::new(ListProcessesTool));
+        reg.register(Arc::new(KillProcessTool));
+        reg.register(Arc::new(OpenApplicationTool));
+        reg.register(Arc::new(CloseApplicationTool));
 
-    // Native Audio & Display Controls
-    reg.register(Arc::new(GetMasterVolumeTool));
-    reg.register(Arc::new(SetMasterVolumeTool));
-    reg.register(Arc::new(MuteAudioTool));
-    reg.register(Arc::new(GetBrightnessTool));
-    reg.register(Arc::new(SetBrightnessTool));
+        // Native Audio & Display Controls
+        reg.register(Arc::new(GetMasterVolumeTool));
+        reg.register(Arc::new(SetMasterVolumeTool));
+        reg.register(Arc::new(MuteAudioTool));
+        reg.register(Arc::new(GetBrightnessTool));
+        reg.register(Arc::new(SetBrightnessTool));
 
-    // Power Tools
-    reg.register(Arc::new(LockScreenTool));
-    reg.register(Arc::new(SleepSystemTool));
+        // Power Tools
+        reg.register(Arc::new(LockScreenTool));
+        reg.register(Arc::new(SleepSystemTool));
 
-    // Network Tools
-    reg.register(Arc::new(PingHostTool));
+        // Network Tools
+        reg.register(Arc::new(PingHostTool));
 
-    // Sandboxed Filesystem Tools
-    reg.register(Arc::new(ReadFileTool::new(sandbox.clone())));
-    reg.register(Arc::new(WriteFileTool::new(sandbox.clone())));
-    reg.register(Arc::new(SearchFilesTool::new(sandbox.clone())));
+        // Sandboxed Filesystem Tools
+        reg.register(Arc::new(ReadFileTool::new(sandbox.clone())));
+        reg.register(Arc::new(WriteFileTool::new(sandbox.clone())));
+        reg.register(Arc::new(SearchFilesTool::new(sandbox.clone())));
 
-    // Shell Tool (ConfirmationRequired)
-    reg.register(Arc::new(ExecuteShellCommandTool));
+        // Shell Tool (ConfirmationRequired)
+        reg.register(Arc::new(ExecuteShellCommandTool));
 
-    // Utility Tools
-    reg.register(Arc::new(CalculatorTool));
-    reg.register(Arc::new(ManageTimerTool::default()));
-    reg.register(Arc::new(ClipboardTool));
-    reg.register(Arc::new(FetchWebContentTool::new()));
+        // Utility Tools
+        reg.register(Arc::new(CalculatorTool));
+        reg.register(Arc::new(ManageTimerTool::default()));
+        reg.register(Arc::new(ClipboardTool));
+        reg.register(Arc::new(FetchWebContentTool::new()));
 
-    // Register verified host-OS-specific catalog actions (avoids polluting retrieval with foreign OS tools)
-    reg.register_batch(catalog::get_host_os_catalog_with_sandbox(sandbox));
+        // Register only the host-OS-specific catalog; foreign tools never enter the registry.
+        reg.register_batch(catalog::get_host_os_catalog_with_sandbox(sandbox));
 
-    #[cfg(any(target_os = "windows", target_os = "linux"))]
-    Ok(reg)
+        Ok(reg)
+    }
 }
 
 #[cfg(test)]
