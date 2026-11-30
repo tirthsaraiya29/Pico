@@ -11,16 +11,11 @@ pub enum ActiveTab {
     Ask,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum WakeUiMode {
+    #[default]
     Nudge,
     Halo,
-}
-
-impl Default for WakeUiMode {
-    fn default() -> Self {
-        Self::Nudge
-    }
 }
 
 impl WakeUiMode {
