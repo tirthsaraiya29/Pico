@@ -23,6 +23,8 @@ trap cleanup EXIT
 [[ -f "$ROOT/Cargo.toml" ]] || fail "Run this installer from the Pico source checkout."
 command -v cargo >/dev/null 2>&1 || fail "Rust/Cargo is required. Install the stable toolchain from https://rustup.rs/."
 command -v rustc >/dev/null 2>&1 || fail "rustc was not found on PATH."
+command -v systemctl >/dev/null 2>&1 || fail "systemd is required for the per-user startup service."
+systemctl --user show-environment >/dev/null 2>&1 || fail "No active systemd user session was found. Run the installer from your logged-in desktop session."
 command -v pkg-config >/dev/null 2>&1 || fail "pkg-config is required to detect ALSA development files."
 pkg-config --exists alsa || fail "ALSA development files are missing. Install libasound2-dev (Debian/Ubuntu) or alsa-lib-devel (Fedora)."
 
@@ -100,6 +102,13 @@ AUTOSTART_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/autostart"
 UNIT_FILE="$UNIT_DIR/pico-assistant.service"
 mkdir -p -- "$UNIT_DIR" "$AUTOSTART_DIR"
 
+systemd_quote() {
+    local value="$1"
+    value="${value//\\/\\\\}"
+    value="${value//\"/\\\"}"
+    printf '"%s"' "$value"
+}
+
 cat > "$stage/pico-assistant.service" <<EOF
 [Unit]
 Description=Pico Local Assistant Runtime
@@ -107,8 +116,8 @@ After=default.target
 
 [Service]
 Type=simple
-WorkingDirectory=$INSTALL_ROOT
-ExecStart=$INSTALL_ROOT/pico-cli --config $CONFIG_ROOT/pico.toml daemon
+WorkingDirectory=$(systemd_quote "$INSTALL_ROOT")
+ExecStart=$(systemd_quote "$INSTALL_ROOT/pico-cli") --config $(systemd_quote "$CONFIG_ROOT/pico.toml") daemon
 Restart=on-failure
 RestartSec=2
 TimeoutStopSec=10
@@ -146,6 +155,7 @@ mv -f -- "$tmp_launcher" "$launcher_path"
 tmp_launcher=""
 
 install -m 0644 -- "$stage/pico-assistant.service" "$UNIT_FILE"
+install -m 0755 -- "$ROOT/uninstall.sh" "$INSTALL_ROOT/uninstall.sh"
 for binary in pico-cli pico-desktop; do
     ln -sfn -- "$INSTALL_ROOT/$binary" "$BIN_ROOT/$binary"
 done
@@ -155,7 +165,7 @@ cat > "$AUTOSTART_DIR/pico.desktop" <<EOF
 Type=Application
 Name=Pico Companion
 Comment=Local voice and desktop companion
-Exec=$BIN_ROOT/pico
+Exec="$(systemd_quote "$BIN_ROOT/pico")"
 Terminal=false
 X-GNOME-Autostart-enabled=true
 Categories=Utility;
@@ -169,5 +179,6 @@ printf 'Configuration: %s/pico.toml\n' "$CONFIG_ROOT"
 printf 'Per-user runtime service: pico-assistant.service (enabled at login)\n'
 printf 'Desktop companion autostart: %s/pico.desktop\n' "$AUTOSTART_DIR"
 printf 'Launch manually with: %s/pico\n' "$BIN_ROOT"
+printf 'Uninstall with: %s/uninstall.sh [--purge-data]\n' "$INSTALL_ROOT"
 printf 'Ensure %s is on PATH if you want to launch it by name.\n' "$BIN_ROOT"
 printf 'File access remains restricted to configured allowed_directories.\n'
