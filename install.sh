@@ -106,6 +106,7 @@ systemd_quote() {
     local value="$1"
     value="${value//\\/\\\\}"
     value="${value//\"/\\\"}"
+    value="${value//%/%%}"
     printf '"%s"' "$value"
 }
 
@@ -123,7 +124,6 @@ RestartSec=2
 TimeoutStopSec=10
 KillMode=mixed
 NoNewPrivileges=true
-PrivateTmp=true
 ProtectSystem=full
 ProtectKernelTunables=true
 ProtectKernelModules=true
