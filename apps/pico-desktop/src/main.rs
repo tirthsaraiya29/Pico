@@ -20,7 +20,7 @@ use pico_platform::{
     PlatformClipboard, PlatformMedia, PlatformSysInfo, SystemStats,
 };
 use softbuffer::{Context, Surface};
-use state::{ActiveTab, CompanionState, PomodoroPhase};
+use state::{ActiveTab, CompanionState, PomodoroPhase, WakeUiMode};
 use std::num::NonZeroU32;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -63,6 +63,9 @@ struct Args {
     /// Measure actual idle RSS/CPU over 2.5 seconds and exit with JSON metrics
     #[arg(long)]
     benchmark_self: bool,
+    /// Start with the companion window visible instead of waiting for wake activation
+    #[arg(long)]
+    show: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -141,6 +144,8 @@ enum UiAction {
     ToggleDaemonMute,
     InterruptDaemonSpeech,
     ClearAskHistory,
+    CycleWakeUiMode,
+    DismissWakeUi,
 }
 
 struct HitBox {
@@ -176,6 +181,21 @@ enum DaemonCommand {
     RespondConfirmation(String, bool),
     SetVoicePaused(bool),
     InterruptSpeech,
+}
+
+#[derive(Clone, Copy)]
+enum HaloEdge {
+    Top,
+    Bottom,
+    Left,
+    Right,
+}
+
+struct EdgeOverlay {
+    window: Rc<Window>,
+    _context: Context<Rc<Window>>,
+    surface: Surface<Rc<Window>, Rc<Window>>,
+    edge: HaloEdge,
 }
 
 struct CompanionApp {
@@ -220,6 +240,13 @@ struct CompanionApp {
     platform_tx: mpsc::Sender<PlatformCommand>,
     tray_handle: Option<TrayHandle>,
     bench_started: Option<Instant>,
+    wake_ui_until: Option<Instant>,
+    wake_animation_started: Option<Instant>,
+    last_wake_sequence: u64,
+    wake_saved_visible: bool,
+    wake_saved_position: Option<PhysicalPosition<i32>>,
+    wake_saved_size: Option<LogicalSize<f64>>,
+    edge_halos: Vec<EdgeOverlay>,
 }
 
 impl CompanionApp {
@@ -264,7 +291,7 @@ impl CompanionApp {
             daemon_snapshot: None,
             ask_messages: Vec::new(),
             ask_busy: false,
-            visible: true,
+            visible: args.show || args.expanded || args.compact || args.benchmark_self,
             hovered_idx: None,
             dragging_slider: false,
             drag_hover_count: 0,
@@ -291,6 +318,13 @@ impl CompanionApp {
             platform_tx,
             tray_handle,
             bench_started: None,
+            wake_ui_until: None,
+            wake_animation_started: None,
+            last_wake_sequence: 0,
+            wake_saved_visible: false,
+            wake_saved_position: None,
+            wake_saved_size: None,
+            edge_halos: Vec::new(),
         }
     }
 
@@ -676,6 +710,15 @@ impl CompanionApp {
             UiAction::ClearAskHistory => {
                 self.ask_messages.clear();
                 self.request_redraw();
+            }
+            UiAction::CycleWakeUiMode => {
+                self.state.wake_ui_mode = self.state.wake_ui_mode.next();
+                self.save_state();
+                self.set_toast(format!("Wake display: {}", self.state.wake_ui_mode.label()));
+                self.request_redraw();
+            }
+            UiAction::DismissWakeUi => {
+                self.dismiss_wake_ui(event_loop);
             }
         }
     }
