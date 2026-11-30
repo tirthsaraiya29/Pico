@@ -27,16 +27,23 @@ pub use system_tools::{
 };
 pub use utility_tools::{CalculatorTool, ClipboardTool, FetchWebContentTool, ManageTimerTool};
 
+use pico_core::error::{PicoError, Result};
 use pico_security::{AuditLogger, PathSandbox, SecurityPolicy};
 use std::sync::Arc;
 
-/// Builds the default tool registry populated with universal built-in tools
-/// plus only verified catalog tools targeting the current host OS.
+/// Builds the default tool registry for the current supported host OS.
+/// Unsupported operating systems are rejected instead of receiving a partial registry.
 pub fn build_default_registry(
     security_policy: SecurityPolicy,
     sandbox: Arc<PathSandbox>,
     audit_logger: Option<Arc<AuditLogger>>,
-) -> ToolRegistry {
+) -> Result<ToolRegistry> {
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+    return Err(PicoError::Platform(
+        "Pico tool registry supports Windows and Linux only".into(),
+    ));
+
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
     let mut reg = ToolRegistry::new(security_policy, audit_logger);
 
     // System & Application Lifecycle
@@ -77,7 +84,8 @@ pub fn build_default_registry(
     // Register verified host-OS-specific catalog actions (avoids polluting retrieval with foreign OS tools)
     reg.register_batch(catalog::get_host_os_catalog_with_sandbox(sandbox));
 
-    reg
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    Ok(reg)
 }
 
 #[cfg(test)]
@@ -108,7 +116,7 @@ mod tests {
     async fn test_registry_tool_definitions_host_os_filtered() {
         let sandbox = Arc::new(PathSandbox::new(vec![PathBuf::from(".")], vec![]));
         let policy = SecurityPolicy::new(false, false);
-        let reg = build_default_registry(policy, sandbox, None);
+        let reg = build_default_registry(policy, sandbox, None).expect("supported host registry");
 
         let defs = reg.get_tool_definitions();
         assert!(defs.len() >= 20);
