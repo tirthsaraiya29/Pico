@@ -18,4 +18,5 @@ chrono = { workspace = true }
 uuid = { workspace = true }
 regex = { workspace = true }
 
+# RustPotter reference matching keeps the wake path local and avoids model downloads.
 rustpotter = { version = "=3.0.2", default-features = false } # stable local wake-reference detector
