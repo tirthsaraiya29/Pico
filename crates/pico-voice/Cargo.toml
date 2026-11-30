@@ -17,3 +17,5 @@ hound = { workspace = true }
 chrono = { workspace = true }
 uuid = { workspace = true }
 regex = { workspace = true }
+
+rustpotter = "=0.7.1"
