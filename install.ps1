@@ -4,6 +4,7 @@ param(
 )
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
+if ($env:OS -ne "Windows_NT") { throw "This installer supports Windows only." }
 $repoRoot = $PSScriptRoot
 if (-not (Test-Path -LiteralPath (Join-Path $repoRoot "Cargo.toml") -PathType Leaf)) { throw "Run this installer from the Pico source checkout." }
 if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) { throw "Rust/Cargo is required. Install the stable Rust toolchain first: https://rustup.rs/" }
