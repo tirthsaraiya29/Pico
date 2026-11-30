@@ -1,6 +1,7 @@
 use crate::stt::PlatformSpeechRecognizer;
 use crate::tts::{PlatformSpeechSynthesizer, SpeechPreprocessor};
 use crate::vad::{VadProcessor, VadState};
+use crate::wake_word::{strip_wake_phrase, WakeWordSpotter};
 use chrono::Utc;
 use pico_audio::{AudioCapture, AudioPlayback, PlaybackHandle};
 use pico_core::config::VoiceConfig;
@@ -8,7 +9,7 @@ use pico_core::error::{PicoError, Result};
 use pico_core::events::PicoEvent;
 use pico_core::session::SessionId;
 use pico_core::traits::{SpeechRecognizer, SpeechSynthesizer, VoiceInfo};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::{broadcast, mpsc, Notify};
@@ -26,7 +27,14 @@ pub struct VoicePipeline {
     speak_cancelled: Arc<AtomicBool>,
     shutdown_flag: Arc<AtomicBool>,
     shutdown_notify: Arc<Notify>,
-    echo_guard_until_ms: Arc<std::sync::atomic::AtomicU64>,
+    echo_guard_until_ms: Arc<AtomicU64>,
+    wake_word_spotter: Arc<std::sync::Mutex<Option<WakeWordSpotter>>>,
+    wake_word_enabled: bool,
+    wake_word_ready: bool,
+    wake_word_model_error: Option<String>,
+    wake_word_active_until_ms: Arc<AtomicU64>,
+    wake_word_event_sequence: Arc<AtomicU64>,
+    wake_word_last_score_bits: Arc<AtomicU32>,
 }
 
 impl VoicePipeline {
@@ -65,6 +73,29 @@ impl VoicePipeline {
         let playback_handle = playback_engine.handle();
         let synthesizer = Arc::new(PlatformSpeechSynthesizer::from_config(&config));
         let recognizer = Arc::new(PlatformSpeechRecognizer::from_config(&config));
+        let wake_word_enabled = config.wake_word.enabled;
+        let (wake_word_spotter, wake_word_model_error) = if wake_word_enabled {
+            match WakeWordSpotter::load(&config.wake_word) {
+                Ok(spotter) => (Some(spotter), None),
+                Err(error) => {
+                    warn!(error = %error, "Wake-word model unavailable; speech transcription remains gated");
+                    (None, Some(error.to_string()))
+                }
+            }
+        } else {
+            (None, None)
+        };
+        let wake_word_ready = wake_word_spotter.is_some();
+
+        if wake_word_enabled {
+            let model_path = WakeWordSpotter::model_path(&config.wake_word);
+            let _ = event_tx.send(PicoEvent::WakeWordStatus {
+                ready: wake_word_ready,
+                phrase: config.wake_word.phrase.clone(),
+                model_path: model_path.display().to_string(),
+                error: wake_word_model_error.clone(),
+            });
+        }
 
         Self {
             config,
@@ -76,7 +107,14 @@ impl VoicePipeline {
             speak_cancelled: Arc::new(AtomicBool::new(false)),
             shutdown_flag: Arc::new(AtomicBool::new(false)),
             shutdown_notify: Arc::new(Notify::new()),
-            echo_guard_until_ms: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            echo_guard_until_ms: Arc::new(AtomicU64::new(0)),
+            wake_word_spotter: Arc::new(std::sync::Mutex::new(wake_word_spotter)),
+            wake_word_enabled,
+            wake_word_ready,
+            wake_word_model_error,
+            wake_word_active_until_ms: Arc::new(AtomicU64::new(0)),
+            wake_word_event_sequence: Arc::new(AtomicU64::new(0)),
+            wake_word_last_score_bits: Arc::new(AtomicU32::new(0.0f32.to_bits())),
         }
     }
 
@@ -105,6 +143,8 @@ impl VoicePipeline {
         let event_tx = self.event_tx.clone();
         let shutdown_flag = Arc::clone(&self.shutdown_flag);
         let shutdown_notify = Arc::clone(&self.shutdown_notify);
+        let wake_word_enabled = self.wake_word_enabled;
+        let wake_word_phrase = self.config.wake_word.phrase.clone();
 
         tokio::spawn(async move {
             loop {
@@ -121,14 +161,19 @@ impl VoicePipeline {
                 let t0 = Instant::now();
                 match recognizer.transcribe(&utterance_pcm).await {
                     Ok(text) => {
-                        let clean = text.trim();
+                        let recognized = text.trim();
+                        let clean = if wake_word_enabled {
+                            strip_wake_phrase(recognized, &wake_word_phrase)
+                        } else {
+                            recognized.to_string()
+                        };
                         if !clean.is_empty() {
                             let _ = event_tx.send(PicoEvent::TranscriptionFinalized {
                                 session_id,
-                                text: clean.to_string(),
+                                text: clean.clone(),
                                 latency_ms: t0.elapsed().as_millis() as u64,
                             });
-                            if speech_tx.send(clean.to_string()).await.is_err() {
+                            if speech_tx.send(clean).await.is_err() {
                                 break;
                             }
                         }
@@ -172,6 +217,13 @@ impl VoicePipeline {
         let event_tx = self.event_tx.clone();
         let shutdown_flag = Arc::clone(&self.shutdown_flag);
         let shutdown_notify = Arc::clone(&self.shutdown_notify);
+        let wake_word_enabled = self.wake_word_enabled;
+        let wake_word_phrase = self.config.wake_word.phrase.clone();
+        let wake_word_window_ms = self.config.wake_word.activation_window_seconds * 1000;
+        let wake_word_spotter = Arc::clone(&self.wake_word_spotter);
+        let wake_word_active_until_ms = Arc::clone(&self.wake_word_active_until_ms);
+        let wake_word_event_sequence = Arc::clone(&self.wake_word_event_sequence);
+        let wake_word_last_score_bits = Arc::clone(&self.wake_word_last_score_bits);
 
         tokio::spawn(async move {
             let mut speech_started_at: Option<Instant> = None;
@@ -218,6 +270,36 @@ impl VoicePipeline {
                     barge_in_frames = 0;
                 }
 
+                // Wake spotting runs on the existing 16 kHz worker path. The detector's
+                // internal VAD rejects silence before feature comparison, and we skip
+                // detection entirely during playback/echo-tail windows.
+                if wake_word_enabled && !playing && !in_echo_tail {
+                    if let Ok(mut guard) = wake_word_spotter.lock() {
+                        if let Some(spotter) = guard.as_mut() {
+                            if let Some(hit) = spotter.process(&chunk) {
+                                let now = Self::now_epoch_ms();
+                                let active_until = now.saturating_add(wake_word_window_ms);
+                                let sequence = wake_word_event_sequence.fetch_add(1, Ordering::AcqRel) + 1;
+                                wake_word_active_until_ms.store(active_until, Ordering::Release);
+                                wake_word_last_score_bits.store(hit.score.to_bits(), Ordering::Relaxed);
+                                info!(
+                                    phrase = %hit.phrase,
+                                    score = hit.score,
+                                    sequence,
+                                    "Local wake phrase detected"
+                                );
+                                let _ = event_tx.send(PicoEvent::WakeWordDetected {
+                                    session_id,
+                                    phrase: hit.phrase,
+                                    score: hit.score,
+                                    active_until_ms: active_until,
+                                    sequence,
+                                });
+                            }
+                        }
+                    }
+                }
+
                 let prev_state = vad.current_state();
                 let completed_utterance = vad.process_chunk(&chunk);
                 let new_state = vad.current_state();
@@ -240,8 +322,18 @@ impl VoicePipeline {
                         timestamp: Utc::now(),
                         duration_ms,
                     });
-                    if speech_tx.send(utterance_pcm).await.is_err() {
-                        break;
+                    let wake_window_open = !wake_word_enabled
+                        || Self::now_epoch_ms()
+                            < wake_word_active_until_ms.load(Ordering::Acquire);
+                    if wake_window_open {
+                        if speech_tx.send(utterance_pcm).await.is_err() {
+                            break;
+                        }
+                    } else {
+                        debug!(
+                            phrase = %wake_word_phrase,
+                            "Discarded speech before local wake phrase activation"
+                        );
                     }
                 }
             }
@@ -433,6 +525,34 @@ impl VoicePipeline {
 
     pub fn stt_engine(&self) -> &str {
         self.recognizer.stt_engine()
+    }
+
+    pub fn wake_word_enabled(&self) -> bool {
+        self.wake_word_enabled
+    }
+
+    pub fn wake_word_ready(&self) -> bool {
+        self.wake_word_ready
+    }
+
+    pub fn wake_word_model_error(&self) -> Option<&str> {
+        self.wake_word_model_error.as_deref()
+    }
+
+    pub fn wake_word_phrase(&self) -> &str {
+        &self.config.wake_word.phrase
+    }
+
+    pub fn wake_word_event_sequence(&self) -> u64 {
+        self.wake_word_event_sequence.load(Ordering::Acquire)
+    }
+
+    pub fn wake_word_active_until_ms(&self) -> u64 {
+        self.wake_word_active_until_ms.load(Ordering::Acquire)
+    }
+
+    pub fn wake_word_last_score(&self) -> f32 {
+        f32::from_bits(self.wake_word_last_score_bits.load(Ordering::Relaxed))
     }
 
     /// Emits a `PicoEvent::VoiceBackendStatus` summarizing STT and TTS readiness and errors.
