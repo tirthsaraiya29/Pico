@@ -62,7 +62,9 @@ mod tests {
         #[cfg(target_os = "windows")]
         assert!(tools.iter().all(|tool| !tool.name().starts_with("linux.")));
         #[cfg(target_os = "linux")]
-        assert!(tools.iter().all(|tool| !tool.name().starts_with("windows.")));
+        assert!(tools
+            .iter()
+            .all(|tool| !tool.name().starts_with("windows.")));
     }
 
     #[test]
