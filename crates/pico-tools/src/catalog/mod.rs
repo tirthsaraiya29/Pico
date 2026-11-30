@@ -57,6 +57,15 @@ mod tests {
     use std::collections::HashSet;
 
     #[test]
+    fn test_public_catalog_builder_is_host_os_only() {
+        let tools = get_massive_tool_catalog();
+        #[cfg(target_os = "windows")]
+        assert!(tools.iter().all(|tool| !tool.name().starts_with("linux.")));
+        #[cfg(target_os = "linux")]
+        assert!(tools.iter().all(|tool| !tool.name().starts_with("windows.")));
+    }
+
+    #[test]
     fn test_windows_catalog_uniqueness_and_non_duplication() {
         let tools = get_windows_catalog();
         assert!(tools.len() >= 40, "Expected >= 40 verified Windows tools");
