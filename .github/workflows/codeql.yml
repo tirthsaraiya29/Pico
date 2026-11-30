@@ -2,9 +2,28 @@ name: "CodeQL Advanced Security Analysis"
 
 on:
   push:
-    branches: [ "main" ]
+    branches: [ "main", "chatgpt" ]
+    paths:
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".cargo/**"
+      - "crates/**"
+      - "apps/**"
+      - "configs/**"
+      - "scripts/**"
+      - ".github/workflows/**"
   pull_request:
     branches: [ "main" ]
+    types: [ "opened", "reopened", "ready_for_review" ]
+    paths:
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".cargo/**"
+      - "crates/**"
+      - "apps/**"
+      - "configs/**"
+      - "scripts/**"
+      - ".github/workflows/**"
   schedule:
     - cron: '30 4 * * 1'
 

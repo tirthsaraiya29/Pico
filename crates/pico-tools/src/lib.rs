@@ -27,57 +27,69 @@ pub use system_tools::{
 };
 pub use utility_tools::{CalculatorTool, ClipboardTool, FetchWebContentTool, ManageTimerTool};
 
+use pico_core::error::Result;
 use pico_security::{AuditLogger, PathSandbox, SecurityPolicy};
 use std::sync::Arc;
 
-/// Builds the default tool registry populated with universal built-in tools
-/// plus only verified catalog tools targeting the current host OS.
+/// Builds the default tool registry for the current supported host OS.
+/// Unsupported operating systems are rejected instead of receiving a partial registry.
 pub fn build_default_registry(
     security_policy: SecurityPolicy,
     sandbox: Arc<PathSandbox>,
     audit_logger: Option<Arc<AuditLogger>>,
-) -> ToolRegistry {
-    let mut reg = ToolRegistry::new(security_policy, audit_logger);
+) -> Result<ToolRegistry> {
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+    {
+        let _ = (security_policy, sandbox, audit_logger);
+        return Err(pico_core::error::PicoError::Platform(
+            "Pico tool registry supports Windows and Linux only".into(),
+        ));
+    }
 
-    // System & Application Lifecycle
-    reg.register(Arc::new(GetSystemInfoTool));
-    reg.register(Arc::new(ListProcessesTool));
-    reg.register(Arc::new(KillProcessTool));
-    reg.register(Arc::new(OpenApplicationTool));
-    reg.register(Arc::new(CloseApplicationTool));
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    {
+        let mut reg = ToolRegistry::new(security_policy, audit_logger);
 
-    // Native Audio & Display Controls
-    reg.register(Arc::new(GetMasterVolumeTool));
-    reg.register(Arc::new(SetMasterVolumeTool));
-    reg.register(Arc::new(MuteAudioTool));
-    reg.register(Arc::new(GetBrightnessTool));
-    reg.register(Arc::new(SetBrightnessTool));
+        // System & Application Lifecycle
+        reg.register(Arc::new(GetSystemInfoTool));
+        reg.register(Arc::new(ListProcessesTool));
+        reg.register(Arc::new(KillProcessTool));
+        reg.register(Arc::new(OpenApplicationTool));
+        reg.register(Arc::new(CloseApplicationTool));
 
-    // Power Tools
-    reg.register(Arc::new(LockScreenTool));
-    reg.register(Arc::new(SleepSystemTool));
+        // Native Audio & Display Controls
+        reg.register(Arc::new(GetMasterVolumeTool));
+        reg.register(Arc::new(SetMasterVolumeTool));
+        reg.register(Arc::new(MuteAudioTool));
+        reg.register(Arc::new(GetBrightnessTool));
+        reg.register(Arc::new(SetBrightnessTool));
 
-    // Network Tools
-    reg.register(Arc::new(PingHostTool));
+        // Power Tools
+        reg.register(Arc::new(LockScreenTool));
+        reg.register(Arc::new(SleepSystemTool));
 
-    // Sandboxed Filesystem Tools
-    reg.register(Arc::new(ReadFileTool::new(sandbox.clone())));
-    reg.register(Arc::new(WriteFileTool::new(sandbox.clone())));
-    reg.register(Arc::new(SearchFilesTool::new(sandbox.clone())));
+        // Network Tools
+        reg.register(Arc::new(PingHostTool));
 
-    // Shell Tool (ConfirmationRequired)
-    reg.register(Arc::new(ExecuteShellCommandTool));
+        // Sandboxed Filesystem Tools
+        reg.register(Arc::new(ReadFileTool::new(sandbox.clone())));
+        reg.register(Arc::new(WriteFileTool::new(sandbox.clone())));
+        reg.register(Arc::new(SearchFilesTool::new(sandbox.clone())));
 
-    // Utility Tools
-    reg.register(Arc::new(CalculatorTool));
-    reg.register(Arc::new(ManageTimerTool::default()));
-    reg.register(Arc::new(ClipboardTool));
-    reg.register(Arc::new(FetchWebContentTool::new()));
+        // Shell Tool (ConfirmationRequired)
+        reg.register(Arc::new(ExecuteShellCommandTool));
 
-    // Register verified host-OS-specific catalog actions (avoids polluting retrieval with foreign OS tools)
-    reg.register_batch(catalog::get_host_os_catalog_with_sandbox(sandbox));
+        // Utility Tools
+        reg.register(Arc::new(CalculatorTool));
+        reg.register(Arc::new(ManageTimerTool::default()));
+        reg.register(Arc::new(ClipboardTool));
+        reg.register(Arc::new(FetchWebContentTool::new()));
 
-    reg
+        // Register only the host-OS-specific catalog; foreign tools never enter the registry.
+        reg.register_batch(catalog::get_host_os_catalog_with_sandbox(sandbox));
+
+        Ok(reg)
+    }
 }
 
 #[cfg(test)]
@@ -108,7 +120,7 @@ mod tests {
     async fn test_registry_tool_definitions_host_os_filtered() {
         let sandbox = Arc::new(PathSandbox::new(vec![PathBuf::from(".")], vec![]));
         let policy = SecurityPolicy::new(false, false);
-        let reg = build_default_registry(policy, sandbox, None);
+        let reg = build_default_registry(policy, sandbox, None).expect("supported host registry");
 
         let defs = reg.get_tool_definitions();
         assert!(defs.len() >= 20);

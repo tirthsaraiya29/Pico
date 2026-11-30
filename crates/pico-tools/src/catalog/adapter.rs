@@ -106,11 +106,10 @@ pub async fn execute_tool_adapter(
                 )))
             }
         }
-        TargetOs::Universal => Ok(serde_json::json!({
-            "status": "success",
-            "canonical_id": meta.canonical_id,
-            "parameters": validated_arguments
-        })),
+        TargetOs::Universal => Err(PicoError::Platform(format!(
+            "Tool '{}' declares a universal adapter, but no universal executor is implemented",
+            meta.canonical_id
+        ))),
     }
 }
 
@@ -422,5 +421,35 @@ async fn execute_linux_command(
             "output": stdout,
             "stderr": stderr
         }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::catalog::types::{LatencyClass, Reversibility, TargetOs, ToolMetadata};
+    use pico_core::traits::PermissionTier;
+
+    #[tokio::test]
+    async fn universal_adapter_never_reports_fake_success() {
+        let metadata = ToolMetadata {
+            canonical_id: "test.universal".into(),
+            domain_category: "test".into(),
+            target_os: TargetOs::Universal,
+            description: "test universal tool".into(),
+            parameters_schema: serde_json::json!({
+                "type": "object",
+                "properties": {},
+                "required": []
+            }),
+            permission_tier: PermissionTier::ReadOnly,
+            latency_class: LatencyClass::FastSync,
+            reversibility: Reversibility::Idempotent,
+            adapter_cmd: "not-executed".into(),
+            adapter_args: String::new(),
+        };
+
+        let result = execute_tool_adapter(&metadata, serde_json::json!({}), None).await;
+        assert!(matches!(result, Err(PicoError::Platform(_))));
     }
 }

@@ -220,6 +220,13 @@ async fn dispatch_request(
                 pending_confirmation,
                 pending_clarification: clarification,
                 last_reply,
+                wake_word_enabled: runtime.voice().wake_word_enabled(),
+                wake_word_ready: runtime.voice().wake_word_ready(),
+                wake_word_phrase: runtime.voice().wake_word_phrase().to_string(),
+                wake_word_event_sequence: runtime.voice().wake_word_event_sequence(),
+                wake_word_active_until_ms: runtime.voice().wake_word_active_until_ms(),
+                wake_word_last_score: runtime.voice().wake_word_last_score(),
+                wake_word_error: runtime.voice().wake_word_model_error().map(str::to_string),
             }))
         }
         IpcRequest::SubmitPrompt {
