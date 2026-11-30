@@ -57,7 +57,7 @@ try {
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
 $config = Join-Path $PSScriptRoot "configs\pico.toml"
-$daemon = Start-Process -FilePath (Join-Path $PSScriptRoot "pico-cli.exe") -ArgumentList @("--config", $config, "daemon") -WorkingDirectory $PSScriptRoot -WindowStyle Hidden -PassThru
+$daemon = Start-Process -FilePath (Join-Path $PSScriptRoot "pico-cli.exe") -ArgumentList @("--config", ('"{0}"' -f $config), "daemon") -WorkingDirectory $PSScriptRoot -WindowStyle Hidden -PassThru
 try {
     Start-Sleep -Milliseconds 1200
     if ($daemon.HasExited) { throw "Pico daemon exited during startup. Run pico-cli.exe doctor for diagnostics." }
