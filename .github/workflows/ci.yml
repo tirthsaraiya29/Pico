@@ -2,9 +2,41 @@ name: CI
 
 on:
   push:
-    branches: [ "main" ]
+    branches: [ "main", "chatgpt" ]
+    paths:
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".cargo/**"
+      - "crates/**"
+      - "apps/**"
+      - "configs/**"
+      - "scripts/**"
+      - "install.ps1"
+      - "install.sh"
+      - "Run-Pico.bat"
+      - "test.bat"
+      - "test.sh"
+      - ".github/workflows/**"
   pull_request:
     branches: [ "main" ]
+    paths:
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".cargo/**"
+      - "crates/**"
+      - "apps/**"
+      - "configs/**"
+      - "scripts/**"
+      - "install.ps1"
+      - "install.sh"
+      - "Run-Pico.bat"
+      - "test.bat"
+      - "test.sh"
+      - ".github/workflows/**"
+
+concurrency:
+  group: pico-ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   test:
