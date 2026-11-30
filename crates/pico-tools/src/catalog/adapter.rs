@@ -424,7 +424,6 @@ async fn execute_linux_command(
     }
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
