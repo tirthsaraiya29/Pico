@@ -3,511 +3,800 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#090c0b">
+  <meta name="theme-color" content="#000000">
   <title>Pico — A quieter kind of intelligence</title>
   <meta name="description" content="A local-first desktop assistant engineered in Rust. Deterministic tool routing, a private voice pipeline, platform-native actions and a lightweight companion for Windows and Linux.">
-  <meta property="og:title" content="Pico — A quieter kind of intelligence">
-  <meta property="og:description" content="Local by design. Precise by architecture. Built in Rust for Windows and Linux.">
-  <meta property="og:type" content="website">
-  <meta name="color-scheme" content="dark">
+  
   <style>
+    /* 
+     * ANTI-SLOP DESIGN SYSTEM 
+     * Zero gradients, zero blur, maximum contrast, strict grid.
+     */
     :root {
-      --bg: #090c0b;
-      --panel: #111715;
-      --panel-2: #171f1b;
-      --panel-3: #202b24;
-      --line: rgba(224, 245, 224, .12);
-      --line-strong: rgba(224, 245, 224, .22);
-      --text: #eff5ec;
-      --muted: #a4b2a6;
-      --dim: #718074;
-      --acid: #c6f36b;
-      --acid-2: #93c94e;
-      --cyan: #94d6c7;
-      --orange: #f3a975;
-      --danger: #f08f84;
-      --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-      --sans: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-      --wrap: 1240px;
-      --radius: 20px;
-      --shadow: 0 30px 100px rgba(0,0,0,.35);
+      --bg: #000000;
+      --fg: #E0E0E0;
+      --accent: #CCFF00; /* Blaring acid yellow for high visibility */
+      --accent-dim: #4B5E00;
+      --border: #333333;
+      --border-light: #555555;
+      --danger: #FF3300;
+      
+      --mono: "JetBrains Mono", "SF Mono", Consolas, Menlo, monospace;
+      --sans: "Inter", "Helvetica Neue", Arial, sans-serif;
+      
+      --gap: 1px; /* 1px gaps for brutalist grid lines */
     }
-    * { box-sizing: border-box; }
-    html { scroll-behavior: smooth; background: var(--bg); }
-    body {
-      margin: 0;
-      color: var(--text);
-      background:
-        radial-gradient(ellipse at 78% 4%, rgba(125, 176, 88, .11), transparent 32rem),
-        radial-gradient(ellipse at 2% 35%, rgba(92, 149, 135, .07), transparent 36rem),
-        var(--bg);
+
+    /* Reset & Base */
+    * { 
+      box-sizing: border-box; 
+      margin: 0; 
+      padding: 0; 
+      border-collapse: collapse;
+    }
+    
+    html { 
+      scroll-behavior: smooth; 
+      background: var(--bg); 
+      color: var(--fg);
       font-family: var(--sans);
-      line-height: 1.55;
-      -webkit-font-smoothing: antialiased;
-      overflow-x: hidden;
+      font-size: 16px;
+      line-height: 1.4;
+      -webkit-font-smoothing: none; /* Anti-slop raw rendering */
     }
-    a { color: inherit; text-decoration: none; }
-    a:hover { color: var(--acid); }
-    button, input, select, textarea { font: inherit; }
-    button, a, input, select, textarea { -webkit-tap-highlight-color: transparent; }
-    a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible {
-      outline: 2px solid var(--acid);
-      outline-offset: 4px;
+
+    body {
+      background-image: 
+        linear-gradient(var(--border) 1px, transparent 1px),
+        linear-gradient(90deg, var(--border) 1px, transparent 1px);
+      background-size: 32px 32px;
+      background-position: center top;
+      background-attachment: fixed;
     }
-    ::selection { color: #10150d; background: var(--acid); }
-    .skip-link { position: absolute; top: -100px; left: 20px; z-index: 999; padding: 12px 16px; background: var(--acid); color: #10150d; border-radius: 10px; }
-    .skip-link:focus { top: 12px; }
-    .wrap { width: min(var(--wrap), calc(100% - 48px)); margin: 0 auto; }
-    .mono { font-family: var(--mono); }
-    .tiny-label { color: var(--dim); font: 10px/1.3 var(--mono); text-transform: uppercase; letter-spacing: .16em; }
-    .topbar {
-      position: sticky; top: 0; z-index: 100;
-      border-bottom: 1px solid var(--line);
-      background: rgba(9,12,11,.82);
-      backdrop-filter: blur(20px);
+
+    ::selection { 
+      background: var(--accent); 
+      color: var(--bg); 
     }
-    .topbar-inner { min-height: 76px; display: flex; align-items: center; justify-content: space-between; gap: 24px; }
-    .brand { display: inline-flex; align-items: center; gap: 12px; font-weight: 760; letter-spacing: -.04em; font-size: 20px; }
-    .brand-mark { width: 30px; height: 30px; display: grid; place-items: center; border-radius: 10px; background: var(--acid); color: #10150d; position: relative; overflow: hidden; }
-    .brand-mark:before, .brand-mark:after { content: ""; position: absolute; border: 2px solid #10150d; border-radius: 50%; width: 12px; height: 12px; }
-    .brand-mark:after { width: 22px; height: 22px; opacity: .42; }
-    .nav { display: flex; align-items: center; gap: 30px; color: var(--muted); font-size: 13px; }
-    .nav a { transition: color .2s ease; }
-    .nav a:hover { color: var(--text); }
-    .nav-cta, .button {
-      min-height: 44px; display: inline-flex; justify-content: center; align-items: center; gap: 9px;
-      padding: 0 18px; border-radius: 999px; font-size: 13px; font-weight: 700;
-      transition: transform .2s ease, background .2s ease, border-color .2s ease;
+
+    a { 
+      color: inherit; 
+      text-decoration: none; 
     }
-    .nav-cta, .button-primary { background: var(--acid); color: #11170d; }
-    .nav-cta:hover, .button-primary:hover { color: #11170d; background: #d5fa8a; transform: translateY(-2px); }
-    .button-secondary { border: 1px solid var(--line-strong); background: rgba(255,255,255,.025); color: var(--text); }
-    .button-secondary:hover { border-color: rgba(198,243,107,.55); color: var(--acid); transform: translateY(-2px); }
-    .arrow { font-size: 17px; line-height: 0; }
 
-    .hero { position: relative; padding: 108px 0 86px; display: grid; grid-template-columns: minmax(0, 1.02fr) minmax(440px, .98fr); gap: 70px; align-items: center; }
-    .hero:before { content: ""; pointer-events: none; position: absolute; width: 630px; height: 630px; border-radius: 50%; border: 1px solid rgba(198,243,107,.055); left: -420px; top: 10px; box-shadow: 0 0 0 70px rgba(198,243,107,.018), 0 0 0 150px rgba(198,243,107,.012); }
-    .eyebrow { display: inline-flex; align-items: center; gap: 10px; color: var(--cyan); font: 11px var(--mono); text-transform: uppercase; letter-spacing: .14em; margin-bottom: 24px; }
-    .live-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--acid); box-shadow: 0 0 12px rgba(198,243,107,.65); }
-    h1 { margin: 0; max-width: 720px; font-size: clamp(3.7rem, 7vw, 6.9rem); line-height: .94; letter-spacing: -.085em; font-weight: 670; }
-    h1 .accent { color: var(--acid); }
-    .hero-copy { color: var(--muted); font-size: 17px; max-width: 590px; line-height: 1.75; margin: 28px 0 30px; }
-    .hero-actions { display: flex; flex-wrap: wrap; gap: 12px; }
-    .hero-foot { display: flex; flex-wrap: wrap; gap: 22px; margin-top: 35px; color: var(--dim); font: 10px var(--mono); text-transform: uppercase; letter-spacing: .11em; }
-    .hero-foot span { display: inline-flex; align-items: center; gap: 8px; }
-    .hero-foot b { color: var(--acid); font-weight: 500; }
-
-    .console {
-      position: relative; isolation: isolate; min-height: 520px; border: 1px solid rgba(198,243,107,.23);
-      border-radius: 28px; overflow: hidden; background: linear-gradient(145deg, rgba(24,34,27,.92), rgba(12,17,14,.97) 62%);
-      box-shadow: var(--shadow), inset 0 1px 0 rgba(255,255,255,.035);
+    /* Typography */
+    h1, h2, h3 { 
+      text-transform: uppercase; 
+      font-weight: 900; 
+      letter-spacing: -0.05em;
+      line-height: 0.9;
     }
-    .console:before { content: ""; position: absolute; inset: 0; z-index: -1; background-image: linear-gradient(rgba(201,245,190,.035) 1px, transparent 1px), linear-gradient(90deg, rgba(201,245,190,.035) 1px, transparent 1px); background-size: 36px 36px; mask-image: linear-gradient(to bottom, black, transparent 88%); }
-    .console-head { display: flex; justify-content: space-between; align-items: center; padding: 20px 22px; border-bottom: 1px solid var(--line); }
-    .console-status { display: flex; align-items: center; gap: 8px; font: 10px var(--mono); color: var(--muted); text-transform: uppercase; letter-spacing: .1em; }
-    .console-status i { width: 6px; height: 6px; background: var(--acid); border-radius: 50%; box-shadow: 0 0 10px rgba(198,243,107,.7); }
-    .console-content { display: grid; grid-template-columns: 1fr 160px; gap: 12px; min-height: 352px; padding: 24px; }
-    .orb-area { display: grid; place-items: center; position: relative; min-height: 310px; }
-    .orb { width: 212px; height: 212px; border-radius: 50%; position: relative; display: grid; place-items: center; background: radial-gradient(circle, rgba(198,243,107,.2) 0, rgba(198,243,107,.06) 42%, rgba(198,243,107,.015) 69%, transparent 70%); border: 1px solid rgba(198,243,107,.22); box-shadow: 0 0 80px rgba(146,201,90,.13), inset 0 0 30px rgba(198,243,107,.08); }
-    .orb:before, .orb:after { content: ""; position: absolute; border: 1px solid rgba(198,243,107,.22); border-radius: 50%; inset: -27px; animation: orbit 22s linear infinite; }
-    .orb:after { inset: -51px; border-color: rgba(148,214,199,.12); animation-direction: reverse; animation-duration: 36s; }
-    .orb-core { width: 88px; height: 88px; display: grid; place-items: center; border-radius: 50%; background: linear-gradient(145deg, #d8ff91, #85b94e); color: #13190d; box-shadow: 0 0 42px rgba(198,243,107,.24); font-size: 18px; font-weight: 850; letter-spacing: -.09em; }
-    .orb-caption { position: absolute; bottom: 14px; color: var(--dim); font: 9px var(--mono); letter-spacing: .16em; text-transform: uppercase; }
-    .orbit-label { position: absolute; font: 9px var(--mono); text-transform: uppercase; letter-spacing: .12em; color: var(--cyan); }
-    .orbit-label.left { top: 28%; left: 3%; }
-    .orbit-label.right { bottom: 30%; right: 1%; color: var(--acid); }
-    .console-side { border-left: 1px solid var(--line); padding: 6px 0 6px 18px; display: flex; flex-direction: column; gap: 24px; }
-    .side-metric strong { display: block; color: var(--acid); font: 21px var(--mono); letter-spacing: -.08em; }
-    .side-metric span { display: block; margin-top: 5px; color: var(--dim); font: 9px/1.5 var(--mono); text-transform: uppercase; letter-spacing: .1em; }
-    .trace { padding: 0 24px 24px; }
-    .trace-title { display: flex; justify-content: space-between; color: var(--dim); font: 9px var(--mono); text-transform: uppercase; letter-spacing: .12em; margin-bottom: 12px; }
-    .trace-bars { display: flex; align-items: center; gap: 4px; height: 42px; overflow: hidden; opacity: .9; }
-    .trace-bars i { display: block; width: 4px; min-width: 3px; height: var(--h); border-radius: 99px; background: linear-gradient(to top, rgba(198,243,107,.22), var(--acid)); animation: trace 1.9s ease-in-out infinite alternate; animation-delay: var(--d); }
-    .console-foot { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10px; padding: 14px 22px; border-top: 1px solid var(--line); color: var(--dim); font: 9px var(--mono); text-transform: uppercase; letter-spacing: .09em; }
+    
+    h1 { font-size: clamp(4rem, 10vw, 10rem); color: var(--fg); margin-bottom: 2rem; }
+    h2 { font-size: clamp(2.5rem, 6vw, 5rem); margin-bottom: 1rem; border-bottom: 2px solid var(--fg); padding-bottom: 0.5rem;}
+    h3 { font-size: 1.5rem; letter-spacing: 0; }
+    
+    p { font-size: 1.1rem; max-width: 65ch; margin-bottom: 1.5rem; color: #AAAAAA; }
+    
+    .mono { font-family: var(--mono); text-transform: uppercase; }
+    .label { font-family: var(--mono); font-size: 0.75rem; letter-spacing: 0.1em; color: var(--accent); }
 
-    .ticker { border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); background: rgba(255,255,255,.018); }
-    .ticker-inner { min-height: 66px; display: flex; justify-content: space-between; align-items: center; gap: 25px; flex-wrap: wrap; }
-    .ticker-item { color: var(--muted); font: 10px var(--mono); text-transform: uppercase; letter-spacing: .12em; display: flex; align-items: center; gap: 10px; }
-    .ticker-item b { color: var(--acid); font-weight: 500; }
-
-    section.section { padding: 112px 0; }
-    .section-head { display: flex; justify-content: space-between; align-items: end; gap: 40px; margin-bottom: 42px; }
-    .kicker { color: var(--acid); font: 10px var(--mono); text-transform: uppercase; letter-spacing: .18em; margin-bottom: 17px; }
-    h2 { margin: 0; font-size: clamp(2.2rem, 4.2vw, 4.2rem); font-weight: 650; line-height: .98; letter-spacing: -.07em; }
-    .section-intro { max-width: 410px; color: var(--muted); font-size: 14px; line-height: 1.8; margin: 0; }
-    .pipeline { display: grid; grid-template-columns: repeat(6, 1fr); gap: 10px; border-top: 1px solid var(--line-strong); border-bottom: 1px solid var(--line-strong); padding: 24px 0; }
-    .pipe-step { min-height: 136px; padding: 14px 14px 16px; position: relative; background: linear-gradient(145deg, rgba(255,255,255,.035), transparent); border: 1px solid var(--line); border-radius: 15px; }
-    .pipe-step .num { color: var(--acid); font: 10px var(--mono); }
-    .pipe-step h3 { margin: 25px 0 6px; font-size: 15px; letter-spacing: -.035em; }
-    .pipe-step p { margin: 0; color: var(--dim); font-size: 11px; line-height: 1.5; }
-    .pipe-arrow { color: var(--acid); position: absolute; right: 12px; top: 10px; font-size: 15px; }
-
-    .feature-grid { display: grid; grid-template-columns: repeat(12, 1fr); gap: 14px; }
-    .feature-card { border: 1px solid var(--line); border-radius: var(--radius); background: linear-gradient(155deg, rgba(22,31,26,.93), rgba(15,20,17,.95)); padding: 28px; min-height: 245px; position: relative; overflow: hidden; }
-    .feature-card.large { grid-column: span 7; }
-    .feature-card.small { grid-column: span 5; }
-    .feature-card.half { grid-column: span 6; }
-    .feature-card:after { content: ""; position: absolute; width: 230px; height: 230px; right: -90px; bottom: -130px; border-radius: 50%; border: 1px solid rgba(198,243,107,.12); box-shadow: 0 0 0 28px rgba(198,243,107,.025), 0 0 0 58px rgba(198,243,107,.015); pointer-events: none; }
-    .feature-icon { width: 38px; height: 38px; display: grid; place-items: center; border: 1px solid rgba(198,243,107,.24); color: var(--acid); border-radius: 12px; font-size: 16px; margin-bottom: 34px; }
-    .feature-card h3 { margin: 0 0 10px; font-size: 22px; letter-spacing: -.05em; }
-    .feature-card p { color: var(--muted); margin: 0; max-width: 520px; font-size: 13px; line-height: 1.75; }
-    .feature-code { margin-top: 18px; padding: 11px 13px; display: inline-flex; border: 1px solid var(--line); border-radius: 10px; color: var(--cyan); background: rgba(0,0,0,.17); font: 10px var(--mono); }
-
-    .wake-layout { display: grid; grid-template-columns: .82fr 1.18fr; gap: 48px; align-items: center; }
-    .wake-copy p { color: var(--muted); font-size: 14px; line-height: 1.8; max-width: 480px; }
-    .mode-stack { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
-    .mode-card { min-height: 330px; border: 1px solid var(--line); border-radius: 22px; overflow: hidden; background: linear-gradient(160deg, #18201b, #0e1310); position: relative; padding: 18px; }
-    .mode-top { display: flex; justify-content: space-between; color: var(--dim); font: 9px var(--mono); text-transform: uppercase; letter-spacing: .12em; }
-    .mode-nudge { position: absolute; top: 92px; left: 50%; transform: translateX(-50%); width: calc(100% - 34px); height: 88px; border: 1px solid rgba(198,243,107,.4); border-radius: 17px; background: linear-gradient(130deg, rgba(198,243,107,.11), rgba(148,214,199,.04)); box-shadow: 0 20px 50px rgba(0,0,0,.3), 0 0 35px rgba(198,243,107,.07); display: flex; align-items: center; padding: 15px; gap: 13px; }
-    .nudge-pulse { width: 35px; height: 35px; flex: 0 0 35px; border: 1px solid rgba(198,243,107,.7); border-radius: 50%; display: grid; place-items: center; color: var(--acid); box-shadow: 0 0 24px rgba(198,243,107,.16); }
-    .nudge-copy strong { display: block; font-size: 12px; letter-spacing: -.03em; }
-    .nudge-copy small { display: block; margin-top: 4px; color: var(--dim); font: 9px var(--mono); }
-    .nudge-close { margin-left: auto; color: var(--dim); font: 10px var(--mono); border: 1px solid var(--line); padding: 5px 7px; border-radius: 7px; }
-    .mode-note { position: absolute; bottom: 20px; left: 20px; right: 20px; color: var(--muted); font-size: 12px; }
-    .mode-note b { display: block; color: var(--text); font-size: 15px; margin-bottom: 5px; }
-    .halo-stage { position: absolute; inset: 60px 14px 80px; display: grid; place-items: center; }
-    .halo-stage:before { content: ""; position: absolute; inset: 0; border: 1px solid rgba(198,243,107,.36); box-shadow: inset 0 0 23px rgba(198,243,107,.05), 0 0 25px rgba(198,243,107,.07); border-radius: 10px; }
-    .halo-stage:after { content: ""; width: 122px; height: 122px; border: 1px solid rgba(198,243,107,.45); border-radius: 50%; box-shadow: 0 0 0 13px rgba(198,243,107,.05), 0 0 0 27px rgba(148,214,199,.035), 0 0 55px rgba(198,243,107,.09); }
-    .halo-core { position: absolute; z-index: 1; width: 55px; height: 55px; border-radius: 50%; background: radial-gradient(circle at 35% 30%, #e3ffab, #89bb50 70%); box-shadow: 0 0 40px rgba(198,243,107,.21); display: grid; place-items: center; color: #16200e; font-size: 10px; font-weight: 850; }
-    .privacy-line { margin-top: 26px; display: flex; align-items: start; gap: 12px; color: var(--dim); font-size: 11px; line-height: 1.6; }
-    .privacy-line b { color: var(--cyan); font: 10px var(--mono); white-space: nowrap; }
-
-    .platform-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
-    .platform-card { padding: 28px; background: var(--panel); border: 1px solid var(--line); border-radius: 18px; }
-    .platform-head { display: flex; align-items: center; justify-content: space-between; gap: 20px; margin-bottom: 24px; }
-    .platform-head h3 { margin: 0; font-size: 20px; letter-spacing: -.045em; }
-    .platform-tag { color: var(--acid); border: 1px solid rgba(198,243,107,.22); border-radius: 99px; padding: 5px 9px; font: 9px var(--mono); }
-    .platform-card ul { list-style: none; padding: 0; margin: 0; display: grid; gap: 11px; }
-    .platform-card li { color: var(--muted); font-size: 12px; display: flex; align-items: start; gap: 11px; }
-    .platform-card li:before { content: "↗"; color: var(--acid); font: 12px var(--mono); }
-    .platform-note { color: var(--dim); font-size: 11px; margin-top: 18px; }
-
-    .metrics { display: grid; grid-template-columns: repeat(4, 1fr); border-top: 1px solid var(--line-strong); border-bottom: 1px solid var(--line-strong); }
-    .metric { padding: 26px 18px; border-right: 1px solid var(--line); }
-    .metric:last-child { border-right: 0; }
-    .metric strong { display: block; color: var(--acid); font: 28px var(--mono); letter-spacing: -.09em; }
-    .metric span { display: block; margin-top: 10px; color: var(--dim); font: 9px/1.5 var(--mono); text-transform: uppercase; letter-spacing: .12em; }
-    .metric-note { color: var(--dim); margin-top: 16px; font-size: 11px; line-height: 1.7; }
-
-    .install-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
-    .install-card { padding: 25px; border: 1px solid var(--line); border-radius: 18px; background: var(--panel); }
-    .install-card h3 { margin: 0 0 5px; font-size: 18px; letter-spacing: -.045em; }
-    .install-card p { color: var(--muted); font-size: 12px; margin: 0 0 20px; }
-    .codebox { padding: 15px; border-radius: 12px; border: 1px solid var(--line); background: #080b09; color: var(--cyan); font: 11px/1.75 var(--mono); overflow-x: auto; }
-    .install-links { margin-top: 20px; display: flex; flex-wrap: wrap; gap: 16px; color: var(--muted); font-size: 12px; }
-
-    .feedback-section { background: linear-gradient(180deg, rgba(198,243,107,.045), transparent); border-top: 1px solid var(--line); }
-    .feedback-grid { display: grid; grid-template-columns: .7fr 1.3fr; gap: 50px; align-items: start; }
-    .feedback-copy p { color: var(--muted); font-size: 13px; line-height: 1.8; }
-    .feedback-copy .mono-note { margin-top: 26px; color: var(--dim); font: 10px/1.7 var(--mono); }
-    .tab-row { display: flex; flex-wrap: wrap; gap: 7px; margin-bottom: 13px; }
-    .tab-btn { cursor: pointer; border: 1px solid var(--line); background: var(--panel); color: var(--muted); border-radius: 999px; padding: 8px 13px; font-size: 11px; }
-    .tab-btn[aria-selected="true"] { background: var(--acid); color: #11170d; border-color: var(--acid); font-weight: 800; }
-    form.submit-form { background: var(--panel); border: 1px solid var(--line); border-radius: 18px; padding: 20px; display: grid; gap: 15px; }
-    .field-grid { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 12px; }
-    label.field { display: flex; flex-direction: column; gap: 6px; color: var(--muted); font-size: 11px; }
-    input[type="text"], input[type="email"], select, textarea { width: 100%; border: 1px solid var(--line-strong); border-radius: 10px; background: #090d0b; color: var(--text); padding: 11px 12px; font-size: 12px; }
-    input::placeholder, textarea::placeholder { color: #627064; }
-    textarea { min-height: 90px; resize: vertical; }
-    .checkbox-row { display: flex; align-items: center; gap: 9px; color: var(--muted); font-size: 11px; }
-    .checkbox-row input { accent-color: var(--acid); }
-    .hp-trap { position: absolute; left: -9999px; width: 1px; height: 1px; overflow: hidden; }
-    .form-status { min-height: 22px; font: 10px var(--mono); color: var(--muted); }
-    .status-ok { color: var(--acid); }
-    .status-err { color: var(--danger); }
-    .submit-row { display: flex; align-items: center; flex-wrap: wrap; gap: 14px; }
-    .submit-row a { color: var(--muted); font-size: 11px; }
-
-    footer { border-top: 1px solid var(--line); padding: 35px 0 45px; }
-    .footer-inner { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 16px; color: var(--dim); font: 10px var(--mono); }
-    .footer-brand { color: var(--text); font: 700 15px var(--sans); letter-spacing: -.04em; }
-    .reveal { opacity: 0; transform: translateY(16px); transition: opacity .7s ease, transform .7s ease; }
-    .reveal.visible { opacity: 1; transform: translateY(0); }
-
-    @keyframes orbit { to { transform: rotate(360deg); } }
-    @keyframes trace { from { transform: scaleY(.35); opacity: .5; } to { transform: scaleY(1); opacity: 1; } }
-    @media (prefers-reduced-motion: reduce) {
-      *, *:before, *:after { scroll-behavior: auto !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
-      .reveal { opacity: 1; transform: none; }
+    /* Layout */
+    .container {
+      width: 100%;
+      max-width: 1400px;
+      margin: 0 auto;
+      background: var(--bg);
+      border-left: 1px solid var(--border);
+      border-right: 1px solid var(--border);
     }
-    @media (max-width: 980px) {
-      .hero { grid-template-columns: 1fr; gap: 45px; padding-top: 78px; }
-      .console { max-width: 700px; width: 100%; margin: 0 auto; }
-      .section-head { display: block; }
-      .section-intro { margin-top: 20px; }
-      .pipeline { grid-template-columns: repeat(3, 1fr); }
-      .wake-layout { grid-template-columns: 1fr; }
-      .feedback-grid { grid-template-columns: 1fr; gap: 25px; }
+
+    section {
+      border-bottom: 1px solid var(--border);
+      padding: 6rem 2rem;
+      position: relative;
     }
-    @media (max-width: 700px) {
-      .wrap { width: min(var(--wrap), calc(100% - 32px)); }
-      .topbar-inner { min-height: 64px; }
-      .nav { display: none; }
-      .hero { padding: 64px 0 60px; }
-      h1 { font-size: clamp(3.2rem, 16vw, 5rem); }
-      .hero-copy { font-size: 14px; }
-      .console { min-height: 450px; }
-      .console-content { grid-template-columns: 1fr; min-height: 300px; padding: 13px; }
-      .orb-area { min-height: 260px; }
-      .orb { transform: scale(.82); }
-      .console-side { display: grid; grid-template-columns: repeat(3,1fr); border-left: 0; border-top: 1px solid var(--line); padding: 14px 0 0; gap: 10px; }
-      .side-metric strong { font-size: 17px; }
-      .trace { padding: 0 16px 16px; }
-      .console-foot { padding: 12px 16px; }
-      .ticker-inner { justify-content: flex-start; padding: 18px 0; gap: 13px 24px; }
-      section.section { padding: 76px 0; }
-      .pipeline { grid-template-columns: repeat(2, 1fr); }
-      .feature-card.large, .feature-card.small, .feature-card.half { grid-column: span 12; }
-      .mode-stack, .platform-grid, .install-grid { grid-template-columns: 1fr; }
-      .mode-card { min-height: 290px; }
-      .metrics { grid-template-columns: repeat(2,1fr); }
-      .metric:nth-child(2) { border-right: 0; }
-      .metric:nth-child(1), .metric:nth-child(2) { border-bottom: 1px solid var(--line); }
-      .field-grid { grid-template-columns: 1fr; }
-      .footer-inner { display: grid; }
+
+    /* Buttons */
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 1rem 2rem;
+      font-family: var(--mono);
+      font-size: 0.85rem;
+      font-weight: bold;
+      text-transform: uppercase;
+      letter-spacing: 0.1em;
+      background: var(--bg);
+      color: var(--fg);
+      border: 1px solid var(--fg);
+      cursor: pointer;
+      transition: none; /* Anti-slop: instant feedback */
+    }
+    .btn:hover, .btn:focus-visible {
+      background: var(--fg);
+      color: var(--bg);
+      outline: none;
+    }
+    .btn-accent {
+      background: var(--accent);
+      color: var(--bg);
+      border-color: var(--accent);
+    }
+    .btn-accent:hover {
+      background: var(--fg);
+      border-color: var(--fg);
+    }
+
+    /* Header */
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 100;
+      background: var(--bg);
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 0 2rem;
+      height: 64px;
+    }
+    .nav-links {
+      display: flex;
+      gap: 2rem;
+      font-family: var(--mono);
+      font-size: 0.8rem;
+      text-transform: uppercase;
+    }
+    .nav-links a:hover {
+      color: var(--accent);
+      text-decoration: underline;
+      text-underline-offset: 4px;
+    }
+
+    /* Brutalist Crosshairs */
+    .crosshair { position: relative; }
+    .crosshair::before, .crosshair::after {
+      content: ''; position: absolute; background: var(--border-light);
+    }
+
+    /* Hero Section */
+    .hero {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 0;
+      padding: 0;
+      border-bottom: 1px solid var(--border);
+    }
+    .hero-text {
+      padding: 6rem 2rem;
+      border-right: 1px solid var(--border);
+    }
+    .hero-accent {
+      color: var(--accent);
+      background: var(--bg);
+    }
+    .hero-stats {
+      padding: 2rem;
+      display: flex;
+      flex-direction: column;
+      font-family: var(--mono);
+      justify-content: center;
+      background: repeating-linear-gradient(
+        45deg,
+        rgba(51, 51, 51, 0.2),
+        rgba(51, 51, 51, 0.2) 10px,
+        transparent 10px,
+        transparent 20px
+      );
+    }
+
+    /* Console Replacement */
+    .terminal-box {
+      border: 1px solid var(--border);
+      background: var(--bg);
+      display: flex;
+      flex-direction: column;
+      height: 100%;
+      min-height: 400px;
+    }
+    .term-header {
+      border-bottom: 1px solid var(--border);
+      padding: 0.5rem 1rem;
+      display: flex;
+      justify-content: space-between;
+      font-family: var(--mono);
+      font-size: 0.75rem;
+      color: var(--accent);
+      background: #111;
+    }
+    .term-body {
+      padding: 1.5rem;
+      flex-grow: 1;
+      font-family: var(--mono);
+      font-size: 0.85rem;
+      color: var(--fg);
+      display: flex;
+      flex-direction: column;
+      gap: 1rem;
+    }
+    .term-line {
+      display: flex;
+      justify-content: space-between;
+      border-bottom: 1px dashed var(--border);
+      padding-bottom: 0.25rem;
+    }
+    .term-big {
+      font-size: 3rem;
+      font-weight: bold;
+      line-height: 1;
+      color: var(--accent);
+    }
+    .audio-trace {
+      display: flex;
+      align-items: flex-end;
+      gap: 2px;
+      height: 60px;
+      margin-top: auto;
+    }
+    .trace-bar {
+      flex: 1;
+      background: var(--fg);
+      animation: pulse-bar 1s infinite alternate steps(5);
+    }
+    @keyframes pulse-bar {
+      0% { height: 10%; background: var(--border-light); }
+      100% { height: 100%; background: var(--accent); }
+    }
+
+    /* Ticker */
+    .ticker {
+      border-bottom: 1px solid var(--border);
+      background: var(--accent);
+      color: var(--bg);
+      overflow: hidden;
+      white-space: nowrap;
+      padding: 0.5rem 0;
+      font-family: var(--mono);
+      font-weight: bold;
+      text-transform: uppercase;
+      font-size: 0.85rem;
+    }
+    .ticker span {
+      display: inline-block;
+      padding-right: 2rem;
+    }
+
+    /* Grid Sections */
+    .b-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+      gap: 1px; /* Borders via background gap */
+      background: var(--border);
+      border: 1px solid var(--border);
+      margin-top: 2rem;
+    }
+    .b-card {
+      background: var(--bg);
+      padding: 2rem;
+      transition: none;
+    }
+    .b-card:hover {
+      background: #0a0a0a;
+    }
+    .b-card.highlight:hover {
+      background: var(--accent);
+      color: var(--bg);
+    }
+    .b-card.highlight:hover p { color: var(--bg); }
+    .b-card.highlight:hover .label { color: var(--bg); font-weight: bold; }
+    .step-num {
+      font-size: 3rem;
+      font-family: var(--mono);
+      color: var(--border-light);
+      line-height: 1;
+      margin-bottom: 1rem;
+      display: block;
+    }
+
+    /* Capabilities */
+    .code-tag {
+      display: inline-block;
+      padding: 0.25rem 0.5rem;
+      border: 1px solid var(--border-light);
+      font-family: var(--mono);
+      font-size: 0.75rem;
+      margin-top: 1rem;
+      color: var(--accent);
+    }
+
+    /* Install Blocks */
+    .code-block {
+      background: #111;
+      border: 1px solid var(--border);
+      padding: 1rem;
+      font-family: var(--mono);
+      font-size: 0.85rem;
+      color: var(--fg);
+      margin: 1rem 0;
+      overflow-x: auto;
+    }
+
+    /* Forms */
+    .form-grid {
+      display: grid;
+      grid-template-columns: 250px 1fr;
+      gap: 2rem;
+      align-items: start;
+    }
+    .tabs {
+      display: flex;
+      flex-direction: column;
+      gap: 0;
+      border: 1px solid var(--border);
+    }
+    .tab-btn {
+      background: var(--bg);
+      color: var(--fg);
+      border: none;
+      border-bottom: 1px solid var(--border);
+      padding: 1rem;
+      text-align: left;
+      font-family: var(--mono);
+      font-size: 0.85rem;
+      text-transform: uppercase;
+      cursor: pointer;
+    }
+    .tab-btn:last-child { border-bottom: none; }
+    .tab-btn[aria-selected="true"], .tab-btn:hover {
+      background: var(--fg);
+      color: var(--bg);
+      font-weight: bold;
+    }
+
+    form {
+      border: 1px solid var(--border);
+      padding: 2rem;
+      background: var(--bg);
+      display: flex;
+      flex-direction: column;
+      gap: 1.5rem;
+    }
+    .input-group {
+      display: flex;
+      flex-direction: column;
+      gap: 0.5rem;
+    }
+    label {
+      font-family: var(--mono);
+      font-size: 0.75rem;
+      text-transform: uppercase;
+      color: var(--accent);
+    }
+    input[type="text"], input[type="email"], textarea {
+      width: 100%;
+      background: transparent;
+      border: 1px solid var(--border-light);
+      color: var(--fg);
+      padding: 0.75rem;
+      font-family: var(--mono);
+      font-size: 0.9rem;
+      appearance: none;
+      border-radius: 0;
+    }
+    input:focus, textarea:focus {
+      outline: none;
+      border-color: var(--accent);
+      background: rgba(204, 255, 0, 0.05);
+    }
+    textarea { min-height: 120px; resize: vertical; }
+    
+    .checkbox-wrap {
+      display: flex;
+      align-items: flex-start;
+      gap: 1rem;
+    }
+    input[type="checkbox"] {
+      appearance: none;
+      width: 20px;
+      height: 20px;
+      border: 1px solid var(--border-light);
+      background: transparent;
+      cursor: pointer;
+      position: relative;
+      flex-shrink: 0;
+    }
+    input[type="checkbox"]:checked {
+      background: var(--accent);
+      border-color: var(--accent);
+    }
+    input[type="checkbox"]:checked::after {
+      content: "X";
+      position: absolute;
+      top: 50%; left: 50%;
+      transform: translate(-50%, -50%);
+      color: var(--bg);
+      font-family: var(--mono);
+      font-size: 14px;
+      font-weight: bold;
+    }
+    
+    .form-status {
+      font-family: var(--mono);
+      font-size: 0.85rem;
+      padding: 1rem;
+      border: 1px solid transparent;
+      display: none;
+    }
+    .form-status:not(:empty) { display: block; }
+    .status-ok { border-color: var(--accent); color: var(--accent); background: rgba(204,255,0,0.1); }
+    .status-err { border-color: var(--danger); color: var(--danger); background: rgba(255,51,0,0.1); }
+    
+    .hp-trap { display: none; }
+
+    /* Footer */
+    footer {
+      padding: 2rem;
+      border-top: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+      font-family: var(--mono);
+      font-size: 0.75rem;
+      text-transform: uppercase;
+      background: var(--bg);
+    }
+
+    /* Responsive */
+    @media (max-width: 1024px) {
+      .hero { grid-template-columns: 1fr; }
+      .hero-text { border-right: none; border-bottom: 1px solid var(--border); }
+      .form-grid { grid-template-columns: 1fr; }
+      .tabs { flex-direction: row; flex-wrap: wrap; }
+      .tab-btn { flex: 1; text-align: center; border-bottom: none; border-right: 1px solid var(--border); }
+      .tab-btn:last-child { border-right: none; }
+    }
+    @media (max-width: 600px) {
+      h1 { font-size: 3rem; }
+      h2 { font-size: 2rem; }
+      .nav-links { display: none; }
+      section { padding: 4rem 1rem; }
+      .tabs { flex-direction: column; }
+      .tab-btn { border-right: none; border-bottom: 1px solid var(--border); }
     }
   </style>
 </head>
 <body>
-  <a class="skip-link" href="#main">Skip to content</a>
-  <header class="topbar">
-    <div class="wrap topbar-inner">
-      <a class="brand" href="#top" aria-label="Pico home"><span class="brand-mark" aria-hidden="true"></span><span>Pico</span></a>
-      <nav class="nav" aria-label="Primary navigation">
+
+  <div class="container">
+    <header>
+      <div class="logo mono" style="font-weight:bold; font-size:1.2rem; display:flex; gap:10px; align-items:center;">
+        <span style="background:var(--accent); color:var(--bg); padding:0 8px;">[P]</span> PICO
+      </div>
+      <nav class="nav-links">
         <a href="#architecture">Architecture</a>
         <a href="#voice">Voice</a>
         <a href="#platforms">Platforms</a>
         <a href="#performance">Performance</a>
         <a href="#install">Install</a>
       </nav>
-      <a class="nav-cta" href="https://github.com/tirthsaraiya29/Pico" target="_blank" rel="noopener">Explore the source <span class="arrow">↗</span></a>
-    </div>
-  </header>
+      <a class="btn btn-accent" href="https://github.com/tirthsaraiya29/Pico" target="_blank" rel="noopener">SOURCE HUB →</a>
+    </header>
 
-  <main id="main">
-    <section id="top" class="wrap hero">
+    <div class="hero">
       <div class="hero-text">
-        <div class="eyebrow"><span class="live-dot"></span> Local intelligence / Native desktop / Rust</div>
-        <h1>A quieter<br>kind of <span class="accent">intelligence.</span></h1>
-        <p class="hero-copy">Pico is a desktop assistant designed to understand an objective, find the right native action, ask when it needs clarity, and verify what happened. No remote model in the action loop. No giant web wrapper pretending to be a desktop app.</p>
-        <div class="hero-actions">
-          <a class="button button-primary" href="#install">Get started <span class="arrow">↗</span></a>
-          <a class="button button-secondary" href="#architecture">See how it works <span class="arrow">↓</span></a>
-        </div>
-        <div class="hero-foot">
-          <span><b>01</b> Local by default</span>
-          <span><b>02</b> Platform aware</span>
-          <span><b>03</b> Verified actions</span>
+        <div class="label" style="margin-bottom: 2rem;">STATUS: ONLINE // RUST NATIVE CORE</div>
+        <h1>A QUIETER<br>KIND OF<br><span class="hero-accent">INTELLIGENCE.</span></h1>
+        <p>Pico is a desktop assistant designed to understand an objective, find the right native action, ask when it needs clarity, and verify what happened. No remote model in the action loop. No giant web wrapper pretending to be a desktop app.</p>
+        <div style="display:flex; gap:1rem; margin-top: 3rem; flex-wrap: wrap;">
+          <a class="btn btn-accent" href="#install">GET STARTED ↓</a>
+          <a class="btn" href="#architecture">SYSTEM SPECS →</a>
         </div>
       </div>
-
-      <div class="console" aria-label="Decorative local assistant runtime diagram">
-        <div class="console-head">
-          <span class="tiny-label">Pico / Runtime status</span>
-          <span class="console-status"><i></i> On-device pipeline</span>
-        </div>
-        <div class="console-content">
-          <div class="orb-area">
-            <span class="orbit-label left">Intent</span>
-            <span class="orbit-label right">Action</span>
-            <div class="orb"><div class="orb-core">PICO</div><span class="orb-caption">Decision core / Rust</span></div>
+      
+      <div class="hero-stats">
+        <div class="terminal-box">
+          <div class="term-header">
+            <span>/bin/pico --status</span>
+            <span>MEM: 41.04MB</span>
           </div>
-          <div class="console-side">
-            <div class="side-metric"><strong>0</strong><span>Cloud inference calls</span></div>
-            <div class="side-metric"><strong>OS</strong><span>Native tool registry</span></div>
-            <div class="side-metric"><strong>✓</strong><span>Readback verified</span></div>
+          <div class="term-body">
+            <div class="term-line">
+              <span class="label">CLOUD INFERENCE CALLS</span>
+              <span class="term-big" style="color:var(--fg);">0</span>
+            </div>
+            <div class="term-line">
+              <span class="label">NATIVE TOOL REGISTRY</span>
+              <span class="term-big">OS</span>
+            </div>
+            <div class="term-line">
+              <span class="label">READBACK VERIFIED</span>
+              <span class="term-big">OK</span>
+            </div>
+            
+            <div style="margin-top: 2rem;">
+              <span class="label">LIVE SIGNAL / 16kHz MONO</span>
+              <div class="audio-trace">
+                <!-- Generating strict brutalist bars for trace -->
+                <div class="trace-bar" style="animation-duration: 0.8s;"></div>
+                <div class="trace-bar" style="animation-duration: 1.2s; animation-delay: 0.1s;"></div>
+                <div class="trace-bar" style="animation-duration: 0.9s; animation-delay: 0.3s;"></div>
+                <div class="trace-bar" style="animation-duration: 1.5s; animation-delay: 0.2s;"></div>
+                <div class="trace-bar" style="animation-duration: 0.7s; animation-delay: 0.5s;"></div>
+                <div class="trace-bar" style="animation-duration: 1.1s; animation-delay: 0.4s;"></div>
+                <div class="trace-bar" style="animation-duration: 1.3s; animation-delay: 0.6s;"></div>
+                <div class="trace-bar" style="animation-duration: 0.6s; animation-delay: 0.1s;"></div>
+                <div class="trace-bar" style="animation-duration: 1.0s; animation-delay: 0.7s;"></div>
+                <div class="trace-bar" style="animation-duration: 0.8s; animation-delay: 0.2s;"></div>
+                <div class="trace-bar" style="animation-duration: 1.4s; animation-delay: 0.5s;"></div>
+                <div class="trace-bar" style="animation-duration: 0.9s; animation-delay: 0.3s;"></div>
+                <div class="trace-bar" style="animation-duration: 1.2s; animation-delay: 0.1s;"></div>
+                <div class="trace-bar" style="animation-duration: 0.7s; animation-delay: 0.6s;"></div>
+                <div class="trace-bar" style="animation-duration: 1.5s; animation-delay: 0.4s;"></div>
+                <div class="trace-bar" style="animation-duration: 0.8s; animation-delay: 0.2s;"></div>
+              </div>
+            </div>
           </div>
         </div>
-        <div class="trace">
-          <div class="trace-title"><span>Live signal / illustrative</span><span>16 kHz mono</span></div>
-          <div class="trace-bars" aria-hidden="true">
-            <i style="--h:22%;--d:-.1s"></i><i style="--h:38%;--d:-.8s"></i><i style="--h:68%;--d:-.4s"></i><i style="--h:29%;--d:-1.2s"></i><i style="--h:84%;--d:-.7s"></i><i style="--h:54%;--d:-.2s"></i><i style="--h:35%;--d:-1.5s"></i><i style="--h:71%;--d:-.3s"></i><i style="--h:42%;--d:-1s"></i><i style="--h:93%;--d:-.6s"></i><i style="--h:47%;--d:-.15s"></i><i style="--h:32%;--d:-1.3s"></i><i style="--h:67%;--d:-.45s"></i><i style="--h:83%;--d:-.9s"></i><i style="--h:25%;--d:-.25s"></i><i style="--h:57%;--d:-1.1s"></i><i style="--h:76%;--d:-.55s"></i><i style="--h:36%;--d:-.05s"></i><i style="--h:91%;--d:-.85s"></i><i style="--h:44%;--d:-1.4s"></i><i style="--h:62%;--d:-.38s"></i><i style="--h:33%;--d:-.98s"></i><i style="--h:78%;--d:-.18s"></i><i style="--h:49%;--d:-1.2s"></i><i style="--h:27%;--d:-.68s"></i><i style="--h:72%;--d:-.3s"></i><i style="--h:40%;--d:-1.4s"></i><i style="--h:88%;--d:-.73s"></i><i style="--h:55%;--d:-.1s"></i><i style="--h:31%;--d:-.9s"></i>
-          </div>
-        </div>
-        <div class="console-foot"><span>Core / Rust workspace</span><span>Windows 11 + Linux</span><span>Local process</span></div>
       </div>
-    </section>
+    </div>
 
     <div class="ticker">
-      <div class="wrap ticker-inner">
-        <div class="ticker-item"><b>◆</b> Native tool routing</div>
-        <div class="ticker-item"><b>◆</b> Session-aware memory</div>
-        <div class="ticker-item"><b>◆</b> Permission-first execution</div>
-        <div class="ticker-item"><b>◆</b> No cloud dependency for wake</div>
-      </div>
+      <span>[ NATIVE TOOL ROUTING ]</span>
+      <span>[ SESSION-AWARE MEMORY ]</span>
+      <span>[ PERMISSION-FIRST EXECUTION ]</span>
+      <span>[ NO CLOUD DEPENDENCY FOR WAKE ]</span>
+      <span>[ NATIVE TOOL ROUTING ]</span>
+      <span>[ SESSION-AWARE MEMORY ]</span>
+      <span>[ PERMISSION-FIRST EXECUTION ]</span>
+      <span>[ NO CLOUD DEPENDENCY FOR WAKE ]</span>
     </div>
 
-    <section id="architecture" class="section wrap">
-      <div class="section-head reveal">
-        <div><div class="kicker">01 / Architecture</div><h2>From intent<br>to evidence.</h2></div>
-        <p class="section-intro">Pico does not hand a prompt to a black box and hope. It narrows a large host-specific tool catalogue, ranks a small candidate set, resolves missing arguments, enforces permission and checks the result.</p>
-      </div>
-      <div class="pipeline reveal">
-        <article class="pipe-step"><span class="num">01</span><span class="pipe-arrow">↗</span><h3>Listen</h3><p>Capture, wake gate and normalize.</p></article>
-        <article class="pipe-step"><span class="num">02</span><span class="pipe-arrow">↗</span><h3>Retrieve</h3><p>Search only the current host catalogue.</p></article>
-        <article class="pipe-step"><span class="num">03</span><span class="pipe-arrow">↗</span><h3>Rank</h3><p>Score a compact set of actions.</p></article>
-        <article class="pipe-step"><span class="num">04</span><span class="pipe-arrow">↗</span><h3>Clarify</h3><p>Ask instead of guessing arguments.</p></article>
-        <article class="pipe-step"><span class="num">05</span><span class="pipe-arrow">↗</span><h3>Authorize</h3><p>Apply sandbox and confirmation policy.</p></article>
-        <article class="pipe-step"><span class="num">06</span><h3>Verify</h3><p>Read back the actual system state.</p></article>
-      </div>
-    </section>
-
-    <section id="voice" class="section wrap">
-      <div class="wake-layout">
-        <div class="wake-copy reveal">
-          <div class="kicker">02 / Voice surface</div>
-          <h2>Speak once.<br>Stay in flow.</h2>
-          <p>A local wake phrase opens a short command window. The same audio worker feeds the detector and VAD; speech is withheld from STT until a match. The companion can answer with a small top nudge or a quiet circular listening treatment.</p>
-          <p>Wake matching uses a personal reference enrolled from your own recordings. It is on-device and has no cloud audio hop. Accuracy is being measured against real microphone and noise samples; the threshold defaults are not presented as a certified false-trigger rate.</p>
-          <div class="privacy-line"><b>PRIVATE / LOCAL</b><span>Microphone access remains in the signed-in user session. The wake detector does not open a second capture stream or inspect the screen.</span></div>
-          <div class="install-links"><a href="docs/WAKE_WORD.md">Enrollment and calibration guide ↗</a><a href="docs/VOICE_PIPELINE.md">Voice architecture ↗</a></div>
+    <section id="architecture">
+      <div class="label">01 // ARCHITECTURE</div>
+      <h2>FROM INTENT TO EVIDENCE.</h2>
+      <p>Pico does not hand a prompt to a black box and hope. It narrows a large host-specific tool catalogue, ranks a small candidate set, resolves missing arguments, enforces permission and checks the result.</p>
+      
+      <div class="b-grid">
+        <div class="b-card highlight">
+          <span class="step-num">01</span>
+          <h3>LISTEN</h3>
+          <p>Capture, wake gate and normalize.</p>
         </div>
-        <div class="mode-stack reveal">
-          <article class="mode-card">
-            <div class="mode-top"><span>Mode A / Nudge</span><span>Top edge</span></div>
-            <div class="mode-nudge">
-              <div class="nudge-pulse">◉</div>
-              <div class="nudge-copy"><strong>I'm listening</strong><small>LOCAL ACTIVATION / READY</small></div>
-              <span class="nudge-close">×</span>
-            </div>
-            <div class="mode-note"><b>Quietly present.</b>A compact panel appears near the top of the screen, then restores the previous window state.</div>
-          </article>
-          <article class="mode-card">
-            <div class="mode-top"><span>Mode B / Halo</span><span>Full edge</span></div>
-            <div class="halo-stage"><div class="halo-core">PICO</div></div>
-            <div class="mode-note"><b>One clear signal.</b>A restrained ring with subtle perimeter highlights, drawn as a lightweight desktop overlay.</div>
-          </article>
+        <div class="b-card highlight">
+          <span class="step-num">02</span>
+          <h3>RETRIEVE</h3>
+          <p>Search only the current host catalogue.</p>
+        </div>
+        <div class="b-card highlight">
+          <span class="step-num">03</span>
+          <h3>RANK</h3>
+          <p>Score a compact set of actions.</p>
+        </div>
+        <div class="b-card highlight">
+          <span class="step-num">04</span>
+          <h3>CLARIFY</h3>
+          <p>Ask instead of guessing arguments.</p>
+        </div>
+        <div class="b-card highlight">
+          <span class="step-num">05</span>
+          <h3>AUTHORIZE</h3>
+          <p>Apply sandbox and confirmation policy.</p>
+        </div>
+        <div class="b-card highlight">
+          <span class="step-num">06</span>
+          <h3>VERIFY</h3>
+          <p>Read back the actual system state.</p>
         </div>
       </div>
     </section>
 
-    <section id="capabilities" class="section wrap">
-      <div class="section-head reveal">
-        <div><div class="kicker">03 / System capabilities</div><h2>Useful, not noisy.</h2></div>
-        <p class="section-intro">The interesting part is not a voice bubble. It is the infrastructure underneath: discovery, state, authorization and reliable execution across two operating systems.</p>
+    <section id="voice">
+      <div class="label">02 // VOICE SURFACE</div>
+      <h2>SPEAK ONCE. STAY IN FLOW.</h2>
+      <p>A local wake phrase opens a short command window. The same audio worker feeds the detector and VAD; speech is withheld from STT until a match. The companion can answer with a small top nudge or a quiet circular listening treatment.</p>
+      <p>Wake matching uses a personal reference enrolled from your own recordings. It is on-device and has no cloud audio hop. Accuracy is being measured against real microphone and noise samples; the threshold defaults are not presented as a certified false-trigger rate.</p>
+      
+      <div style="margin: 2rem 0; padding: 1rem; border: 1px solid var(--accent); border-left: 10px solid var(--accent); background: rgba(204,255,0,0.05);">
+        <div class="label">WARNING: PRIVATE / LOCAL</div>
+        <p style="margin:0; color:var(--fg); font-size: 0.9rem;">Microphone access remains in the signed-in user session. The wake detector does not open a second capture stream or inspect the screen.</p>
       </div>
-      <div class="feature-grid reveal">
-        <article class="feature-card large">
-          <div class="feature-icon">⌘</div><h3>A decision model, not a text generator.</h3>
-          <p>BM25 retrieval and multi-feature ranking search the local tool index. Only a small candidate set reaches the decision stage. Clarification is session-scoped; action execution remains an explicit, validated step.</p>
-          <span class="feature-code">RETRIEVE → RANK → RESOLVE → EXECUTE</span>
-        </article>
-        <article class="feature-card small">
-          <div class="feature-icon">⌖</div><h3>Host-native by construction.</h3>
-          <p>Windows processes receive Windows tools; Linux processes receive Linux tools. Foreign tools are excluded before indexing, not hidden after selection.</p>
-          <span class="feature-code">WINDOWS ≠ LINUX</span>
-        </article>
-        <article class="feature-card half">
-          <div class="feature-icon">◈</div><h3>Security before side effects.</h3>
-          <p>Path boundaries, parameter contracts, confirmation challenges, authenticated local IPC and execution readback sit between an intention and a system change.</p>
-        </article>
-        <article class="feature-card half">
-          <div class="feature-icon">⌁</div><h3>Memory with a purpose.</h3>
-          <p>Conversation state, notes and learned outcomes support context without sending the user's desktop history to a hosted model.</p>
-        </article>
-      </div>
-    </section>
 
-    <section id="platforms" class="section wrap">
-      <div class="section-head reveal">
-        <div><div class="kicker">04 / Platform reach</div><h2>One core.<br>Two real hosts.</h2></div>
-        <p class="section-intro">The goal is behavioural parity, not pretending every command exists everywhere. Each process builds an index for its own platform and reports missing system capabilities honestly.</p>
-      </div>
-      <div class="platform-grid reveal">
-        <article class="platform-card">
-          <div class="platform-head"><h3>Windows 11</h3><span class="platform-tag">NATIVE</span></div>
-          <ul><li>Win32 / WinRT system integration</li><li>WASAPI audio and media sessions</li><li>Per-user logon task and desktop companion</li><li>PowerShell adapters with parameterized inputs</li></ul>
-          <p class="platform-note">MSVC release build · User-scoped startup · No LocalSystem microphone service</p>
-        </article>
-        <article class="platform-card">
-          <div class="platform-head"><h3>Linux</h3><span class="platform-tag">NATIVE</span></div>
-          <ul><li>MPRIS, sysfs and native process tools</li><li>ALSA / PipeWire / PulseAudio integration</li><li>systemd user service and desktop autostart</li><li>Parameterized shell adapters with sandbox boundaries</li></ul>
-          <p class="platform-note">Per-user service · No root daemon · Wayland tray fallback documented</p>
-        </article>
-      </div>
-    </section>
-
-    <section id="performance" class="section wrap">
-      <div class="section-head reveal">
-        <div><div class="kicker">05 / Measured, scoped</div><h2>Small surfaces.<br>Real numbers.</h2></div>
-        <p class="section-intro">Performance claims only mean something with a scope. These are repository-recorded Windows 11 measurements, not guarantees for every machine or the new wake detector.</p>
-      </div>
-      <div class="metrics reveal">
-        <div class="metric"><strong>2.08 MB</strong><span>Companion executable<br>release build</span></div>
-        <div class="metric"><strong>41.04 MB</strong><span>Companion working set<br>measured run</span></div>
-        <div class="metric"><strong>0.47%</strong><span>Single-core idle CPU<br>measured 10s window</span></div>
-        <div class="metric"><strong>21</strong><span>Decision benchmark queries<br>Top-1 95.2% / Top-3 100%</span></div>
-      </div>
-      <p class="metric-note reveal">The decision figures are from a 21-query test suite, not a broad independent benchmark. The wake detector's idle CPU, activation latency and false accept/reject rates are still pending a labelled acoustic test set and real-device measurements.</p>
-    </section>
-
-    <section id="install" class="section wrap">
-      <div class="section-head reveal">
-        <div><div class="kicker">06 / Start here</div><h2>Build it.<br>Keep it yours.</h2></div>
-        <p class="section-intro">Pico currently installs from source. The setup stays in your user account, preserves existing configuration and starts the runtime in your signed-in desktop audio session.</p>
-      </div>
-      <div class="install-grid reveal">
-        <article class="install-card">
-          <div class="platform-head"><h3>Windows</h3><span class="platform-tag">MSVC</span></div>
-          <p>Install Rust and Visual Studio C++ Build Tools, then run PowerShell from the source checkout.</p>
-          <div class="codebox">Set-ExecutionPolicy -Scope Process RemoteSigned<br>.\install.ps1</div>
-          <div class="install-links"><a href="docs/INSTALLATION.md">Full install and uninstall guide ↗</a><a href="docs/WAKE_WORD.md">Enroll wake phrase ↗</a></div>
-        </article>
-        <article class="install-card">
-          <div class="platform-head"><h3>Linux</h3><span class="platform-tag">SYSTEMD USER</span></div>
-          <p>Install Rust, pkg-config and ALSA development headers, then run from your logged-in desktop session.</p>
-          <div class="codebox">chmod +x install.sh<br>./install.sh<br>pico</div>
-          <div class="install-links"><a href="docs/INSTALLATION.md">Full install and uninstall guide ↗</a><a href="docs/WAKE_WORD.md">Enroll wake phrase ↗</a></div>
-        </article>
-      </div>
-      <div class="install-links reveal"><a href="https://github.com/tirthsaraiya29/Pico">Browse the repository ↗</a><a href="docs/ARCHITECTURE.md">Read the architecture ↗</a><a href="docs/WAKE_WORD.md">Wake-word setup ↗</a></div>
-    </section>
-
-    <section id="submit" class="section feedback-section">
-      <div class="wrap feedback-grid">
-        <div class="feedback-copy reveal">
-          <div class="kicker">07 / Build in public</div>
-          <h2>Find the edge.<br>Report it.</h2>
-          <p>Report a bug, propose a feature or send feedback. Public submissions create GitHub issues. Security reports are handled privately and are never published as public issues.</p>
-          <p class="mono-note">NO CREDENTIALS / NO ACCESS TOKENS / NO PRIVATE KEYS<br>Include reproducible steps and the commit you tested.</p>
-          <div class="install-links"><a href="https://github.com/tirthsaraiya29/Pico/issues">Existing issues ↗</a><a href="https://github.com/tirthsaraiya29/Pico/blob/main/SECURITY.md">Security policy ↗</a></div>
-        </div>
-        <div class="reveal">
-          <div class="tab-row" role="tablist" aria-label="Submission categories">
-            <button type="button" class="tab-btn" role="tab" aria-selected="true" data-cat="bug">Bug report</button>
-            <button type="button" class="tab-btn" role="tab" aria-selected="false" data-cat="feature">Feature idea</button>
-            <button type="button" class="tab-btn" role="tab" aria-selected="false" data-cat="appreciation">Feedback</button>
-            <button type="button" class="tab-btn" role="tab" aria-selected="false" data-cat="security">Private security report</button>
+      <div class="b-grid">
+        <div class="b-card">
+          <div class="label">MODE A / NUDGE (TOP EDGE)</div>
+          <div style="border:1px solid var(--fg); padding:1rem; margin:1rem 0; text-align:center; font-family:var(--mono);">
+            <span style="color:var(--accent);">[◉] I'M LISTENING</span><br>
+            <span style="font-size:0.7rem; color:var(--border-light);">LOCAL ACTIVATION / READY</span>
           </div>
-          <form id="portal-form" class="submit-form" novalidate>
-            <div class="hp-trap" aria-hidden="true"><label>Website <input type="text" name="website" tabindex="-1" autocomplete="off"></label></div>
-            <div id="dynamic-fields"></div>
-            <div class="field-grid">
-              <label class="field">Contact email (required if no phone)<input type="email" id="contact_email" name="contact_email" placeholder="you@example.com"></label>
-              <label class="field">Contact phone (optional)<input type="text" id="contact_phone" name="contact_phone" placeholder="+1 ..."></label>
-            </div>
-            <div class="field-grid">
-              <label class="field">GitHub username (optional)<input type="text" id="contact_github" name="contact_github" placeholder="octocat"></label>
-              <div class="checkbox-row"><input type="checkbox" id="contact_github_public" name="contact_github_public"><label for="contact_github_public">Credit my GitHub handle publicly on non-security issues</label></div>
-            </div>
-            <div class="submit-row">
-              <button type="submit" class="button button-primary" id="submit-btn">Send report <span class="arrow">↗</span></button>
-              <a href="https://github.com/tirthsaraiya29/Pico/issues" target="_blank" rel="noopener">Open GitHub Issues directly</a>
-            </div>
-            <div id="form-status" class="form-status" role="status" aria-live="polite"></div>
-          </form>
+          <p><b>Quietly present.</b> A compact panel appears near the top of the screen, then restores the previous window state.</p>
+        </div>
+        <div class="b-card">
+          <div class="label">MODE B / HALO (FULL EDGE)</div>
+          <div style="border:1px solid var(--fg); padding:1rem; margin:1rem 0; display:flex; justify-content:center; align-items:center; height: 80px;">
+            <div style="width:50px; height:50px; border:2px solid var(--accent); border-radius:50%; display:grid; place-items:center; font-family:var(--mono); font-size:0.6rem; color:var(--accent);">PICO</div>
+          </div>
+          <p><b>One clear signal.</b> A restrained ring with subtle perimeter highlights, drawn as a lightweight desktop overlay.</p>
         </div>
       </div>
     </section>
-  </main>
 
-  <footer>
-    <div class="wrap footer-inner">
-      <span class="footer-brand">Pico / <span style="color:var(--acid)">Local-first.</span></span>
-      <span>Rust · Windows 11 · Linux · GPL-3.0-only</span>
-      <span><a href="https://github.com/tirthsaraiya29/Pico">Source on GitHub ↗</a></span>
-    </div>
-  </footer>
+    <section id="capabilities">
+      <div class="label">03 // SYSTEM CAPABILITIES</div>
+      <h2>USEFUL, NOT NOISY.</h2>
+      
+      <div class="b-grid">
+        <div class="b-card" style="grid-column: 1 / -1;">
+          <h3>A DECISION MODEL, NOT A TEXT GENERATOR.</h3>
+          <p>BM25 retrieval and multi-feature ranking search the local tool index. Only a small candidate set reaches the decision stage. Clarification is session-scoped; action execution remains an explicit, validated step.</p>
+          <span class="code-tag">RETRIEVE → RANK → RESOLVE → EXECUTE</span>
+        </div>
+        <div class="b-card">
+          <h3>HOST-NATIVE BY CONSTRUCTION.</h3>
+          <p>Windows processes receive Windows tools; Linux processes receive Linux tools. Foreign tools are excluded before indexing, not hidden after selection.</p>
+          <span class="code-tag">WINDOWS ≠ LINUX</span>
+        </div>
+        <div class="b-card">
+          <h3>SECURITY BEFORE SIDE EFFECTS.</h3>
+          <p>Path boundaries, parameter contracts, confirmation challenges, authenticated local IPC and execution readback sit between an intention and a system change.</p>
+        </div>
+        <div class="b-card">
+          <h3>MEMORY WITH A PURPOSE.</h3>
+          <p>Conversation state, notes and learned outcomes support context without sending the user's desktop history to a hosted model.</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="platforms">
+      <div class="label">04 // PLATFORM REACH</div>
+      <h2>ONE CORE. TWO REAL HOSTS.</h2>
+      
+      <div class="b-grid">
+        <div class="b-card">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:1rem;">
+            <h3>WINDOWS 11</h3>
+            <span class="code-tag">NATIVE</span>
+          </div>
+          <ul style="list-style:none; padding:0; font-size:0.9rem; margin-bottom:1rem; display:flex; flex-direction:column; gap:0.5rem;">
+            <li>[+] Win32 / WinRT system integration</li>
+            <li>[+] WASAPI audio and media sessions</li>
+            <li>[+] Per-user logon task and desktop companion</li>
+            <li>[+] PowerShell adapters with parameterized inputs</li>
+          </ul>
+          <div class="label" style="color:var(--border-light);">MSVC release build · User-scoped startup · No LocalSystem microphone service</div>
+        </div>
+        
+        <div class="b-card">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:1rem;">
+            <h3>LINUX</h3>
+            <span class="code-tag">NATIVE</span>
+          </div>
+          <ul style="list-style:none; padding:0; font-size:0.9rem; margin-bottom:1rem; display:flex; flex-direction:column; gap:0.5rem;">
+            <li>[+] MPRIS, sysfs and native process tools</li>
+            <li>[+] ALSA / PipeWire / PulseAudio integration</li>
+            <li>[+] systemd user service and desktop autostart</li>
+            <li>[+] Parameterized shell adapters with sandbox boundaries</li>
+          </ul>
+          <div class="label" style="color:var(--border-light);">Per-user service · No root daemon · Wayland tray fallback documented</div>
+        </div>
+      </div>
+    </section>
+
+    <section id="performance">
+      <div class="label">05 // MEASURED, SCOPED</div>
+      <h2>SMALL SURFACES. REAL NUMBERS.</h2>
+      
+      <div class="b-grid" style="grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));">
+        <div class="b-card">
+          <div class="term-big">2.08</div>
+          <div class="label">MB</div>
+          <p style="font-size:0.8rem; margin-top:1rem;">Companion executable release build</p>
+        </div>
+        <div class="b-card">
+          <div class="term-big">41.04</div>
+          <div class="label">MB</div>
+          <p style="font-size:0.8rem; margin-top:1rem;">Companion working set measured run</p>
+        </div>
+        <div class="b-card">
+          <div class="term-big">0.47</div>
+          <div class="label">%</div>
+          <p style="font-size:0.8rem; margin-top:1rem;">Single-core idle CPU measured 10s window</p>
+        </div>
+        <div class="b-card">
+          <div class="term-big">21</div>
+          <div class="label">QUERIES</div>
+          <p style="font-size:0.8rem; margin-top:1rem;">Decision benchmark queries. Top-1 95.2% / Top-3 100%</p>
+        </div>
+      </div>
+      <p style="font-size:0.8rem; color:var(--border-light); margin-top:2rem;">The decision figures are from a 21-query test suite, not a broad independent benchmark. The wake detector's idle CPU, activation latency and false accept/reject rates are still pending a labelled acoustic test set and real-device measurements.</p>
+    </section>
+
+    <section id="install">
+      <div class="label">06 // START HERE</div>
+      <h2>BUILD IT. KEEP IT YOURS.</h2>
+      <p>Pico currently installs from source. The setup stays in your user account, preserves existing configuration and starts the runtime in your signed-in desktop audio session.</p>
+
+      <div class="b-grid">
+        <div class="b-card">
+          <h3>WINDOWS [MSVC]</h3>
+          <p style="font-size:0.9rem;">Install Rust and Visual Studio C++ Build Tools, then run PowerShell from the source checkout.</p>
+          <div class="code-block">
+Set-ExecutionPolicy -Scope Process RemoteSigned<br>
+.\install.ps1
+          </div>
+        </div>
+        <div class="b-card">
+          <h3>LINUX [SYSTEMD USER]</h3>
+          <p style="font-size:0.9rem;">Install Rust, pkg-config and ALSA development headers, then run from your logged-in desktop session.</p>
+          <div class="code-block">
+chmod +x install.sh<br>
+./install.sh<br>
+pico
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="submit">
+      <div class="label">07 // BUILD IN PUBLIC</div>
+      <h2>FIND THE EDGE. REPORT IT.</h2>
+      <p>Report a bug, propose a feature or send feedback. Public submissions create GitHub issues. Security reports are handled privately and are never published as public issues.</p>
+      
+      <div class="code-block" style="border-color:var(--danger); color:var(--danger); margin-bottom: 2rem;">
+        NO CREDENTIALS / NO ACCESS TOKENS / NO PRIVATE KEYS<br>
+        Include reproducible steps and the commit you tested.
+      </div>
+
+      <div class="form-grid">
+        <div class="tabs" role="tablist" aria-label="Submission categories">
+          <button type="button" class="tab-btn" role="tab" aria-selected="true" data-cat="bug">[BUG REPORT]</button>
+          <button type="button" class="tab-btn" role="tab" aria-selected="false" data-cat="feature">[FEATURE IDEA]</button>
+          <button type="button" class="tab-btn" role="tab" aria-selected="false" data-cat="appreciation">[FEEDBACK]</button>
+          <button type="button" class="tab-btn" role="tab" aria-selected="false" data-cat="security">[SECURITY REPORT]</button>
+        </div>
+
+        <form id="portal-form" novalidate>
+          <div class="hp-trap" aria-hidden="true"><label>Website <input type="text" name="website" tabindex="-1" autocomplete="off"></label></div>
+          
+          <div id="dynamic-fields" style="display:flex; flex-direction:column; gap:1.5rem;"></div>
+          
+          <div style="display:grid; grid-template-columns:1fr 1fr; gap:1rem;">
+            <div class="input-group">
+              <label for="contact_email">Contact email (required if no phone)</label>
+              <input type="email" id="contact_email" name="contact_email" placeholder="you@example.com">
+            </div>
+            <div class="input-group">
+              <label for="contact_phone">Contact phone (optional)</label>
+              <input type="text" id="contact_phone" name="contact_phone" placeholder="+1 ...">
+            </div>
+          </div>
+          
+          <div class="input-group">
+            <label for="contact_github">GitHub username (optional)</label>
+            <input type="text" id="contact_github" name="contact_github" placeholder="octocat">
+          </div>
+          
+          <div class="checkbox-wrap">
+            <input type="checkbox" id="contact_github_public" name="contact_github_public">
+            <label for="contact_github_public" style="color:var(--fg);">Credit my GitHub handle publicly on non-security issues</label>
+          </div>
+
+          <div style="display:flex; align-items:center; gap:2rem; flex-wrap:wrap; margin-top:1rem;">
+            <button type="submit" class="btn btn-accent" id="submit-btn">TRANSMIT REPORT</button>
+            <a href="https://github.com/tirthsaraiya29/Pico/issues" class="label" target="_blank" rel="noopener">OPEN GITHUB ISSUES DIRECTLY →</a>
+          </div>
+          
+          <div id="form-status" class="form-status" role="status" aria-live="polite"></div>
+        </form>
+      </div>
+    </section>
+
+    <footer>
+      <div>PICO // LOCAL-FIRST INTELLIGENCE.</div>
+      <div>RUST · WINDOWS 11 · LINUX · GPL-3.0-ONLY</div>
+    </footer>
+  </div>
+
   <script>
     (function () {
       const form = document.getElementById('portal-form');
@@ -552,56 +841,66 @@
       function renderFields(cat) {
         dyn.innerHTML = '';
         const list = schemas[cat] || schemas.bug;
-        const grid = document.createElement('div');
-        grid.className = 'field-grid';
+        
         for (const f of list) {
           if (f.type === 'checkbox') {
-            const row = document.createElement('div');
-            row.className = 'checkbox-row';
-            row.style.gridColumn = '1 / -1';
+            const wrap = document.createElement('div');
+            wrap.className = 'checkbox-wrap';
+            
             const inp = document.createElement('input');
             inp.type = 'checkbox';
             inp.id = 'fld_' + f.name;
             inp.dataset.fname = f.name;
             if (f.required) inp.required = true;
+            
             const lbl = document.createElement('label');
             lbl.htmlFor = inp.id;
             lbl.textContent = f.label;
-            row.appendChild(inp);
-            row.appendChild(lbl);
-            grid.appendChild(row);
+            lbl.style.color = 'var(--fg)';
+            lbl.style.cursor = 'pointer';
+            
+            wrap.appendChild(inp);
+            wrap.appendChild(lbl);
+            dyn.appendChild(wrap);
           } else {
+            const wrap = document.createElement('div');
+            wrap.className = 'input-group';
+            
             const lbl = document.createElement('label');
-            lbl.className = 'field';
-            if (f.type === 'textarea') lbl.style.gridColumn = '1 / -1';
+            lbl.htmlFor = 'fld_' + f.name;
             lbl.textContent = f.label;
+            
             const el = document.createElement(f.type === 'textarea' ? 'textarea' : 'input');
             if (f.type !== 'textarea') el.type = 'text';
+            el.id = 'fld_' + f.name;
             el.dataset.fname = f.name;
             if (f.placeholder) el.placeholder = f.placeholder;
             if (f.required) el.required = true;
-            lbl.appendChild(el);
-            grid.appendChild(lbl);
+            
+            wrap.appendChild(lbl);
+            wrap.appendChild(el);
+            dyn.appendChild(wrap);
           }
         }
-        dyn.appendChild(grid);
       }
 
       tabs.forEach(btn => {
         btn.addEventListener('click', () => {
           category = btn.dataset.cat;
           tabs.forEach(t => t.setAttribute('aria-selected', t === btn ? 'true' : 'false'));
+          statusEl.className = 'form-status';
           statusEl.textContent = '';
           renderFields(category);
         });
       });
 
+      // Initial Render
       renderFields(category);
 
       form.addEventListener('submit', async (ev) => {
         ev.preventDefault();
         statusEl.className = 'form-status';
-        statusEl.textContent = 'Submitting...';
+        statusEl.textContent = 'TRANSMITTING...';
 
         const fields = {};
         dyn.querySelectorAll('[data-fname]').forEach(el => {
@@ -625,24 +924,23 @@
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(payload)
           });
-          const data = await resp.json().catch(() => ({ ok: false, error: 'Non-JSON response' }));
+          const data = await resp.json().catch(() => ({ ok: false, error: 'NON-JSON RESPONSE' }));
           if (!resp.ok || !data.ok) {
             statusEl.className = 'form-status status-err';
-            statusEl.textContent = data.error || ('Submission failed (' + resp.status + ').');
+            statusEl.textContent = data.error || ('SUBMISSION FAILED [ERR ' + resp.status + '].');
             return;
           }
           statusEl.className = 'form-status status-ok';
           statusEl.textContent = data.reference
-            ? 'Received confidentially (Ref: ' + data.reference + ').'
-            : ('Created issue #' + data.number + ' on GitHub.');
+            ? 'RECEIVED CONFIDENTIALLY [REF: ' + data.reference + '].'
+            : ('CREATED ISSUE #' + data.number + ' ON GITHUB.');
           form.reset();
         } catch (err) {
           statusEl.className = 'form-status status-err';
-          statusEl.textContent = 'Submission endpoint unreachable from static preview. Use the GitHub Issues link.';
+          statusEl.textContent = 'ENDPOINT UNREACHABLE FROM STATIC ENVIRONMENT. USE DIRECT GITHUB LINK.';
         }
       });
     })();
   </script>
-
 </body>
 </html>
