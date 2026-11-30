@@ -1,6 +1,7 @@
 pub mod pipeline;
 pub mod stt;
 pub mod tts;
+pub mod wake_word;
 pub mod vad;
 
 pub use pipeline::VoicePipeline;
