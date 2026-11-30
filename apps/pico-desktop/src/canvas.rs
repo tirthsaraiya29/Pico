@@ -135,6 +135,12 @@ impl<'a> Canvas<'a> {
         self.buf.fill(px);
     }
 
+    /// Clears the drawing target to transparent pixels. Used only by the
+    /// screen-edge overlays, whose window backgrounds must not obscure apps.
+    pub fn clear_transparent(&mut self) {
+        self.buf.fill(0);
+    }
+
     #[inline]
     fn blend_pixel(&mut self, px: i32, py: i32, src: Rgb, alpha: f32) {
         if px < 0 || py < 0 || px >= self.width || py >= self.height || alpha <= 0.002 {
@@ -144,19 +150,28 @@ impl<'a> Canvas<'a> {
         if idx >= self.buf.len() {
             return;
         }
-        let a = alpha.clamp(0.0, 1.0);
-        if a >= 0.996 {
+        let src_alpha = alpha.clamp(0.0, 1.0);
+        if src_alpha >= 0.996 {
             self.buf[idx] = src.to_argb_u32(255);
             return;
         }
+
         let dst = self.buf[idx];
-        let dr = ((dst >> 16) & 0xff) as f32;
-        let dg = ((dst >> 8) & 0xff) as f32;
-        let db = (dst & 0xff) as f32;
-        let r = (dr + (src.r as f32 - dr) * a).round() as u32;
-        let g = (dg + (src.g as f32 - dg) * a).round() as u32;
-        let b = (db + (src.b as f32 - db) * a).round() as u32;
-        self.buf[idx] = 0xFF00_0000 | (r << 16) | (g << 8) | b;
+        let dst_alpha = ((dst >> 24) & 0xff) as f32 / 255.0;
+        let dst_r = ((dst >> 16) & 0xff) as f32;
+        let dst_g = ((dst >> 8) & 0xff) as f32;
+        let dst_b = (dst & 0xff) as f32;
+        let out_alpha = src_alpha + dst_alpha * (1.0 - src_alpha);
+        if out_alpha <= 0.0001 {
+            self.buf[idx] = 0;
+            return;
+        }
+        let dst_weight = dst_alpha * (1.0 - src_alpha);
+        let r = ((src.r as f32 * src_alpha + dst_r * dst_weight) / out_alpha).round() as u32;
+        let g = ((src.g as f32 * src_alpha + dst_g * dst_weight) / out_alpha).round() as u32;
+        let b = ((src.b as f32 * src_alpha + dst_b * dst_weight) / out_alpha).round() as u32;
+        let a = (out_alpha * 255.0).round() as u32;
+        self.buf[idx] = (a << 24) | (r << 16) | (g << 8) | b;
     }
 
     /// Evaluates signed distance to rounded box center (negative = inside).
