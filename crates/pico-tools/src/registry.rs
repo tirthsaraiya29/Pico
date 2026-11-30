@@ -131,8 +131,10 @@ impl ToolRegistry {
     pub fn register(&mut self, tool: Arc<dyn Tool>) {
         let schema = tool.parameters_schema();
         if let Err(err) = Self::validate_schema(tool.name(), &schema) {
-            warn!(error = %err, "Tool schema validation failed");
-            debug_assert!(false, "{}", err);
+            // Never make an invalid tool executable or visible to the decision model.
+            // A debug-only assertion is insufficient because release builds must fail closed too.
+            warn!(tool = %tool.name(), error = %err, "Rejected tool with invalid schema");
+            return;
         }
         debug!(name = %tool.name(), "Registered tool");
         self.tools.insert(tool.name().to_string(), tool);
@@ -309,6 +311,43 @@ impl ToolRegistry {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use pico_core::traits::PermissionTier;
+
+    struct InvalidSchemaTool;
+
+    #[async_trait::async_trait]
+    impl Tool for InvalidSchemaTool {
+        fn name(&self) -> &str {
+            "invalid_schema_tool"
+        }
+
+        fn description(&self) -> &str {
+            "A deliberately malformed test tool"
+        }
+
+        fn parameters_schema(&self) -> serde_json::Value {
+            serde_json::json!({ "type": "array" })
+        }
+
+        fn permission_tier(&self) -> PermissionTier {
+            PermissionTier::ReadOnly
+        }
+
+        async fn execute(
+            &self,
+            _arguments: serde_json::Value,
+        ) -> pico_core::error::Result<serde_json::Value> {
+            Ok(serde_json::json!({}))
+        }
+    }
+
+    #[test]
+    fn invalid_schema_tools_are_never_registered() {
+        let mut registry = ToolRegistry::new(SecurityPolicy::new(false, false), None);
+        registry.register(Arc::new(InvalidSchemaTool));
+        assert!(registry.get_tool("invalid_schema_tool").is_none());
+        assert!(registry.all_tools().is_empty());
+    }
 
     #[test]
     fn test_validate_schema_catches_malformed_definitions() {
