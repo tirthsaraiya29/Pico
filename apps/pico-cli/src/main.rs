@@ -8,6 +8,7 @@ use pico_core::events::PicoEvent;
 use pico_core::traits::SpeechSynthesizer;
 use pico_orchestrator::PicoRuntime;
 use pico_security::ConfirmationProvider;
+use pico_voice::WakeWordSpotter;
 use std::collections::VecDeque;
 use std::io::{self, Write};
 use std::path::PathBuf;
@@ -44,6 +45,11 @@ enum Commands {
     Tools,
     /// Enumerate audio input and output devices
     Devices,
+    /// Manage the local wake-phrase model
+    Wakeword {
+        #[command(subcommand)]
+        action: WakewordAction,
+    },
     /// Continuous learning controls, checkpoints, and experience dataset
     Learn {
         #[command(subcommand)]
@@ -60,6 +66,21 @@ enum Commands {
         #[arg(short, long, default_value = "configs/pico.toml")]
         output: PathBuf,
     },
+}
+
+#[derive(Subcommand)]
+enum WakewordAction {
+    /// Enrol a personal wake phrase from at least three WAV recordings
+    Enroll {
+        /// Separate recordings containing only the configured wake phrase
+        #[arg(required = true)]
+        samples: Vec<PathBuf>,
+        /// Override the phrase name stored in the model
+        #[arg(long)]
+        phrase: Option<String>,
+    },
+    /// Show local wake-word model readiness
+    Status,
 }
 
 #[derive(Subcommand)]
@@ -198,6 +219,52 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
             );
             for (idx, dev) in outputs.iter().enumerate() {
                 println!("  [{}] {:?}", idx, dev);
+            }
+        }
+        Commands::Wakeword { action } => {
+            let mut config = load_or_default_config(&cli.config);
+            match action {
+                WakewordAction::Enroll { samples, phrase } => {
+                    if let Some(phrase) = phrase {
+                        config.voice.wake_word.phrase = phrase;
+                    }
+                    let path = WakeWordSpotter::enroll_from_wav_samples(
+                        &config.voice.wake_word,
+                        &samples,
+                    )?;
+                    println!(
+                        "{} Enrolled '{}' using {} recordings.",
+                        "[OK]".green().bold(),
+                        config.voice.wake_word.phrase,
+                        samples.len()
+                    );
+                    println!("  Local model: {}", path.display());
+                    println!("  No audio was uploaded.");
+                }
+                WakewordAction::Status => {
+                    let path = WakeWordSpotter::model_path(&config.voice.wake_word);
+                    if path.is_file() {
+                        match WakeWordSpotter::load(&config.voice.wake_word) {
+                            Ok(_) => println!(
+                                "{} Wake phrase '{}' is ready.",
+                                "[READY]".green().bold(),
+                                config.voice.wake_word.phrase
+                            ),
+                            Err(error) => {
+                                eprintln!("{} {}", "[ERROR]".red().bold(), error);
+                                std::process::exit(1);
+                            }
+                        }
+                    } else {
+                        println!(
+                            "{} Wake phrase '{}' is not enrolled.",
+                            "[NOT ENROLLED]".yellow().bold(),
+                            config.voice.wake_word.phrase
+                        );
+                        println!("Record at least three WAV examples and run:");
+                        println!("  pico-cli --config <config> wakeword enroll sample1.wav sample2.wav sample3.wav");
+                    }
+                }
             }
         }
         Commands::Learn { action } => {
@@ -480,7 +547,11 @@ async fn run_voice_loop(
     }
     println!(
         "{}",
-        if enable_voice {
+        if enable_voice && runtime.voice().wake_word_enabled() && runtime.voice().wake_word_ready() {
+            "  [Wake Phrase Ready] Say 'Pico' to activate..."
+        } else if enable_voice && runtime.voice().wake_word_enabled() {
+            "  [Wake Phrase Not Enrolled] Run 'pico-cli wakeword enroll'..."
+        } else if enable_voice {
             "  [Voice Active] Listening for speech..."
         } else {
             "  [IPC Only] Voice capture disabled (--no-voice)."
@@ -516,6 +587,32 @@ async fn run_voice_loop(
     tokio::spawn(async move {
         while let Ok(event) = event_rx.recv().await {
             match event {
+                PicoEvent::WakeWordDetected {
+                    phrase,
+                    score,
+                    sequence,
+                    ..
+                } => {
+                    println!(
+                        "\n{} Wake phrase '{}' matched ({:.0}%, event {}).",
+                        "[WAKE]".green().bold(),
+                        phrase,
+                        score * 100.0,
+                        sequence
+                    );
+                }
+                PicoEvent::WakeWordStatus {
+                    ready,
+                    phrase,
+                    error,
+                    ..
+                } => {
+                    if ready {
+                        println!("{} Wake phrase '{}' is ready.", "[WAKE]".green().bold(), phrase);
+                    } else if let Some(error) = error {
+                        println!("{} Wake phrase unavailable: {}", "[WAKE]".yellow().bold(), error);
+                    }
+                }
                 PicoEvent::VoiceActivityStarted { .. } => {
                     print!(
                         "\r{} Listening...                 ",
