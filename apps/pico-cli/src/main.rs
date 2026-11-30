@@ -547,7 +547,8 @@ async fn run_voice_loop(
     }
     println!(
         "{}",
-        if enable_voice && runtime.voice().wake_word_enabled() && runtime.voice().wake_word_ready() {
+        if enable_voice && runtime.voice().wake_word_enabled() && runtime.voice().wake_word_ready()
+        {
             "  [Wake Phrase Ready] Say 'Pico' to activate..."
         } else if enable_voice && runtime.voice().wake_word_enabled() {
             "  [Wake Phrase Not Enrolled] Run 'pico-cli wakeword enroll'..."
@@ -608,9 +609,17 @@ async fn run_voice_loop(
                     ..
                 } => {
                     if ready {
-                        println!("{} Wake phrase '{}' is ready.", "[WAKE]".green().bold(), phrase);
+                        println!(
+                            "{} Wake phrase '{}' is ready.",
+                            "[WAKE]".green().bold(),
+                            phrase
+                        );
                     } else if let Some(error) = error {
-                        println!("{} Wake phrase unavailable: {}", "[WAKE]".yellow().bold(), error);
+                        println!(
+                            "{} Wake phrase unavailable: {}",
+                            "[WAKE]".yellow().bold(),
+                            error
+                        );
                     }
                 }
                 PicoEvent::VoiceActivityStarted { .. } => {

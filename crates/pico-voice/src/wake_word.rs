@@ -4,8 +4,8 @@
 use pico_core::config::WakeWordConfig;
 use pico_core::error::{PicoError, Result};
 use rustpotter::{
-    Endianness, Rustpotter, RustpotterConfig, SampleFormat, ScoreMode, VADMode,
-    WakewordRef, WakewordRefBuildFromFiles, WakewordSave,
+    Endianness, Rustpotter, RustpotterConfig, SampleFormat, ScoreMode, VADMode, WakewordRef,
+    WakewordRefBuildFromFiles, WakewordSave,
 };
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -63,13 +63,11 @@ impl WakeWordSpotter {
             )));
         }
 
-        let mut detector = Rustpotter::new(&Self::detector_config(config))
-            .map_err(|e| PicoError::Audio(format!("Could not initialize wake-word detector: {e}")))?;
+        let mut detector = Rustpotter::new(&Self::detector_config(config)).map_err(|e| {
+            PicoError::Audio(format!("Could not initialize wake-word detector: {e}"))
+        })?;
         detector
-            .add_wakeword_from_file(
-                &config.phrase,
-                &path.to_string_lossy(),
-            )
+            .add_wakeword_from_file(&config.phrase, &path.to_string_lossy())
             .map_err(|e| PicoError::Audio(format!("Could not load wake-word reference: {e}")))?;
         let frame_samples = detector.get_samples_per_frame();
         if frame_samples == 0 || frame_samples > 4096 {
@@ -115,7 +113,10 @@ impl WakeWordSpotter {
                     path.display()
                 )));
             }
-            if !path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("wav")) {
+            if !path
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("wav"))
+            {
                 return Err(PicoError::Config(format!(
                     "Enrollment sample must use WAV format: {}",
                     path.display()
