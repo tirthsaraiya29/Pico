@@ -19,6 +19,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
+[[ "$(uname -s)" == "Linux" ]] || fail "This installer supports Linux only."
 [[ -f "$ROOT/Cargo.toml" ]] || fail "Run this installer from the Pico source checkout."
 command -v cargo >/dev/null 2>&1 || fail "Rust/Cargo is required. Install the stable toolchain from https://rustup.rs/."
 command -v rustc >/dev/null 2>&1 || fail "rustc was not found on PATH."
@@ -45,6 +46,8 @@ done
 [[ -f "$ROOT/configs/pico.toml" ]] || fail "Default configuration is missing."
 
 mkdir -p -- "$INSTALL_ROOT" "$CONFIG_ROOT" "$BIN_ROOT"
+INSTALL_ROOT="$(cd -- "$INSTALL_ROOT" && pwd -P)"
+CONFIG_ROOT="$(cd -- "$CONFIG_ROOT" && pwd -P)"
 if [[ ! -e "$CONFIG_ROOT/pico.toml" ]]; then
     install -m 0600 -- "$ROOT/configs/pico.toml" "$CONFIG_ROOT/pico.toml"
 fi
