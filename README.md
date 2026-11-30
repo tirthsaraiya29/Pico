@@ -86,6 +86,7 @@ pico-cli init-config   Generate default configs/pico.toml
 
 ## Documentation
 
+- [Installation Guide](docs/INSTALLATION.md)
 - [System Architecture](docs/ARCHITECTURE.md)
 - [Audio & Voice Pipeline](docs/VOICE_PIPELINE.md)
 - [Tools & Host Verification Guide](docs/TOOLS_GUIDE.md)
