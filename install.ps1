@@ -68,13 +68,30 @@ try {
     if ($daemon -and -not $daemon.HasExited) { Stop-Process -Id $daemon.Id -ErrorAction SilentlyContinue }
 }
 '@
-    Set-Content -LiteralPath (Join-Path $InstallDir "Pico.ps1") -Value $launcher -Encoding UTF8
+    $launcherPath = Join-Path $InstallDir "Pico.ps1"
+    Set-Content -LiteralPath $launcherPath -Value $launcher -Encoding UTF8
     $cmd = @("@echo off", "setlocal", 'powershell.exe -NoLogo -NoProfile -File "%~dp0Pico.ps1"') -join [Environment]::NewLine
     Set-Content -LiteralPath (Join-Path $InstallDir "Pico.cmd") -Value $cmd -Encoding ASCII
+
+    # Start in the interactive user's logon session so microphone permissions
+    # and the desktop audio stack are available. Never install a SYSTEM service.
+    $taskName = "Pico Assistant (User)"
+    $userId = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
+    $taskAction = New-ScheduledTaskAction -Execute "powershell.exe" -Argument ('-NoLogo -NoProfile -WindowStyle Hidden -ExecutionPolicy RemoteSigned -File "' + $launcherPath + '"')
+    $taskTrigger = New-ScheduledTaskTrigger -AtLogOn -User $userId
+    $taskPrincipal = New-ScheduledTaskPrincipal -UserId $userId -LogonType Interactive -RunLevel Limited
+    $taskSettings = New-ScheduledTaskSettingsSet -StartWhenAvailable -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Seconds 0) -RestartCount 3 -RestartInterval (New-TimeSpan -Seconds 10) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+    Register-ScheduledTask -TaskName $taskName -Action $taskAction -Trigger $taskTrigger -Principal $taskPrincipal -Settings $taskSettings -Description "Starts the Pico assistant in the signed-in user session." -Force | Out-Null
+
+    $uninstaller = Join-Path $repoRoot "uninstall.ps1"
+    if (Test-Path -LiteralPath $uninstaller -PathType Leaf) {
+        Copy-Item -LiteralPath $uninstaller -Destination (Join-Path $InstallDir "Uninstall-Pico.ps1") -Force
+    }
     Write-Host ""
     Write-Host "Pico installed to: $InstallDir" -ForegroundColor Green
     Write-Host "Launch with: $(Join-Path $InstallDir 'Pico.cmd')"
     Write-Host "Your existing configuration was preserved."
+    Write-Host "Pico will start automatically when this user signs in (no administrator service)."
     Write-Host "For security, file access remains restricted to configured allowed_directories."
 } finally {
     if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue }
