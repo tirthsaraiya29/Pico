@@ -42,7 +42,8 @@ jobs:
             ~/.cargo/registry/index/
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
-          key: ubuntu-lock-\${{ hashFiles('**/Cargo.toml') }}
+            target/
+          key: ubuntu-lock-${{ hashFiles('**/Cargo.toml') }}
           restore-keys: |
             ubuntu-lock-
 
