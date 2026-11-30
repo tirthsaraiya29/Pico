@@ -20,7 +20,7 @@ use pico_platform::{
     PlatformClipboard, PlatformMedia, PlatformSysInfo, SystemStats,
 };
 use softbuffer::{Context, Surface};
-use state::{ActiveTab, CompanionState, PomodoroPhase};
+use state::{ActiveTab, CompanionState, PomodoroPhase, WakeUiMode};
 use std::num::NonZeroU32;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -63,6 +63,9 @@ struct Args {
     /// Measure actual idle RSS/CPU over 2.5 seconds and exit with JSON metrics
     #[arg(long)]
     benchmark_self: bool,
+    /// Start with the companion window visible instead of waiting for wake activation
+    #[arg(long)]
+    show: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -141,6 +144,8 @@ enum UiAction {
     ToggleDaemonMute,
     InterruptDaemonSpeech,
     ClearAskHistory,
+    CycleWakeUiMode,
+    DismissWakeUi,
 }
 
 struct HitBox {
@@ -176,6 +181,21 @@ enum DaemonCommand {
     RespondConfirmation(String, bool),
     SetVoicePaused(bool),
     InterruptSpeech,
+}
+
+#[derive(Clone, Copy)]
+enum HaloEdge {
+    Top,
+    Bottom,
+    Left,
+    Right,
+}
+
+struct EdgeOverlay {
+    window: Rc<Window>,
+    _context: Context<Rc<Window>>,
+    surface: Surface<Rc<Window>, Rc<Window>>,
+    edge: HaloEdge,
 }
 
 struct CompanionApp {
@@ -220,6 +240,13 @@ struct CompanionApp {
     platform_tx: mpsc::Sender<PlatformCommand>,
     tray_handle: Option<TrayHandle>,
     bench_started: Option<Instant>,
+    wake_ui_until: Option<Instant>,
+    wake_animation_started: Option<Instant>,
+    last_wake_sequence: u64,
+    wake_saved_visible: bool,
+    wake_saved_position: Option<PhysicalPosition<i32>>,
+    wake_saved_size: Option<LogicalSize<f64>>,
+    edge_halos: Vec<EdgeOverlay>,
 }
 
 impl CompanionApp {
@@ -243,6 +270,10 @@ impl CompanionApp {
             WIN_H_FULL as f32
         };
         let audio_state = PlatformAudio::get_state().ok();
+        // The companion stays out of the way until requested by the user or
+        // activated by the locally verified wake phrase.
+        let initially_visible = args.show || args.expanded || args.compact || args.benchmark_self;
+        visible_flag.store(initially_visible, Ordering::Release);
         Self {
             args,
             window: None,
@@ -264,7 +295,7 @@ impl CompanionApp {
             daemon_snapshot: None,
             ask_messages: Vec::new(),
             ask_busy: false,
-            visible: true,
+            visible: initially_visible,
             hovered_idx: None,
             dragging_slider: false,
             drag_hover_count: 0,
@@ -291,6 +322,13 @@ impl CompanionApp {
             platform_tx,
             tray_handle,
             bench_started: None,
+            wake_ui_until: None,
+            wake_animation_started: None,
+            last_wake_sequence: 0,
+            wake_saved_visible: false,
+            wake_saved_position: None,
+            wake_saved_size: None,
+            edge_halos: Vec::new(),
         }
     }
 
@@ -677,7 +715,230 @@ impl CompanionApp {
                 self.ask_messages.clear();
                 self.request_redraw();
             }
+            UiAction::CycleWakeUiMode => {
+                self.state.wake_ui_mode = self.state.wake_ui_mode.next();
+                self.save_state();
+                self.set_toast(format!("Wake display: {}", self.state.wake_ui_mode.label()));
+                self.request_redraw();
+            }
+            UiAction::DismissWakeUi => {
+                self.dismiss_wake_ui(event_loop);
+            }
         }
+    }
+
+    fn now_epoch_ms() -> u64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|duration| duration.as_millis() as u64)
+            .unwrap_or(0)
+    }
+
+    fn trigger_wake_ui(&mut self, event_loop: &ActiveEventLoop, active_until_ms: u64) {
+        let now_ms = Self::now_epoch_ms();
+        let remaining_ms = active_until_ms.saturating_sub(now_ms);
+        if remaining_ms == 0 {
+            return;
+        }
+
+        if self.wake_ui_until.is_none() {
+            self.wake_saved_visible = self.visible;
+            if let Some(window) = self.window.as_ref() {
+                self.wake_saved_position = window.outer_position().ok();
+                self.wake_saved_size = Some(window.inner_size().to_logical(window.scale_factor()));
+            }
+        }
+
+        self.wake_ui_until = Some(Instant::now() + Duration::from_millis(remaining_ms.min(60_000)));
+        self.wake_animation_started = Some(Instant::now());
+        self.visible = true;
+        self.visible_flag.store(true, Ordering::Relaxed);
+
+        let (width, height) = match self.state.wake_ui_mode {
+            WakeUiMode::Nudge => (440.0, 96.0),
+            WakeUiMode::Halo => (360.0, 184.0),
+        };
+
+        if let Some(window) = self.window.as_ref() {
+            let _ = window.request_inner_size(LogicalSize::new(width, height));
+            if let Some(monitor) = window
+                .current_monitor()
+                .or_else(|| event_loop.primary_monitor())
+            {
+                let size = monitor.size();
+                let position = monitor.position();
+                let scale = monitor.scale_factor();
+                let px_width = (width * scale).round() as i32;
+                let x = position.x + ((size.width as i32 - px_width) / 2).max(0);
+                let y = position.y + (16.0 * scale).round() as i32;
+                window.set_outer_position(PhysicalPosition::new(x, y));
+            }
+            window.set_visible(true);
+        }
+
+        if self.state.wake_ui_mode == WakeUiMode::Halo {
+            self.create_edge_halos(event_loop);
+        } else {
+            self.edge_halos.clear();
+        }
+        self.request_redraw();
+        for edge in &self.edge_halos {
+            edge.window.request_redraw();
+        }
+    }
+
+    fn dismiss_wake_ui(&mut self, _event_loop: &ActiveEventLoop) {
+        if self.wake_ui_until.take().is_none() {
+            return;
+        }
+        self.wake_animation_started = None;
+        self.edge_halos.clear();
+
+        if let Some(window) = self.window.as_ref() {
+            if let Some(size) = self.wake_saved_size.take() {
+                let _ = window.request_inner_size(size);
+            }
+            if let Some(position) = self.wake_saved_position.take() {
+                window.set_outer_position(position);
+            }
+            window.set_visible(self.wake_saved_visible);
+        }
+
+        self.visible = self.wake_saved_visible;
+        self.visible_flag.store(self.visible, Ordering::Relaxed);
+        self.request_redraw();
+    }
+
+    fn create_edge_halos(&mut self, event_loop: &ActiveEventLoop) {
+        if !self.edge_halos.is_empty() {
+            return;
+        }
+        let Some(monitor) = self
+            .window
+            .as_ref()
+            .and_then(|window| window.current_monitor())
+            .or_else(|| event_loop.primary_monitor())
+        else {
+            return;
+        };
+
+        let monitor_position = monitor.position();
+        let monitor_size = monitor.size();
+        let scale = monitor.scale_factor().max(1.0);
+        let thickness_px = 10i32;
+        let left = monitor_position.x;
+        let top = monitor_position.y;
+        let width = monitor_size.width as i32;
+        let height = monitor_size.height as i32;
+        let specs = [
+            (
+                HaloEdge::Top,
+                LogicalPosition::new(left as f64 / scale, top as f64 / scale),
+                LogicalSize::new(width as f64 / scale, thickness_px as f64 / scale),
+            ),
+            (
+                HaloEdge::Bottom,
+                LogicalPosition::new(
+                    left as f64 / scale,
+                    (top + height - thickness_px) as f64 / scale,
+                ),
+                LogicalSize::new(width as f64 / scale, thickness_px as f64 / scale),
+            ),
+            (
+                HaloEdge::Left,
+                LogicalPosition::new(left as f64 / scale, (top + thickness_px) as f64 / scale),
+                LogicalSize::new(
+                    thickness_px as f64 / scale,
+                    (height - 2 * thickness_px) as f64 / scale,
+                ),
+            ),
+            (
+                HaloEdge::Right,
+                LogicalPosition::new(
+                    (left + width - thickness_px) as f64 / scale,
+                    (top + thickness_px) as f64 / scale,
+                ),
+                LogicalSize::new(
+                    thickness_px as f64 / scale,
+                    (height - 2 * thickness_px) as f64 / scale,
+                ),
+            ),
+        ];
+
+        for (edge, position, size) in specs {
+            let attrs = WindowAttributes::default()
+                .with_title("Pico activation edge")
+                .with_inner_size(size)
+                .with_position(position)
+                .with_resizable(false)
+                .with_decorations(false)
+                .with_transparent(true)
+                .with_window_level(WindowLevel::AlwaysOnTop);
+            let Ok(window) = event_loop.create_window(attrs) else {
+                continue;
+            };
+            let window = Rc::new(window);
+            let _ = window.set_cursor_hittest(false);
+            let Ok(context) = Context::new(window.clone()) else {
+                continue;
+            };
+            let Ok(surface) = Surface::new(&context, window.clone()) else {
+                continue;
+            };
+            window.request_redraw();
+            self.edge_halos.push(EdgeOverlay {
+                window,
+                _context: context,
+                surface,
+                edge,
+            });
+        }
+    }
+
+    fn render_edge_halo(&mut self, index: usize) {
+        let Some(edge) = self.edge_halos.get_mut(index) else {
+            return;
+        };
+        let size = edge.window.inner_size();
+        let (Some(width), Some(height)) =
+            (NonZeroU32::new(size.width), NonZeroU32::new(size.height))
+        else {
+            return;
+        };
+        if edge.surface.resize(width, height).is_err() {
+            return;
+        }
+        let Ok(mut buffer) = edge.surface.buffer_mut() else {
+            return;
+        };
+        let w = size.width as i32;
+        let h = size.height as i32;
+        let mut canvas = Canvas::new(&mut buffer, w, h, 1.0);
+        canvas.clear_transparent();
+        let elapsed = self
+            .wake_animation_started
+            .map(|start| start.elapsed().as_secs_f32())
+            .unwrap_or(0.0);
+        let pulse = 0.52 + (elapsed * 2.1).sin().abs() * 0.24;
+        match edge.edge {
+            HaloEdge::Top => {
+                canvas.fill_rounded_rect(Rect::new(0, 0, w, h), 2.0, C_ACCENT, pulse * 0.30);
+                canvas.fill_rounded_rect(Rect::new(0, h / 2 - 1, w, 2), 1.0, C_ACCENT, 0.95);
+            }
+            HaloEdge::Bottom => {
+                canvas.fill_rounded_rect(Rect::new(0, 0, w, h), 2.0, C_ACCENT, pulse * 0.22);
+                canvas.fill_rounded_rect(Rect::new(0, h / 2 - 1, w, 2), 1.0, C_ACCENT, 0.75);
+            }
+            HaloEdge::Left => {
+                canvas.fill_rounded_rect(Rect::new(0, 0, w, h), 2.0, C_ACCENT, pulse * 0.26);
+                canvas.fill_rounded_rect(Rect::new(w / 2 - 1, 0, 2, h), 1.0, C_ACCENT, 0.90);
+            }
+            HaloEdge::Right => {
+                canvas.fill_rounded_rect(Rect::new(0, 0, w, h), 2.0, C_ACCENT, pulse * 0.26);
+                canvas.fill_rounded_rect(Rect::new(w / 2 - 1, 0, 2, h), 1.0, C_ACCENT, 0.90);
+            }
+        }
+        let _ = buffer.present();
     }
 
     fn render(&mut self) {
@@ -749,8 +1010,115 @@ impl CompanionApp {
         cv.stroke_rounded_rect(Rect::new(0, 0, log_w, log_h), 12.0, C_BORDER, 1.0);
 
         let fonts = &self.fonts;
+
+        if self
+            .wake_ui_until
+            .is_some_and(|until| Instant::now() < until)
+        {
+            let started = self.wake_animation_started.unwrap_or_else(Instant::now);
+            let elapsed = started.elapsed().as_secs_f32();
+            match self.state.wake_ui_mode {
+                WakeUiMode::Nudge => {
+                    cv.clear(C_BG);
+                    let panel = Rect::new(8, 6, log_w - 16, log_h - 12);
+                    cv.fill_rounded_gradient(panel, 24.0, C_CARD, C_CARD_ALT, 0.98);
+                    cv.stroke_rounded_rect(panel, 24.0, C_ACCENT, 1.1);
+                    cv.fill_rounded_rect(Rect::new(20, 22, 3, log_h - 44), 1.5, C_ACCENT, 0.9);
+                    let pulse = 0.45 + 0.35 * (elapsed * 2.4).sin().abs();
+                    cv.stroke_circle(54.0, log_h as f32 / 2.0, 18.0, C_ACCENT, 2.0, pulse);
+                    cv.stroke_arc(
+                        54.0,
+                        log_h as f32 / 2.0,
+                        18.0,
+                        0.25 + 0.65 * pulse,
+                        C_GREEN,
+                        2.0,
+                        0.9,
+                    );
+                    cv.draw_text_clipped(fonts, "PICO", 84, 23, 140, 19.0, true, C_FG);
+                    cv.draw_text_clipped(fonts, "I'm listening", 84, 49, 190, 12.0, false, C_MUTED);
+                    let dismiss = Rect::new(log_w - 82, 33, 58, 30);
+                    cv.fill_rounded_rect(dismiss, 9.0, C_CARD_ALT, 1.0);
+                    cv.draw_text_clipped(
+                        fonts,
+                        "Close",
+                        dismiss.x + 12,
+                        dismiss.y + 8,
+                        40,
+                        11.0,
+                        false,
+                        C_FG,
+                    );
+                    self.hit_boxes.push(HitBox {
+                        rect: dismiss,
+                        action: UiAction::DismissWakeUi,
+                        is_slider: false,
+                    });
+                }
+                WakeUiMode::Halo => {
+                    cv.clear(C_BG);
+                    let panel = Rect::new(6, 6, log_w - 12, log_h - 12);
+                    cv.fill_rounded_rect(panel, 28.0, C_CARD, 0.96);
+                    cv.stroke_rounded_rect(panel, 28.0, C_BORDER, 1.0);
+                    let cx = log_w as f32 / 2.0;
+                    let cy = 78.0;
+                    let pulse = 0.5 + 0.5 * (elapsed * 1.75).sin();
+                    cv.stroke_circle(
+                        cx,
+                        cy,
+                        43.0 + pulse * 2.5,
+                        C_ACCENT,
+                        1.5,
+                        0.32 + pulse * 0.18,
+                    );
+                    cv.stroke_circle(cx, cy, 36.0, C_CARD_ALT, 1.0, 0.95);
+                    cv.stroke_arc(cx, cy, 36.0, 0.28 + pulse * 0.48, C_ACCENT, 3.0, 0.95);
+                    cv.stroke_arc(cx, cy, 29.0, 0.35 + pulse * 0.2, C_GREEN, 1.8, 0.62);
+                    cv.draw_text_clipped(
+                        fonts,
+                        "PICO",
+                        (cx - 27.0) as i32,
+                        71,
+                        62,
+                        13.0,
+                        true,
+                        C_FG,
+                    );
+                    cv.draw_text_clipped(
+                        fonts,
+                        "LISTENING",
+                        14,
+                        137,
+                        log_w - 28,
+                        10.5,
+                        true,
+                        C_MUTED,
+                    );
+                    let dismiss = Rect::new(log_w - 62, 14, 42, 24);
+                    cv.fill_rounded_rect(dismiss, 8.0, C_CARD_ALT, 0.95);
+                    cv.draw_text_clipped(
+                        fonts,
+                        "End",
+                        dismiss.x + 9,
+                        dismiss.y + 6,
+                        28,
+                        10.0,
+                        false,
+                        C_FG,
+                    );
+                    self.hit_boxes.push(HitBox {
+                        rect: dismiss,
+                        action: UiAction::DismissWakeUi,
+                        is_slider: false,
+                    });
+                }
+            }
+            let _ = buffer.present();
+            return;
+        }
+
         // 1. Header Strip (y: 8..38)
-        let drag_rect = Rect::new(8, 6, log_w - 96, 30);
+        let drag_rect = Rect::new(8, 6, log_w - 126, 30);
         self.hit_boxes.push(HitBox {
             rect: drag_rect,
             action: UiAction::DragWindow,
@@ -772,10 +1140,21 @@ impl CompanionApp {
             if daemon_up { C_GREEN } else { C_MUTED },
         );
 
+        let wake_mode_btn = Rect::new(log_w - 110, 10, 22, 22);
         let compact_btn = Rect::new(log_w - 84, 10, 22, 22);
         let hide_btn = Rect::new(log_w - 58, 10, 22, 22);
         let close_btn = Rect::new(log_w - 32, 10, 22, 22);
         for (idx, (r, lbl, col, act)) in [
+            (
+                wake_mode_btn,
+                if self.state.wake_ui_mode == WakeUiMode::Nudge {
+                    "N"
+                } else {
+                    "H"
+                },
+                C_ACCENT,
+                UiAction::CycleWakeUiMode,
+            ),
             (
                 compact_btn,
                 if self.state.compact_mode { "+" } else { "-" },
@@ -2280,19 +2659,32 @@ impl ApplicationHandler<CompanionEvent> for CompanionApp {
             let surface = context
                 .as_ref()
                 .and_then(|c| Surface::new(c, win_rc.clone()).ok());
+            win_rc.set_visible(self.visible);
             self.window = Some(win_rc.clone());
             self.context = context;
             self.surface = surface;
             if self.args.benchmark_self {
                 self.bench_started = Some(Instant::now());
             }
-            win_rc.request_redraw();
+            if self.visible {
+                win_rc.request_redraw();
+            }
         }
     }
 
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: CompanionEvent) {
         match event {
-            CompanionEvent::Wake => {}
+            CompanionEvent::Wake => {
+                self.visible = true;
+                self.visible_flag.store(true, Ordering::Release);
+                if let Some(window) = self.window.as_ref() {
+                    window.set_visible(true);
+                    window.focus_window();
+                    window.request_redraw();
+                }
+                let _ = self.daemon_tx.send(DaemonCommand::Refresh);
+                let _ = self.platform_tx.send(PlatformCommand::RefreshMedia);
+            }
             CompanionEvent::Tray(cmd) => match cmd {
                 TrayCommand::ToggleVisible => self.toggle_visible(),
                 TrayCommand::ToggleCompact => {
@@ -2374,6 +2766,14 @@ impl ApplicationHandler<CompanionEvent> for CompanionApp {
                 self.request_redraw();
             }
             CompanionEvent::DaemonSnapshotUpdated(snap) => {
+                if let Some(snapshot) = snap.as_ref() {
+                    if snapshot.wake_word_event_sequence > self.last_wake_sequence {
+                        self.last_wake_sequence = snapshot.wake_word_event_sequence;
+                        if snapshot.wake_word_active_until_ms > Self::now_epoch_ms() {
+                            self.trigger_wake_ui(event_loop, snapshot.wake_word_active_until_ms);
+                        }
+                    }
+                }
                 self.daemon_snapshot = snap;
                 self.request_redraw();
             }
@@ -2396,9 +2796,23 @@ impl ApplicationHandler<CompanionEvent> for CompanionApp {
     fn window_event(
         &mut self,
         event_loop: &ActiveEventLoop,
-        _window_id: WindowId,
+        window_id: WindowId,
         event: WindowEvent,
     ) {
+        let main_window_id = self.window.as_ref().map(|window| window.id());
+        if Some(window_id) != main_window_id {
+            if let Some(index) = self
+                .edge_halos
+                .iter()
+                .position(|overlay| overlay.window.id() == window_id)
+            {
+                if matches!(event, WindowEvent::RedrawRequested) {
+                    self.render_edge_halo(index);
+                }
+            }
+            return;
+        }
+
         match event {
             WindowEvent::CloseRequested => self.execute_action(UiAction::CloseOrHide, event_loop),
             WindowEvent::HoveredFile(_) => {
@@ -2587,6 +3001,23 @@ impl ApplicationHandler<CompanionEvent> for CompanionApp {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        if self
+            .wake_ui_until
+            .is_some_and(|until| Instant::now() >= until)
+        {
+            self.dismiss_wake_ui(event_loop);
+        }
+        if self.wake_ui_until.is_some() {
+            self.request_redraw();
+            for overlay in &self.edge_halos {
+                overlay.window.request_redraw();
+            }
+            event_loop.set_control_flow(ControlFlow::WaitUntil(
+                Instant::now() + Duration::from_millis(33),
+            ));
+            return;
+        }
+
         if let Some(t0) = self.bench_started {
             if t0.elapsed() >= Duration::from_millis(2500) {
                 emit_self_benchmark_metrics();
@@ -2797,103 +3228,119 @@ fn spawn_background_workers(
             let _ = proxy.send_event(CompanionEvent::DaemonSnapshotUpdated(poll_refresh()));
 
             loop {
-                match daemon_rx.recv_timeout(Duration::from_secs(6)) {
-                    Ok(DaemonCommand::Refresh) | Err(mpsc::RecvTimeoutError::Timeout) => {
-                        let _ =
-                            proxy.send_event(CompanionEvent::DaemonSnapshotUpdated(poll_refresh()));
-                    }
-                    Ok(DaemonCommand::SubmitPrompt(text)) => {
-                        let tok = read_ipc_token(&token_path);
-                        let res = send_ipc_request_sync(
-                            &endpoint,
-                            tok.as_deref(),
-                            IpcRequest::SubmitPrompt {
-                                session_id: None,
-                                text,
-                                speak_response: true,
-                            },
-                        );
-                        let ev = match res {
-                            Ok(IpcResponse::TurnResult { reply, .. }) => {
-                                CompanionEvent::DaemonReply {
-                                    reply: Some(reply),
-                                    error: None,
+                // Keep the local wake activation latency low, while backing off
+                // when the daemon has no enrolled detector running.
+                let mut poll_interval = Duration::from_secs(6);
+                loop {
+                    match daemon_rx.recv_timeout(poll_interval) {
+                        Ok(DaemonCommand::Refresh) | Err(mpsc::RecvTimeoutError::Timeout) => {
+                            let snapshot = poll_refresh();
+                            poll_interval = if snapshot
+                                .as_ref()
+                                .is_some_and(|s| s.wake_word_enabled && s.wake_word_ready)
+                            {
+                                Duration::from_millis(300)
+                            } else {
+                                Duration::from_secs(6)
+                            };
+                            let _ =
+                                proxy.send_event(CompanionEvent::DaemonSnapshotUpdated(snapshot));
+                        }
+                        Ok(DaemonCommand::SubmitPrompt(text)) => {
+                            let tok = read_ipc_token(&token_path);
+                            let res = send_ipc_request_sync(
+                                &endpoint,
+                                tok.as_deref(),
+                                IpcRequest::SubmitPrompt {
+                                    session_id: None,
+                                    text,
+                                    speak_response: true,
+                                },
+                            );
+                            let ev = match res {
+                                Ok(IpcResponse::TurnResult { reply, .. }) => {
+                                    CompanionEvent::DaemonReply {
+                                        reply: Some(reply),
+                                        error: None,
+                                    }
                                 }
+                                Ok(IpcResponse::Error { message, .. }) => {
+                                    CompanionEvent::DaemonReply {
+                                        reply: None,
+                                        error: Some(message),
+                                    }
+                                }
+                                Ok(other) => CompanionEvent::DaemonReply {
+                                    reply: None,
+                                    error: Some(format!("Unexpected reply: {:?}", other)),
+                                },
+                                Err(e) => CompanionEvent::DaemonReply {
+                                    reply: None,
+                                    error: Some(e.to_string()),
+                                },
+                            };
+                            let _ = proxy.send_event(ev);
+                        }
+                        Ok(DaemonCommand::RespondConfirmation(req_id, approved)) => {
+                            let tok = read_ipc_token(&token_path);
+                            if let Err(e) = send_ipc_request_sync(
+                                &endpoint,
+                                tok.as_deref(),
+                                IpcRequest::RespondConfirmation {
+                                    request_id: req_id,
+                                    approved,
+                                },
+                            ) {
+                                let _ = proxy.send_event(CompanionEvent::PlatformActionResult {
+                                    message: None,
+                                    error: Some(format!("Confirmation failed: {}", e)),
+                                    volume: None,
+                                    muted: None,
+                                    clipboard_stash: None,
+                                    refresh_media: false,
+                                });
                             }
-                            Ok(IpcResponse::Error { message, .. }) => CompanionEvent::DaemonReply {
-                                reply: None,
-                                error: Some(message),
-                            },
-                            Ok(other) => CompanionEvent::DaemonReply {
-                                reply: None,
-                                error: Some(format!("Unexpected reply: {:?}", other)),
-                            },
-                            Err(e) => CompanionEvent::DaemonReply {
-                                reply: None,
-                                error: Some(e.to_string()),
-                            },
-                        };
-                        let _ = proxy.send_event(ev);
-                    }
-                    Ok(DaemonCommand::RespondConfirmation(req_id, approved)) => {
-                        let tok = read_ipc_token(&token_path);
-                        if let Err(e) = send_ipc_request_sync(
-                            &endpoint,
-                            tok.as_deref(),
-                            IpcRequest::RespondConfirmation {
-                                request_id: req_id,
-                                approved,
-                            },
-                        ) {
-                            let _ = proxy.send_event(CompanionEvent::PlatformActionResult {
-                                message: None,
-                                error: Some(format!("Confirmation failed: {}", e)),
-                                volume: None,
-                                muted: None,
-                                clipboard_stash: None,
-                                refresh_media: false,
-                            });
+                            let _ = proxy
+                                .send_event(CompanionEvent::DaemonSnapshotUpdated(poll_refresh()));
                         }
-                        let _ =
-                            proxy.send_event(CompanionEvent::DaemonSnapshotUpdated(poll_refresh()));
-                    }
-                    Ok(DaemonCommand::SetVoicePaused(paused)) => {
-                        let tok = read_ipc_token(&token_path);
-                        if let Err(e) = send_ipc_request_sync(
-                            &endpoint,
-                            tok.as_deref(),
-                            IpcRequest::SetVoicePaused { paused },
-                        ) {
-                            let _ = proxy.send_event(CompanionEvent::PlatformActionResult {
-                                message: None,
-                                error: Some(format!("Mic toggle failed: {}", e)),
-                                volume: None,
-                                muted: None,
-                                clipboard_stash: None,
-                                refresh_media: false,
-                            });
+                        Ok(DaemonCommand::SetVoicePaused(paused)) => {
+                            let tok = read_ipc_token(&token_path);
+                            if let Err(e) = send_ipc_request_sync(
+                                &endpoint,
+                                tok.as_deref(),
+                                IpcRequest::SetVoicePaused { paused },
+                            ) {
+                                let _ = proxy.send_event(CompanionEvent::PlatformActionResult {
+                                    message: None,
+                                    error: Some(format!("Mic toggle failed: {}", e)),
+                                    volume: None,
+                                    muted: None,
+                                    clipboard_stash: None,
+                                    refresh_media: false,
+                                });
+                            }
+                            let _ = proxy
+                                .send_event(CompanionEvent::DaemonSnapshotUpdated(poll_refresh()));
                         }
-                        let _ =
-                            proxy.send_event(CompanionEvent::DaemonSnapshotUpdated(poll_refresh()));
-                    }
-                    Ok(DaemonCommand::InterruptSpeech) => {
-                        let tok = read_ipc_token(&token_path);
-                        if let Err(e) = send_ipc_request_sync(
-                            &endpoint,
-                            tok.as_deref(),
-                            IpcRequest::InterruptSpeech,
-                        ) {
-                            let _ = proxy.send_event(CompanionEvent::PlatformActionResult {
-                                message: None,
-                                error: Some(format!("Stop speech failed: {}", e)),
-                                volume: None,
-                                muted: None,
-                                clipboard_stash: None,
-                                refresh_media: false,
-                            });
+                        Ok(DaemonCommand::InterruptSpeech) => {
+                            let tok = read_ipc_token(&token_path);
+                            if let Err(e) = send_ipc_request_sync(
+                                &endpoint,
+                                tok.as_deref(),
+                                IpcRequest::InterruptSpeech,
+                            ) {
+                                let _ = proxy.send_event(CompanionEvent::PlatformActionResult {
+                                    message: None,
+                                    error: Some(format!("Stop speech failed: {}", e)),
+                                    volume: None,
+                                    muted: None,
+                                    clipboard_stash: None,
+                                    refresh_media: false,
+                                });
+                            }
                         }
+                        Err(mpsc::RecvTimeoutError::Disconnected) => break,
                     }
-                    Err(mpsc::RecvTimeoutError::Disconnected) => break,
                 }
             }
         })
@@ -3119,7 +3566,7 @@ fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
         })
         .ok();
 
-    let visible_flag = Arc::new(AtomicBool::new(true));
+    let visible_flag = Arc::new(AtomicBool::new(false));
     let (daemon_tx, daemon_rx) = mpsc::channel();
     let (platform_tx, platform_rx) = mpsc::channel();
     if !args.benchmark_self {

@@ -31,6 +31,14 @@ push_to_talk = false                        # Set true for manual key trigger
 ptt_key = "Space"
 enable_barge_in = true                      # Interrupt TTS playback when user speech is detected
 
+[voice.wake_word]
+enabled = true
+phrase = "Pico"
+model_path = "data/wakeword/pico.rpw"
+threshold = 0.58
+averaged_threshold = 0.22
+activation_window_seconds = 10
+
 [audio]
 sample_rate = 16000                         # 16kHz standard for speech processing
 channels = 1                                # Mono

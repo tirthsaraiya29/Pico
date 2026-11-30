@@ -42,6 +42,22 @@ pub enum PicoEvent {
         duration_ms: u64,
     },
 
+    WakeWordStatus {
+        ready: bool,
+        phrase: String,
+        model_path: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+    },
+    WakeWordDetected {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        session_id: Option<SessionId>,
+        phrase: String,
+        score: f32,
+        active_until_ms: u64,
+        sequence: u64,
+    },
+
     // Speech-to-Text
     TranscriptionPartial {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -190,6 +206,7 @@ impl PicoEvent {
             | Self::ClarificationResolved { session_id, .. } => Some(*session_id),
             Self::VoiceActivityStarted { session_id, .. }
             | Self::VoiceActivityStopped { session_id, .. }
+            | Self::WakeWordDetected { session_id, .. }
             | Self::TranscriptionPartial { session_id, .. }
             | Self::TranscriptionFinalized { session_id, .. }
             | Self::DecisionStarted { session_id, .. }
@@ -211,6 +228,7 @@ impl PicoEvent {
             | Self::StatusUpdate { session_id, .. } => *session_id,
             Self::AudioDeviceChanged { .. }
             | Self::VoiceBackendStatus { .. }
+            | Self::WakeWordStatus { .. }
             | Self::ModelTrainingStarted { .. }
             | Self::ModelTrainingCompleted { .. }
             | Self::ModelRollbackOccurred { .. } => None,

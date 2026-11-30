@@ -135,6 +135,12 @@ impl<'a> Canvas<'a> {
         self.buf.fill(px);
     }
 
+    /// Clears the drawing target to transparent pixels. Used only by the
+    /// screen-edge overlays, whose window backgrounds must not obscure apps.
+    pub fn clear_transparent(&mut self) {
+        self.buf.fill(0);
+    }
+
     #[inline]
     fn blend_pixel(&mut self, px: i32, py: i32, src: Rgb, alpha: f32) {
         if px < 0 || py < 0 || px >= self.width || py >= self.height || alpha <= 0.002 {
@@ -144,19 +150,28 @@ impl<'a> Canvas<'a> {
         if idx >= self.buf.len() {
             return;
         }
-        let a = alpha.clamp(0.0, 1.0);
-        if a >= 0.996 {
+        let src_alpha = alpha.clamp(0.0, 1.0);
+        if src_alpha >= 0.996 {
             self.buf[idx] = src.to_argb_u32(255);
             return;
         }
+
         let dst = self.buf[idx];
-        let dr = ((dst >> 16) & 0xff) as f32;
-        let dg = ((dst >> 8) & 0xff) as f32;
-        let db = (dst & 0xff) as f32;
-        let r = (dr + (src.r as f32 - dr) * a).round() as u32;
-        let g = (dg + (src.g as f32 - dg) * a).round() as u32;
-        let b = (db + (src.b as f32 - db) * a).round() as u32;
-        self.buf[idx] = 0xFF00_0000 | (r << 16) | (g << 8) | b;
+        let dst_alpha = ((dst >> 24) & 0xff) as f32 / 255.0;
+        let dst_r = ((dst >> 16) & 0xff) as f32;
+        let dst_g = ((dst >> 8) & 0xff) as f32;
+        let dst_b = (dst & 0xff) as f32;
+        let out_alpha = src_alpha + dst_alpha * (1.0 - src_alpha);
+        if out_alpha <= 0.0001 {
+            self.buf[idx] = 0;
+            return;
+        }
+        let dst_weight = dst_alpha * (1.0 - src_alpha);
+        let r = ((src.r as f32 * src_alpha + dst_r * dst_weight) / out_alpha).round() as u32;
+        let g = ((src.g as f32 * src_alpha + dst_g * dst_weight) / out_alpha).round() as u32;
+        let b = ((src.b as f32 * src_alpha + dst_b * dst_weight) / out_alpha).round() as u32;
+        let a = (out_alpha * 255.0).round() as u32;
+        self.buf[idx] = (a << 24) | (r << 16) | (g << 8) | b;
     }
 
     /// Evaluates signed distance to rounded box center (negative = inside).
@@ -216,6 +231,81 @@ impl<'a> Canvas<'a> {
                     left_color.lerp(right_color, t)
                 };
                 self.blend_pixel(px, py, c, alpha * aa);
+            }
+        }
+    }
+
+    /// Draws a thin antialiased circular stroke in logical coordinates.
+    pub fn stroke_circle(
+        &mut self,
+        center_x: f32,
+        center_y: f32,
+        radius: f32,
+        color: Rgb,
+        thickness: f32,
+        alpha: f32,
+    ) {
+        let cx = self.sf(center_x);
+        let cy = self.sf(center_y);
+        let r = self.sf(radius).max(0.5);
+        let half_t = (self.sf(thickness) * 0.5).max(0.5);
+        let pad = (r + half_t + 1.0).ceil() as i32;
+        let x0 = (cx.round() as i32 - pad).max(0);
+        let y0 = (cy.round() as i32 - pad).max(0);
+        let x1 = (cx.round() as i32 + pad).min(self.width - 1);
+        let y1 = (cy.round() as i32 + pad).min(self.height - 1);
+        for py in y0..=y1 {
+            for px in x0..=x1 {
+                let dx = px as f32 + 0.5 - cx;
+                let dy = py as f32 + 0.5 - cy;
+                let distance = (dx * dx + dy * dy).sqrt();
+                let edge = (distance - r).abs();
+                if edge <= half_t + 0.75 {
+                    let coverage = ((half_t + 0.75 - edge) / 1.5).clamp(0.0, 1.0);
+                    self.blend_pixel(px, py, color, alpha * coverage);
+                }
+            }
+        }
+    }
+
+    /// Draws a clockwise circular progress arc without a GPU or animation library.
+    /// Geometry and style are intentionally explicit at this low-level drawing boundary.
+    #[allow(clippy::too_many_arguments)]
+    pub fn stroke_arc(
+        &mut self,
+        center_x: f32,
+        center_y: f32,
+        radius: f32,
+        progress: f32,
+        color: Rgb,
+        thickness: f32,
+        alpha: f32,
+    ) {
+        let cx = self.sf(center_x);
+        let cy = self.sf(center_y);
+        let r = self.sf(radius).max(0.5);
+        let half_t = (self.sf(thickness) * 0.5).max(0.5);
+        let pad = (r + half_t + 1.0).ceil() as i32;
+        let x0 = (cx.round() as i32 - pad).max(0);
+        let y0 = (cy.round() as i32 - pad).max(0);
+        let x1 = (cx.round() as i32 + pad).min(self.width - 1);
+        let y1 = (cy.round() as i32 + pad).min(self.height - 1);
+        let sweep = progress.clamp(0.0, 1.0) * std::f32::consts::TAU;
+        for py in y0..=y1 {
+            for px in x0..=x1 {
+                let dx = px as f32 + 0.5 - cx;
+                let dy = py as f32 + 0.5 - cy;
+                let distance = (dx * dx + dy * dy).sqrt();
+                let edge = (distance - r).abs();
+                if edge > half_t + 0.75 {
+                    continue;
+                }
+                let angle =
+                    (dy.atan2(dx) + std::f32::consts::FRAC_PI_2).rem_euclid(std::f32::consts::TAU);
+                if angle <= sweep {
+                    let coverage = ((half_t + 0.75 - edge) / 1.5).clamp(0.0, 1.0);
+                    self.blend_pixel(px, py, color, alpha * coverage);
+                }
             }
         }
     }

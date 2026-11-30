@@ -25,3 +25,19 @@ Status reflects verified repository state and observed test/benchmark runs on br
 - Continuous hands-free microphone transcription accuracy depends on local model files present under `models/` (`Parakeet-TDT`, `Moonshine ONNX`, or `whisper.cpp` `.bin`). When no models are installed and configured with `stt_engine = "auto"`, the recognizer falls back cleanly or returns an explicit error instead of fabricating text.
 - On Linux desktop environments running pure Wayland compositors without tray protocol extensions, `pico-desktop` gracefully falls back to normal window minimize/focus and `notify-send` alerts rather than registering a Windows-specific `Shell_NotifyIconW` tray handle.
 - GitHub Actions CI validates `ubuntu-latest` and `windows-latest` compilation, `rustfmt`, `clippy -- -D warnings`, all unit/integration tests, and release builds; physical speaker/microphone hardware round-trips remain host-verified locally.
+
+
+## Branch `chatgpt` — active product milestone
+
+This section tracks in-progress work on `chatgpt`; it is not a claim about the current `main` branch.
+
+| Area | Current implementation | Verification still required |
+|---|---|---|
+| Host-only tool ingestion | Runtime rejects foreign-platform tool IDs before decision-index insertion; shared tools are tagged with the current host OS. | Re-run final Windows/Linux CI after all current changes. |
+| Wake phrase | Local reference enrollment, bounded streaming detector, activation event, STT gating and phrase stripping are implemented behind `[voice.wake_word]`. | Build and test the selected detector dependencies; evaluate false accept/reject on labelled recordings and real microphones. |
+| Activation UI | Nudge and Halo modes, top-centred activation surface, transparent perimeter edge strips, persisted mode preference and hidden-by-default companion startup are implemented. | Visual checks on Windows/Linux, high-DPI and multi-monitor setups; measure active/idle resource consumption. |
+| User startup | Windows per-user Scheduled Task and Linux `systemd --user` plus desktop-session autostart are implemented in the source installers; uninstallers preserve user data by default. | First-install, upgrade, uninstall and login/restart tests on real Windows and Linux hosts. |
+| CI/CD | Source path filters, cancellation of superseded CI runs, Cargo/target caching and separate lock-refresh automation are configured. | Validate full Windows/Linux tests and release builds plus CodeQL on the final branch head. |
+| Site | `site/index.html` and `docs/index.html` are redesigned and byte-synchronized; Vercel ignore-build rule is scoped to `site/`, `api/`, `docs/index.html` and `vercel.json`. | READY branch preview deployed at commit `1d5c5ee`; later docs-only and code-only commits produced no Vercel deployment, confirming unrelated commits are ignored. |
+
+The wake reference detector is a compact personal-reference matcher, not a pre-trained neural model. Its threshold defaults are starting points only; no acoustic accuracy or resource-consumption benchmark should be published until a repeatable, labelled test has been run. The latest branch head is still awaiting its final Windows/Linux CI and CodeQL results; any green checks from earlier commits are not substitutes for that run.

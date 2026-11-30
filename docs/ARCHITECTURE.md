@@ -6,8 +6,9 @@ Pico is structured as a modular Rust workspace split cleanly into a headless ass
 
 ```text
 Microphone (CPAL) -> Lock-Free SPSC Ring Buffer -> AudioConverter (Lanczos-3 -> 16 kHz mono)
+  -> WakeWordSpotter (local MFCC/DTW reference, optional; same capture stream)
   -> VadProcessor (sample-counted clock + 160ms pre-roll)
-  -> SpeechRecognizer (Parakeet-TDT / Moonshine / whisper-cli -> SpeechNormalizer)
+  -> Activation-window gate -> SpeechRecognizer (Parakeet-TDT / Moonshine / whisper-cli -> SpeechNormalizer)
   -> PicoRuntime::process_turn_in_session(session_id, text)
      ├─ Active ClarificationState check (ordinals, option/tool selection, rephrase, missing arg, cancel)
      ├─ IntentClassifier + BM25 ToolIndex retrieval (host-OS filtered)
@@ -34,3 +35,12 @@ The current architecture splits concerns cleanly:
 - **Windows**: Named Pipe (`\\.\pipe\pico-assistant-v1-<user>`) configured with `first_pipe_instance(true)` on startup, `reject_remote_clients(true)`, and an Owner+SYSTEM SDDL security descriptor (`D:(A;;GA;;;OW)(A;;GA;;;SY)`).
 - **Linux**: Unix Domain Socket (`$XDG_RUNTIME_DIR/pico-assistant-v1.sock`) with `0o600` file permissions and `SO_PEERCRED` effective-UID enforcement.
 - **Message Framing**: Newline-delimited JSON capped at `65,536` bytes, checked for `protocol == 1` and constant-time equality with the per-daemon random token written to a user-private file on daemon startup.
+
+
+## Local wake activation and desktop presentation
+
+When `[voice.wake_word].enabled = true`, the voice capture worker loads one user-enrolled RustPotter reference and feeds it 16 kHz mono chunks from the same capture stream used by VAD. It does not create a second CPAL stream. The reference matcher uses a fixed frame size, hard VAD and averaged score checks. A match increments a sequence number, publishes a wake event, and opens the configured activation window. Only utterances completed inside that window are sent to STT; the recognized leading wake phrase is removed before it becomes a user objective.
+
+Wake enrollment is intentionally local. The CLI builds a personal MFCC/DTW reference from 3-8 separate WAV examples and re-opens the result through the runtime detector before it reports success. The source code does not bundle a pre-trained personal wake reference or send recordings to a remote service. Accuracy and resource consumption remain unmeasured until repeatable positive/negative samples and host microphone tests exist.
+
+The companion starts hidden unless explicitly requested. It polls the authenticated daemon snapshot at a short interval only when a wake reference is ready, reads the monotonically increasing wake sequence, and opens the selected activation surface. The Nudge mode is a top-centred panel. Halo mode combines a circular listening display with transparent click-through edge windows around the current/primary monitor. The overlay returns the companion to its prior visibility and geometry when the activation window ends.

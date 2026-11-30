@@ -175,8 +175,68 @@ pub struct VoiceConfig {
     pub push_to_talk: bool,
     /// Keyboard key code for push-to-talk trigger
     pub ptt_key: String,
+    /// Enable local wake-word gating. When enabled, speech is not sent to STT until the phrase is detected.
+    #[serde(default)]
+    pub wake_word: WakeWordConfig,
     /// Enable barge-in (interrupt playback when user speaks)
     pub enable_barge_in: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WakeWordConfig {
+    /// Whether the local detector gates voice-to-text transcription.
+    pub enabled: bool,
+    /// Wake phrase represented in the locally enrolled model.
+    pub phrase: String,
+    /// Local RustPotter reference-model file.
+    pub model_path: PathBuf,
+    /// Match threshold in the detector's [0, 1] score range.
+    pub threshold: f32,
+    /// Early averaged threshold to reject unrelated audio cheaply.
+    pub averaged_threshold: f32,
+    /// Time after a wake detection during which follow-up speech is accepted.
+    pub activation_window_seconds: u64,
+}
+
+impl WakeWordConfig {
+    pub fn validate(&self) -> Result<()> {
+        if self.phrase.trim().is_empty() || self.phrase.len() > 64 {
+            return Err(PicoError::Config(
+                "wake_word.phrase must contain 1-64 characters".into(),
+            ));
+        }
+        if !(0.05..=0.99).contains(&self.threshold) {
+            return Err(PicoError::Config(
+                "wake_word.threshold must be between 0.05 and 0.99".into(),
+            ));
+        }
+        if !(0.01..=0.95).contains(&self.averaged_threshold)
+            || self.averaged_threshold >= self.threshold
+        {
+            return Err(PicoError::Config(
+                "wake_word.averaged_threshold must be positive and lower than threshold".into(),
+            ));
+        }
+        if !(3..=60).contains(&self.activation_window_seconds) {
+            return Err(PicoError::Config(
+                "wake_word.activation_window_seconds must be between 3 and 60".into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
+impl Default for WakeWordConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            phrase: "Pico".into(),
+            model_path: PathBuf::from("data/wakeword/pico.rpw"),
+            threshold: 0.58,
+            averaged_threshold: 0.22,
+            activation_window_seconds: 10,
+        }
+    }
 }
 
 impl VoiceConfig {
@@ -230,6 +290,8 @@ impl VoiceConfig {
             )));
         }
 
+        self.wake_word.validate()?;
+
         if !(50..=10000).contains(&self.silence_duration_ms) {
             return Err(PicoError::Config(format!(
                 "silence_duration_ms must be between 50 and 10000, got {}",
@@ -257,6 +319,7 @@ impl Default for VoiceConfig {
             python_binary: None,
             push_to_talk: false,
             ptt_key: "Space".into(),
+            wake_word: WakeWordConfig::default(),
             enable_barge_in: true,
         }
     }
