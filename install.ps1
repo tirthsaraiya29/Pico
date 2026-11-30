@@ -82,6 +82,11 @@ try {
     $taskPrincipal = New-ScheduledTaskPrincipal -UserId $userId -LogonType Interactive -RunLevel Limited
     $taskSettings = New-ScheduledTaskSettingsSet -StartWhenAvailable -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Seconds 0) -RestartCount 3 -RestartInterval (New-TimeSpan -Seconds 10) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
     Register-ScheduledTask -TaskName $taskName -Action $taskAction -Trigger $taskTrigger -Principal $taskPrincipal -Settings $taskSettings -Description "Starts the Pico assistant in the signed-in user session." -Force | Out-Null
+    try {
+        Start-ScheduledTask -TaskName $taskName
+    } catch {
+        Write-Warning "Pico is installed for automatic startup, but could not be started immediately: $_"
+    }
 
     $uninstaller = Join-Path $repoRoot "uninstall.ps1"
     if (Test-Path -LiteralPath $uninstaller -PathType Leaf) {
