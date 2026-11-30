@@ -723,6 +723,206 @@ impl CompanionApp {
         }
     }
 
+    fn trigger_wake_ui(&mut self, event_loop: &ActiveEventLoop, active_until_ms: u64) {
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0);
+        let remaining_ms = active_until_ms.saturating_sub(now_ms);
+        if remaining_ms == 0 {
+            return;
+        }
+
+        if self.wake_ui_until.is_none() {
+            self.wake_saved_visible = self.visible;
+            if let Some(window) = self.window.as_ref() {
+                self.wake_saved_position = window.outer_position().ok();
+                self.wake_saved_size = Some(window.inner_size().to_logical(window.scale_factor()));
+            }
+        }
+
+        self.wake_ui_until = Some(Instant::now() + Duration::from_millis(remaining_ms.min(60_000)));
+        self.wake_animation_started = Some(Instant::now());
+        self.visible = true;
+        self.visible_flag.store(true, Ordering::Relaxed);
+
+        let (width, height) = match self.state.wake_ui_mode {
+            WakeUiMode::Nudge => (440.0, 96.0),
+            WakeUiMode::Halo => (360.0, 184.0),
+        };
+
+        if let Some(window) = self.window.as_ref() {
+            let _ = window.request_inner_size(LogicalSize::new(width, height));
+            if let Some(monitor) = window.current_monitor().or_else(|| event_loop.primary_monitor()) {
+                let size = monitor.size();
+                let position = monitor.position();
+                let scale = monitor.scale_factor();
+                let px_width = (width * scale).round() as i32;
+                let x = position.x + ((size.width as i32 - px_width) / 2).max(0);
+                let y = position.y + (16.0 * scale).round() as i32;
+                window.set_outer_position(PhysicalPosition::new(x, y));
+            }
+            window.set_visible(true);
+        }
+
+        if self.state.wake_ui_mode == WakeUiMode::Halo {
+            self.create_edge_halos(event_loop);
+        } else {
+            self.edge_halos.clear();
+        }
+        self.request_redraw();
+        for edge in &self.edge_halos {
+            edge.window.request_redraw();
+        }
+    }
+
+    fn dismiss_wake_ui(&mut self, _event_loop: &ActiveEventLoop) {
+        if self.wake_ui_until.take().is_none() {
+            return;
+        }
+        self.wake_animation_started = None;
+        self.edge_halos.clear();
+
+        if let Some(window) = self.window.as_ref() {
+            if let Some(size) = self.wake_saved_size.take() {
+                let _ = window.request_inner_size(size);
+            }
+            if let Some(position) = self.wake_saved_position.take() {
+                window.set_outer_position(position);
+            }
+            window.set_visible(self.wake_saved_visible);
+        }
+
+        self.visible = self.wake_saved_visible;
+        self.visible_flag.store(self.visible, Ordering::Relaxed);
+        self.request_redraw();
+    }
+
+    fn create_edge_halos(&mut self, event_loop: &ActiveEventLoop) {
+        if !self.edge_halos.is_empty() {
+            return;
+        }
+        let Some(monitor) = self
+            .window
+            .as_ref()
+            .and_then(|window| window.current_monitor())
+            .or_else(|| event_loop.primary_monitor())
+        else {
+            return;
+        };
+
+        let monitor_position = monitor.position();
+        let monitor_size = monitor.size();
+        let scale = monitor.scale_factor().max(1.0);
+        let thickness_px = 10i32;
+        let left = monitor_position.x;
+        let top = monitor_position.y;
+        let width = monitor_size.width as i32;
+        let height = monitor_size.height as i32;
+        let specs = [
+            (
+                HaloEdge::Top,
+                LogicalPosition::new(left as f64 / scale, top as f64 / scale),
+                LogicalSize::new(width as f64 / scale, thickness_px as f64 / scale),
+            ),
+            (
+                HaloEdge::Bottom,
+                LogicalPosition::new(
+                    left as f64 / scale,
+                    (top + height - thickness_px) as f64 / scale,
+                ),
+                LogicalSize::new(width as f64 / scale, thickness_px as f64 / scale),
+            ),
+            (
+                HaloEdge::Left,
+                LogicalPosition::new(left as f64 / scale, (top + thickness_px) as f64 / scale),
+                LogicalSize::new(thickness_px as f64 / scale, (height - 2 * thickness_px) as f64 / scale),
+            ),
+            (
+                HaloEdge::Right,
+                LogicalPosition::new(
+                    (left + width - thickness_px) as f64 / scale,
+                    (top + thickness_px) as f64 / scale,
+                ),
+                LogicalSize::new(thickness_px as f64 / scale, (height - 2 * thickness_px) as f64 / scale),
+            ),
+        ];
+
+        for (edge, position, size) in specs {
+            let attrs = WindowAttributes::default()
+                .with_title("Pico activation edge")
+                .with_inner_size(size)
+                .with_position(position)
+                .with_resizable(false)
+                .with_decorations(false)
+                .with_window_level(WindowLevel::AlwaysOnTop);
+            let Ok(window) = event_loop.create_window(attrs) else {
+                continue;
+            };
+            let window = Rc::new(window);
+            let _ = window.set_cursor_hittest(false);
+            let Ok(context) = Context::new(window.clone()) else {
+                continue;
+            };
+            let Ok(surface) = Surface::new(&context, window.clone()) else {
+                continue;
+            };
+            window.request_redraw();
+            self.edge_halos.push(EdgeOverlay {
+                window,
+                _context: context,
+                surface,
+                edge,
+            });
+        }
+    }
+
+    fn render_edge_halo(&mut self, index: usize) {
+        let Some(edge) = self.edge_halos.get_mut(index) else {
+            return;
+        };
+        let size = edge.window.inner_size();
+        let (Some(width), Some(height)) =
+            (NonZeroU32::new(size.width), NonZeroU32::new(size.height))
+        else {
+            return;
+        };
+        if edge.surface.resize(width, height).is_err() {
+            return;
+        }
+        let Ok(mut buffer) = edge.surface.buffer_mut() else {
+            return;
+        };
+        let w = size.width as i32;
+        let h = size.height as i32;
+        let mut canvas = Canvas::new(&mut buffer, w, h, 1.0);
+        canvas.clear(C_BG);
+        let elapsed = self
+            .wake_animation_started
+            .map(|start| start.elapsed().as_secs_f32())
+            .unwrap_or(0.0);
+        let pulse = 0.52 + (elapsed * 2.1).sin().abs() * 0.24;
+        match edge.edge {
+            HaloEdge::Top => {
+                canvas.fill_rounded_rect(Rect::new(0, 0, w, h), 2.0, C_ACCENT, pulse * 0.30);
+                canvas.fill_rounded_rect(Rect::new(0, h / 2 - 1, w, 2), 1.0, C_ACCENT, 0.95);
+            }
+            HaloEdge::Bottom => {
+                canvas.fill_rounded_rect(Rect::new(0, 0, w, h), 2.0, C_ACCENT, pulse * 0.22);
+                canvas.fill_rounded_rect(Rect::new(0, h / 2 - 1, w, 2), 1.0, C_ACCENT, 0.75);
+            }
+            HaloEdge::Left => {
+                canvas.fill_rounded_rect(Rect::new(0, 0, w, h), 2.0, C_ACCENT, pulse * 0.26);
+                canvas.fill_rounded_rect(Rect::new(w / 2 - 1, 0, 2, h), 1.0, C_ACCENT, 0.90);
+            }
+            HaloEdge::Right => {
+                canvas.fill_rounded_rect(Rect::new(0, 0, w, h), 2.0, C_ACCENT, pulse * 0.26);
+                canvas.fill_rounded_rect(Rect::new(w / 2 - 1, 0, 2, h), 1.0, C_ACCENT, 0.90);
+            }
+        }
+        let _ = buffer.present();
+    }
+
     fn render(&mut self) {
         let Some(win) = self.window.as_ref().cloned() else {
             return;
