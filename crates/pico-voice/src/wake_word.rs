@@ -3,64 +3,74 @@
 
 use pico_core::config::WakeWordConfig;
 use pico_core::error::{PicoError, Result};
-use rustpotter::{SampleFormat, VadMode, WakewordDetector, WakewordDetectorBuilder};
+use rustpotter::{
+    Endianness, Rustpotter, RustpotterConfig, SampleFormat, ScoreMode, VADMode,
+    WakewordRef, WakewordRefBuildFromFiles, WakewordSave,
+};
 use std::fs;
 use std::path::{Path, PathBuf};
 
 const SAMPLE_RATE: usize = 16_000;
 const MIN_ENROLLMENT_SAMPLES: usize = 3;
+const MAX_ENROLLMENT_SAMPLES: usize = 8;
 const MAX_SAMPLE_BYTES: u64 = 20 * 1024 * 1024;
+const MFCC_SIZE: u16 = 16;
 
+/// A confirmed local wake-phrase match.
 #[derive(Debug, Clone, PartialEq)]
 pub struct WakeWordMatch {
     pub phrase: String,
     pub score: f32,
 }
 
-/// Stateful streaming detector. The detector consumes fixed-size frames and
-/// keeps its feature state between calls; the caller does not need to align
-/// microphone callback boundaries with the detector frame size.
+/// Stateful streaming detector. RustPotter consumes fixed 30 ms frames at
+/// 16 kHz mono; partial microphone chunks are buffered between calls.
 pub struct WakeWordSpotter {
-    detector: WakewordDetector,
+    detector: Rustpotter,
     frame_samples: usize,
     pending: Vec<i16>,
     phrase: String,
 }
 
 impl WakeWordSpotter {
-    fn builder(config: &WakeWordConfig) -> WakewordDetectorBuilder {
-        let mut builder = WakewordDetectorBuilder::new();
-        builder
-            .set_sample_rate(SAMPLE_RATE)
-            .set_sample_format(SampleFormat::Int)
-            .set_bits_per_sample(16)
-            .set_threshold(config.threshold)
-            .set_averaged_threshold(config.averaged_threshold)
-            .set_eager_mode(true)
-            .set_single_thread(true)
-            // RustPotter applies its VAD before feature comparison. This skips
-            // most compute during silence while preserving streaming detection.
-            .set_vad_mode(VadMode::Aggressive)
-            .set_vad_sensitivity(0.58);
-        builder
+    fn detector_config(config: &WakeWordConfig) -> RustpotterConfig {
+        let mut cfg = RustpotterConfig::default();
+        cfg.fmt.sample_rate = SAMPLE_RATE;
+        cfg.fmt.sample_format = SampleFormat::I16;
+        cfg.fmt.channels = 1;
+        cfg.fmt.endianness = Endianness::Little;
+
+        cfg.detector.threshold = config.threshold;
+        cfg.detector.avg_threshold = config.averaged_threshold;
+        // Multiple partial matches prevent a single noisy frame from opening
+        // the speech gate. Averaging is less permissive than taking the max.
+        cfg.detector.min_scores = 3;
+        cfg.detector.eager = false;
+        cfg.detector.score_mode = ScoreMode::Average;
+        cfg.detector.vad_mode = Some(VADMode::Hard);
+        cfg
     }
 
-    /// Loads a locally enrolled reference model. No network or remote model
-    /// download is performed.
+    /// Loads a locally enrolled reference file. No network or remote model
+    /// download is performed by this component.
     pub fn load(config: &WakeWordConfig) -> Result<Self> {
         config.validate()?;
         let path = resolve_model_path(&config.model_path);
         if !path.is_file() {
             return Err(PicoError::NotFound(format!(
-                "Wake-word model is not enrolled: {}",
+                "Wake-word reference is not enrolled: {}",
                 path.display()
             )));
         }
 
-        let mut detector = Self::builder(config).build();
+        let mut detector = Rustpotter::new(&Self::detector_config(config))
+            .map_err(|e| PicoError::Audio(format!("Could not initialize wake-word detector: {e}")))?;
         detector
-            .add_keyword_from_model_file(path.to_string_lossy().to_string(), true)
-            .map_err(|e| PicoError::Audio(format!("Could not load wake-word model: {e}")))?;
+            .add_wakeword_from_file(
+                &config.phrase,
+                &path.to_string_lossy(),
+            )
+            .map_err(|e| PicoError::Audio(format!("Could not load wake-word reference: {e}")))?;
         let frame_samples = detector.get_samples_per_frame();
         if frame_samples == 0 || frame_samples > 4096 {
             return Err(PicoError::Audio(format!(
@@ -76,17 +86,17 @@ impl WakeWordSpotter {
         })
     }
 
-    /// Adds one or more 16 kHz mono/stereo WAV reference recordings to a local
-    /// personal model. Three or more clean examples are required to reduce
-    /// sensitivity to a single pronunciation or microphone position.
+    /// Builds a personal reference from 3-8 recordings of the configured phrase.
+    /// The reference is stored locally and protected with user-only permissions
+    /// on Unix-like systems.
     pub fn enroll_from_wav_samples(
         config: &WakeWordConfig,
         sample_paths: &[PathBuf],
     ) -> Result<PathBuf> {
         config.validate()?;
-        if sample_paths.len() < MIN_ENROLLMENT_SAMPLES {
+        if !(MIN_ENROLLMENT_SAMPLES..=MAX_ENROLLMENT_SAMPLES).contains(&sample_paths.len()) {
             return Err(PicoError::Config(format!(
-                "Record at least {MIN_ENROLLMENT_SAMPLES} separate wake-phrase samples"
+                "Record between {MIN_ENROLLMENT_SAMPLES} and {MAX_ENROLLMENT_SAMPLES} separate wake-phrase WAV samples"
             )));
         }
 
@@ -115,25 +125,27 @@ impl WakeWordSpotter {
 
         let output = resolve_model_path(&config.model_path);
         let parent = output.parent().ok_or_else(|| {
-            PicoError::Config("Wake-word model path must have a parent directory".into())
+            PicoError::Config("Wake-word reference path must have a parent directory".into())
         })?;
         fs::create_dir_all(parent)?;
 
-        let mut detector = Self::builder(config).build();
-        detector.add_keyword(
+        let paths = sample_paths
+            .iter()
+            .map(|path| path.to_string_lossy().into_owned())
+            .collect();
+        let reference = WakewordRef::new_from_sample_files(
             config.phrase.clone(),
-            true,
-            Some(config.averaged_threshold),
             Some(config.threshold),
-            sample_paths
-                .iter()
-                .map(|path| path.to_string_lossy().into_owned())
-                .collect(),
-        );
+            Some(config.averaged_threshold),
+            paths,
+            MFCC_SIZE,
+        )
+        .map_err(|e| PicoError::Audio(format!("Could not build wake-word reference: {e}")))?;
 
-        detector
-            .generate_wakeword_model_file(config.phrase.clone(), output.to_string_lossy().to_string())
-            .map_err(|e| PicoError::Audio(format!("Could not write wake-word model: {e}")))?;
+        let output_string = output.to_string_lossy().into_owned();
+        reference
+            .save_to_file(&output_string)
+            .map_err(|e| PicoError::Audio(format!("Could not write wake-word reference: {e}")))?;
 
         #[cfg(unix)]
         {
@@ -141,22 +153,21 @@ impl WakeWordSpotter {
             fs::set_permissions(&output, fs::Permissions::from_mode(0o600))?;
         }
 
-        // Re-open the result immediately. A successful write is not enough:
-        // fail enrolment if the serialized model cannot be loaded for runtime use.
+        // Re-open the file and construct the exact streaming detector used at
+        // runtime. A successful serialization alone is not considered enrolment.
         Self::load(config)?;
         Ok(output)
     }
 
-    /// Returns one hit at a time while accepting arbitrary 16 kHz mono chunk
-    /// boundaries from the existing audio worker.
+    /// Returns at most one match while accepting arbitrary upstream chunk boundaries.
     pub fn process(&mut self, samples: &[i16]) -> Option<WakeWordMatch> {
         if samples.is_empty() {
             return None;
         }
         self.pending.extend_from_slice(samples);
 
-        // Bound the partial-frame queue in case an upstream producer violates
-        // its normal 20 ms chunk contract.
+        // Bound this queue in case an upstream producer violates its usual
+        // 10-20 ms chunk contract.
         let max_pending = self.frame_samples.saturating_mul(8);
         if self.pending.len() > max_pending {
             let excess = self.pending.len() - max_pending;
@@ -164,11 +175,11 @@ impl WakeWordSpotter {
         }
 
         while self.pending.len() >= self.frame_samples {
-            let detection = self.detector.process_i16(&self.pending[..self.frame_samples]);
+            let frame = self.pending[..self.frame_samples].to_vec();
             self.pending.drain(..self.frame_samples);
-            if let Some(hit) = detection {
+            if let Some(hit) = self.detector.process_samples(frame) {
                 return Some(WakeWordMatch {
-                    phrase: hit.wakeword,
+                    phrase: hit.name,
                     score: hit.score.clamp(0.0, 1.0),
                 });
             }
