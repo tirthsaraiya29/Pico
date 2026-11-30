@@ -269,6 +269,8 @@ impl<'a> Canvas<'a> {
     }
 
     /// Draws a clockwise circular progress arc without a GPU or animation library.
+    /// Geometry and style are intentionally explicit at this low-level drawing boundary.
+    #[allow(clippy::too_many_arguments)]
     pub fn stroke_arc(
         &mut self,
         center_x: f32,
