@@ -1113,7 +1113,7 @@ impl CompanionApp {
                     });
                 }
             }
-                        let _ = buffer.present();
+            let _ = buffer.present();
             return;
         }
 
