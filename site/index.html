@@ -360,9 +360,9 @@
           <div class="kicker">02 / Voice surface</div>
           <h2>Speak once.<br>Stay in flow.</h2>
           <p>A local wake phrase opens a short command window. The same audio worker feeds the detector and VAD; speech is withheld from STT until a match. The companion can answer with a small top nudge or a quiet circular listening treatment.</p>
-          <p>Wake matching uses a personal reference enrolled from your own recordings. It is on-device and has no cloud audio hop. Accuracy is being measured against real microphone and noise samples; the threshold defaults are not presented as a certified false-trigger rate.</p>
+          <p>Pico uses a pretrained streaming Zipformer keyword spotter. No voice samples or personal training are required; the configured English wake phrase is tokenized locally. Audio stays on-device, and the model is downloaded over HTTPS on first use. The threshold is a tuning control, not a 100% accuracy guarantee.</p>
           <div class="privacy-line"><b>PRIVATE / LOCAL</b><span>Microphone access remains in the signed-in user session. The wake detector does not open a second capture stream or inspect the screen.</span></div>
-          <div class="install-links"><a href="https://github.com/tirthsaraiya29/Pico/blob/main/docs/WAKE_WORD.md">Enrollment and calibration guide ↗</a><a href="https://github.com/tirthsaraiya29/Pico/blob/main/docs/VOICE_PIPELINE.md">Voice architecture ↗</a></div>
+          <div class="install-links"><a href="https://github.com/tirthsaraiya29/Pico/blob/main/docs/WAKE_WORD.md">Neural wake-word guide ↗</a><a href="https://github.com/tirthsaraiya29/Pico/blob/main/docs/VOICE_PIPELINE.md">Voice architecture ↗</a></div>
         </div>
         <div class="mode-stack reveal">
           <article class="mode-card">
@@ -453,7 +453,7 @@
           <div class="platform-head"><h3>Windows</h3><span class="platform-tag">MSVC</span></div>
           <p>Run the installer from the source checkout. It bootstraps Rust and the Visual Studio C++ workload when they are missing, then builds and installs Pico for your user.</p>
           <div class="codebox">powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install.ps1</div>
-          <div class="install-links"><a href="https://github.com/tirthsaraiya29/Pico/blob/main/docs/INSTALLATION.md">Full install and uninstall guide ↗</a><a href="https://github.com/tirthsaraiya29/Pico/blob/main/docs/WAKE_WORD.md">Enroll wake phrase ↗</a></div>
+          <div class="install-links"><a href="https://github.com/tirthsaraiya29/Pico/blob/main/docs/INSTALLATION.md">Full install and uninstall guide ↗</a><a href="https://github.com/tirthsaraiya29/Pico/blob/main/docs/WAKE_WORD.md">Wake-word setup guide ↗</a></div>
         </article>
         <article class="install-card">
           <div class="platform-head"><h3>Linux</h3><span class="platform-tag">SYSTEMD USER</span></div>
