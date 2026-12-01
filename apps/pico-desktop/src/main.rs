@@ -2648,8 +2648,11 @@ impl CompanionApp {
                     .map(|s| s.wake_word_phrase.as_str())
                     .filter(|value| !value.is_empty())
                     .unwrap_or("Pico");
+                let wake_error = snapshot.and_then(|s| s.wake_word_error.as_deref());
                 let state_label = if !daemon_online {
                     "DAEMON OFFLINE"
+                } else if wake_error.is_some() {
+                    "WAKE ENGINE ERROR"
                 } else if paused {
                     "MICROPHONE PAUSED"
                 } else if ready {
@@ -2701,12 +2704,38 @@ impl CompanionApp {
                     "Microphone capture is paused from the companion."
                 } else if !daemon_online {
                     "Start the Pico daemon to initialise voice services."
+                } else if let Some(error) = wake_error {
+                    error
                 } else if enabled {
-                    "The local model is being prepared or needs attention."
+                    "Preparing the local keyword model. First setup requires internet access."
                 } else {
                     "Wake gating is disabled in the voice configuration."
                 };
-                cv.draw_text_clipped(fonts, detail, 22, 185, log_w - 44, 11.0, false, C_MUTED);
+                cv.draw_text_clipped(fonts, detail, 22, 185, log_w - 156, 11.0, false, C_MUTED);
+                if daemon_online {
+                    let mic_button = Rect::new(log_w - 132, 190, 108, 23);
+                    cv.fill_rounded_rect(
+                        mic_button,
+                        7.0,
+                        if paused { C_WARN } else { C_CARD_ALT },
+                        1.0,
+                    );
+                    cv.draw_text_clipped(
+                        fonts,
+                        if paused { "Resume mic" } else { "Pause mic" },
+                        mic_button.x + 12,
+                        196,
+                        88,
+                        10.5,
+                        true,
+                        if paused { C_BG } else { C_FG },
+                    );
+                    self.hit_boxes.push(HitBox {
+                        rect: mic_button,
+                        action: UiAction::ToggleDaemonMute,
+                        is_slider: false,
+                    });
+                }
 
                 // Engine identity and execution surface
                 let engine = Rect::new(10, 230, log_w - 20, 102);
@@ -2773,11 +2802,28 @@ impl CompanionApp {
                     "One microphone stream · wake opens the command window",
                     22,
                     412,
-                    log_w - 44,
+                    log_w - 150,
                     10.0,
                     false,
                     C_MUTED,
                 );
+                let mode_button = Rect::new(log_w - 120, 407, 96, 22);
+                cv.fill_rounded_rect(mode_button, 7.0, C_CARD_ALT, 1.0);
+                cv.draw_text_clipped(
+                    fonts,
+                    &format!("UI: {}", self.state.wake_ui_mode.label()),
+                    mode_button.x + 9,
+                    413,
+                    82,
+                    10.0,
+                    true,
+                    C_ACCENT,
+                );
+                self.hit_boxes.push(HitBox {
+                    rect: mode_button,
+                    action: UiAction::CycleWakeUiMode,
+                    is_slider: false,
+                });
 
                 // Privacy and operational note
                 let privacy = Rect::new(10, 449, log_w - 20, 44);
