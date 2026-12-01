@@ -6,6 +6,7 @@ CONFIG_ROOT="${XDG_CONFIG_HOME:-$HOME/.config}/pico"
 UNIT_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/pico-assistant.service"
 AUTOSTART_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/autostart/pico.desktop"
 BIN_ROOT="$HOME/.local/bin"
+PATH_LAUNCHER="$BIN_ROOT/pico-assistant"
 MANIFEST_NAME=".pico-install-manifest"
 MANIFEST_VALUE="pico-installer-v1"
 PURGE_DATA=false
@@ -67,6 +68,11 @@ fi
 if command -v systemctl >/dev/null 2>&1 && [[ "$unit_owned" == true ]]; then
     systemctl --user daemon-reload >/dev/null 2>&1 || true
     systemctl --user reset-failed pico-assistant.service >/dev/null 2>&1 || true
+fi
+
+# Remove the namespaced launcher only when it points to this exact Pico install.
+if [[ -L "$PATH_LAUNCHER" && "$(readlink -- "$PATH_LAUNCHER")" == "$INSTALL_ROOT/bin/pico-assistant" ]]; then
+    rm -f -- "$PATH_LAUNCHER"
 fi
 
 # Clean up only the exact legacy symlinks/scripts created by older Pico builds.
