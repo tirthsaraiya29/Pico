@@ -81,6 +81,20 @@ class ModelArchiveTests(unittest.TestCase):
                     worker.prepare_model(model_dir)
             download.assert_not_called()
 
+    def test_detects_modified_cached_model_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            model_dir = Path(tmp) / "model"
+            archive = make_archive(valid_entries())
+            with mock.patch.object(worker, "_download_archive", return_value=archive):
+                files = worker.prepare_model(model_dir)
+            target = files["tokens.txt"]
+            with target.open("ab") as output:
+                output.write(b"tampered")
+            with mock.patch.object(worker, "_download_archive") as download:
+                with self.assertRaisesRegex(RuntimeError, "SHA-256"):
+                    worker.prepare_model(model_dir)
+            download.assert_not_called()
+
     def test_rejects_traversal_archive_and_leaves_no_model_directory(self):
         with tempfile.TemporaryDirectory() as tmp:
             model_dir = Path(tmp) / "model"
