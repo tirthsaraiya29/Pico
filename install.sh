@@ -101,6 +101,13 @@ if [[ -e "$AUTOSTART_FILE" ]] && ! { { grep -Fq "$MANIFEST_VALUE" "$AUTOSTART_FI
     fail "A different desktop autostart entry already occupies $AUTOSTART_FILE. It was left untouched."
 fi
 
+old_unit_enabled=false
+old_unit_active=false
+if [[ "$owned_install" == true || "$legacy_install" == true ]]; then
+    systemctl --user is-enabled --quiet pico-assistant.service 2>/dev/null && old_unit_enabled=true || true
+    systemctl --user is-active --quiet pico-assistant.service 2>/dev/null && old_unit_active=true || true
+fi
+
 stage="$(mktemp -d "${TMPDIR:-/tmp}/pico-install.XXXXXX")"
 mkdir -p -- "$stage/backup"
 printf 'Building Pico with locked release dependencies...\n'
@@ -215,6 +222,11 @@ if ! systemctl --user daemon-reload || ! systemctl --user enable --now pico-assi
         fi
     done
     systemctl --user daemon-reload >/dev/null 2>&1 || true
+    if [[ "$old_unit_enabled" == true ]]; then
+        systemctl --user enable --now pico-assistant.service >/dev/null 2>&1 || true
+    elif [[ "$old_unit_active" == true ]]; then
+        systemctl --user start pico-assistant.service >/dev/null 2>&1 || true
+    fi
     fail "Could not activate the per-user service. Previous files were restored; inspect systemd --user status for details."
 fi
 
