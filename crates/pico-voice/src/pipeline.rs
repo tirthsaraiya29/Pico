@@ -534,6 +534,11 @@ impl VoicePipeline {
 
     pub fn wake_word_ready(&self) -> bool {
         self.wake_word_ready
+            && self
+                .wake_word_spotter
+                .lock()
+                .map(|guard| guard.as_ref().is_some_and(WakeWordSpotter::is_healthy))
+                .unwrap_or(false)
     }
 
     pub fn wake_word_model_error(&self) -> Option<&str> {
