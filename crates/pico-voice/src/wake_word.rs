@@ -208,7 +208,8 @@ fn validate_phrase(phrase: &str) -> Result<()> {
     if value.is_empty()
         || value.len() > 64
         || !value.is_ascii()
-        || value.chars().any(|c| !(c.is_ascii_alphanumeric() || " '’-".contains(c)))
+        || !value.chars().next().is_some_and(|c| c.is_ascii_alphanumeric())
+        || value.chars().any(|c| !(c.is_ascii_alphanumeric() || " '-".contains(c)))
         || value.split_whitespace().count() > 5
     {
         return Err(PicoError::Config(
