@@ -39,7 +39,13 @@ command -v curl >/dev/null 2>&1 || need_packages=1
 command -v cc >/dev/null 2>&1 || need_packages=1
 command -v espeak-ng >/dev/null 2>&1 || need_packages=1
 command -v cmake >/dev/null 2>&1 || need_packages=1
-if command -v pkg-config >/dev/null 2>&1; then\n    pkg-config --exists alsa || need_packages=1\n    pkg-config --exists wayland-client || need_packages=1\n    pkg-config --exists xkbcommon || need_packages=1\nelse\n    need_packages=1\nfi
+if command -v pkg-config >/dev/null 2>&1; then
+    pkg-config --exists alsa || need_packages=1
+    pkg-config --exists wayland-client || need_packages=1
+    pkg-config --exists xkbcommon || need_packages=1
+else
+    need_packages=1
+fi
 
 if (( need_packages )); then
     if [[ $EUID -eq 0 ]]; then SUDO=(); elif command -v sudo >/dev/null 2>&1; then SUDO=(sudo); else fail "Missing native build dependencies and sudo is unavailable."; fi
