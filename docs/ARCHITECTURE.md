@@ -32,9 +32,9 @@ The current architecture splits concerns cleanly:
 
 ## Authentication & Transport Security (Local IPC)
 
-- **Windows**: Named Pipe (`\\.\pipe\pico-assistant-v1-<user>`) configured with `first_pipe_instance(true)` on startup, `reject_remote_clients(true)`, and an Owner+SYSTEM SDDL security descriptor (`D:(A;;GA;;;OW)(A;;GA;;;SY)`).
-- **Linux**: Unix Domain Socket (`$XDG_RUNTIME_DIR/pico-assistant-v1.sock`) with `0o600` file permissions and `SO_PEERCRED` effective-UID enforcement.
-- **Message Framing**: Newline-delimited JSON capped at `65,536` bytes, checked for `protocol == 1` and constant-time equality with the per-daemon random token written to a user-private file on daemon startup.
+- **Windows**: Named Pipe (`\\.\pipe\pico-assistant-v2-<user>`) configured with `first_pipe_instance(true)` on startup, `reject_remote_clients(true)`, and an Owner+SYSTEM SDDL security descriptor (`D:(A;;GA;;;OW)(A;;GA;;;SY)`).
+- **Linux**: Unix Domain Socket (`$XDG_RUNTIME_DIR/pico-assistant-v2.sock`) with `0o600` file permissions and `SO_PEERCRED` effective-UID enforcement.
+- **Message Framing**: Newline-delimited JSON capped at `65,536` bytes, checked for `protocol == 2` and constant-time equality with the per-daemon random token written to a user-private file on daemon startup.
 
 
 ## Local wake activation and desktop presentation

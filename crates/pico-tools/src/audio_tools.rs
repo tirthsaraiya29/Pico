@@ -32,7 +32,9 @@ impl Tool for GetMasterVolumeTool {
     }
 
     async fn execute(&self, _arguments: Value) -> Result<Value> {
-        let state = PlatformAudio::get_state()?;
+        let state = tokio::task::spawn_blocking(PlatformAudio::get_state)
+            .await
+            .map_err(|e| PicoError::Internal(format!("Audio query worker failed: {}", e)))??;
         Ok(json!({
             "success": true,
             "level": state.volume_percent,
@@ -84,7 +86,10 @@ impl Tool for SetMasterVolumeTool {
         let target = if let Some(lvl) = arguments.get("level").and_then(|v| v.as_u64()) {
             lvl.min(100) as u32
         } else if let Some(delta) = arguments.get("delta").and_then(|v| v.as_i64()) {
-            let current = PlatformAudio::get_state()?.volume_percent as i64;
+            let current = tokio::task::spawn_blocking(PlatformAudio::get_state)
+                .await
+                .map_err(|e| PicoError::Internal(format!("Audio query worker failed: {}", e)))??
+                .volume_percent as i64;
             (current + delta).clamp(0, 100) as u32
         } else {
             return Err(PicoError::ToolExecution {
@@ -93,7 +98,9 @@ impl Tool for SetMasterVolumeTool {
             });
         };
 
-        let state = PlatformAudio::set_volume(target)?;
+        let state = tokio::task::spawn_blocking(move || PlatformAudio::set_volume(target))
+            .await
+            .map_err(|e| PicoError::Internal(format!("Audio control worker failed: {}", e)))??;
         Ok(json!({
             "success": true,
             "level": state.volume_percent,
@@ -136,9 +143,13 @@ impl Tool for MuteAudioTool {
 
     async fn execute(&self, arguments: Value) -> Result<Value> {
         let state = if let Some(explicit_mute) = arguments.get("mute").and_then(|v| v.as_bool()) {
-            PlatformAudio::set_mute(explicit_mute)?
+            tokio::task::spawn_blocking(move || PlatformAudio::set_mute(explicit_mute))
+                .await
+                .map_err(|e| PicoError::Internal(format!("Audio mute worker failed: {}", e)))??
         } else {
-            PlatformAudio::toggle_mute()?
+            tokio::task::spawn_blocking(PlatformAudio::toggle_mute)
+                .await
+                .map_err(|e| PicoError::Internal(format!("Audio mute worker failed: {}", e)))??
         };
 
         Ok(json!({

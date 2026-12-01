@@ -1,3 +1,4 @@
+use crate::process_output::{wait_with_bounded_output, CapturedOutput};
 use async_trait::async_trait;
 use pico_core::error::{PicoError, Result};
 use pico_core::traits::{PermissionTier, Tool};
@@ -19,17 +20,15 @@ fn is_shell_interpreter_wrapper(cmd: &str) -> bool {
     )
 }
 
-fn bounded_lossy_utf8(bytes: &[u8]) -> String {
-    if bytes.len() <= MAX_COMMAND_OUTPUT_BYTES {
-        String::from_utf8_lossy(bytes).to_string()
-    } else {
-        let slice = &bytes[..MAX_COMMAND_OUTPUT_BYTES];
-        format!(
-            "{}\n...[output truncated at {} bytes]",
-            String::from_utf8_lossy(slice),
+fn bounded_lossy_utf8(output: &CapturedOutput) -> String {
+    let mut text = String::from_utf8_lossy(&output.bytes).to_string();
+    if output.truncated {
+        text.push_str(&format!(
+            "\n...[output truncated at {} bytes]",
             MAX_COMMAND_OUTPUT_BYTES
-        )
+        ));
     }
+    text
 }
 
 /// Tool to execute approved non-shell executables directly without spawning arbitrary shell interpreters.
@@ -108,38 +107,22 @@ impl Tool for ExecuteShellCommandTool {
         cmd.stdout(std::process::Stdio::piped());
         cmd.stderr(std::process::Stdio::piped());
 
-        let child = cmd.spawn().map_err(|e| PicoError::ToolExecution {
+        let mut child = cmd.spawn().map_err(|e| PicoError::ToolExecution {
             tool: self.name().into(),
             message: format!("Failed to spawn command '{}': {}", command, e),
         })?;
 
-        let child_id = child.id();
         let timeout = std::time::Duration::from_secs(30);
-
-        let output = match tokio::time::timeout(timeout, child.wait_with_output()).await {
-            Ok(res) => res.map_err(|e| PicoError::ToolExecution {
+        let output = wait_with_bounded_output(&mut child, timeout, MAX_COMMAND_OUTPUT_BYTES)
+            .await
+            .map_err(|e| PicoError::ToolExecution {
                 tool: self.name().into(),
-                message: format!("Failed to execute command '{}': {}", command, e),
-            })?,
-            Err(_) => {
-                #[cfg(target_os = "windows")]
-                if let Some(pid) = child_id {
-                    let _ = std::process::Command::new("taskkill")
-                        .args(["/F", "/T", "/PID", &pid.to_string()])
-                        .output();
-                }
-                #[cfg(not(target_os = "windows"))]
-                if let Some(pid) = child_id {
-                    let _ = std::process::Command::new("kill")
-                        .args(["-9", &pid.to_string()])
-                        .output();
-                }
-                return Err(PicoError::ToolExecution {
-                    tool: self.name().into(),
-                    message: format!("Command '{}' timed out after {:?}", command, timeout),
-                });
-            }
-        };
+                message: format!("Failed to collect command output '{}': {}", command, e),
+            })?
+            .ok_or_else(|| PicoError::ToolExecution {
+                tool: self.name().into(),
+                message: format!("Command '{}' timed out after {:?}", command, timeout),
+            })?;
 
         let stdout = bounded_lossy_utf8(&output.stdout);
         let stderr = bounded_lossy_utf8(&output.stderr);
