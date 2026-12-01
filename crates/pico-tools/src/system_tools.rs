@@ -101,13 +101,21 @@ impl Tool for KillProcessTool {
             "properties": {
                 "pid": {
                     "type": "integer",
+                    "minimum": 1,
+                    "maximum": 4294967295,
                     "description": "Process ID to terminate"
                 },
                 "name": {
                     "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256,
                     "description": "Process executable name to terminate"
                 }
             },
+            "oneOf": [
+                { "required": ["pid"] },
+                { "required": ["name"] }
+            ],
             "additionalProperties": false
         })
     }
@@ -118,7 +126,10 @@ impl Tool for KillProcessTool {
 
     async fn execute(&self, arguments: serde_json::Value) -> Result<serde_json::Value> {
         if let Some(pid) = arguments.get("pid").and_then(|v| v.as_u64()) {
-            let target_pid = pid as u32;
+            let target_pid = u32::try_from(pid).map_err(|_| PicoError::ToolExecution {
+                tool: self.name().into(),
+                message: "PID is outside the supported 32-bit process identifier range".into(),
+            })?;
             tokio::task::spawn_blocking(move || PlatformApps::kill_process(target_pid))
                 .await
                 .map_err(|e| PicoError::Internal(format!("Process termination worker failed: {}", e)))??;
