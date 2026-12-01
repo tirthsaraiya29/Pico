@@ -452,6 +452,43 @@ mod tests {
         assert!(res.is_err());
     }
 
+    struct SessionCaptureProvider(Arc<Mutex<Option<String>>>);
+
+    #[async_trait]
+    impl ConfirmationProvider for SessionCaptureProvider {
+        async fn request_confirmation(
+            &self,
+            _request_id: &str,
+            _tool_name: &str,
+            _arguments: &serde_json::Value,
+        ) -> Result<bool> { Ok(true) }
+
+        async fn request_confirmation_for_session(
+            &self,
+            session_id: Option<&str>,
+            _request_id: &str,
+            _tool_name: &str,
+            _arguments: &serde_json::Value,
+        ) -> Result<bool> {
+            *self.0.lock().await = session_id.map(str::to_string);
+            Ok(true)
+        }
+    }
+
+    #[tokio::test]
+    async fn security_policy_passes_originating_session_to_confirmation_provider() {
+        let captured = Arc::new(Mutex::new(None));
+        let mut policy = SecurityPolicy::new(false, false);
+        policy.set_confirmation_provider(Arc::new(SessionCaptureProvider(captured.clone())));
+        policy.verify_permission_for_session(
+            Some("conversation-a"),
+            "dangerous_action",
+            PermissionTier::ConfirmationRequired,
+            &serde_json::json!({})
+        ).await.expect("provider approved the request");
+        assert_eq!(captured.lock().await.as_deref(), Some("conversation-a"));
+    }
+
     #[tokio::test]
     async fn session_scoped_response_rejects_other_sessions_without_consuming() {
         let mgr = Arc::new(ChannelConfirmationManager::new(Duration::from_secs(2)));

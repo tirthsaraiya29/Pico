@@ -390,11 +390,17 @@ impl Tool for ClipboardTool {
                         tool: self.name().into(),
                         message: "Missing 'text' argument for action 'set'".into(),
                     })?;
-                PlatformClipboard::set_text(text)?;
-                Ok(json!({ "action": "set", "status": "success", "length": text.len() }))
+                let text_owned = text.to_string();
+                let length = text.len();
+                tokio::task::spawn_blocking(move || PlatformClipboard::set_text(&text_owned))
+                    .await
+                    .map_err(|e| PicoError::Internal(format!("Clipboard write worker failed: {}", e)))??;
+                Ok(json!({ "action": "set", "status": "success", "length": length }))
             }
             _ => {
-                let content = PlatformClipboard::get_text()?;
+                let content = tokio::task::spawn_blocking(PlatformClipboard::get_text)
+                    .await
+                    .map_err(|e| PicoError::Internal(format!("Clipboard read worker failed: {}", e)))??;
                 Ok(json!({ "action": "get", "content": content }))
             }
         }
