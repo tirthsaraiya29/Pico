@@ -287,15 +287,21 @@ impl PicoRuntime {
             })?;
             if active.contains_key(&sid) {
                 return Err(PicoError::Internal(format!(
-                    "A turn is already active for session {}", sid
+                    "A turn is already active for session {}",
+                    sid
                 )));
             }
             active.insert(sid, turn_cancel.clone());
         }
 
-        let result = self.process_turn_inner(sid, user_input, speak_response, turn_cancel.clone()).await;
+        let result = self
+            .process_turn_inner(sid, user_input, speak_response, turn_cancel.clone())
+            .await;
         if let Ok(mut active) = self.active_turn_cancels.lock() {
-            if active.get(&sid).is_some_and(|current| Arc::ptr_eq(current, &turn_cancel)) {
+            if active
+                .get(&sid)
+                .is_some_and(|current| Arc::ptr_eq(current, &turn_cancel))
+            {
                 active.remove(&sid);
             }
         }
@@ -343,10 +349,19 @@ impl PicoRuntime {
                     });
 
                     // Record correction against the selected tool when disambiguated
-                    if let Some(obs_id) = self.last_observation_by_session.lock().await.get(&sid).cloned() {
+                    if let Some(obs_id) = self
+                        .last_observation_by_session
+                        .lock()
+                        .await
+                        .get(&sid)
+                        .cloned()
+                    {
                         let learning = self.learning.clone();
                         let action = action_name.clone();
-                        let _ = tokio::task::spawn_blocking(move || learning.record_correction(&obs_id, &action)).await;
+                        let _ = tokio::task::spawn_blocking(move || {
+                            learning.record_correction(&obs_id, &action)
+                        })
+                        .await;
                     }
 
                     let ranked_scores: Vec<CandidateScore> = pending_state
@@ -522,8 +537,10 @@ impl PicoRuntime {
                         quality: LabelQuality::Inferred,
                     };
                     let learning = self.learning.clone();
-                    let _ = tokio::task::spawn_blocking(move || learning.record_observation(obs)).await;
-                    remember_session_observation(&self.last_observation_by_session, sid, obs_id).await;
+                    let _ =
+                        tokio::task::spawn_blocking(move || learning.record_observation(obs)).await;
+                    remember_session_observation(&self.last_observation_by_session, sid, obs_id)
+                        .await;
 
                     let cstate =
                         ClarificationState::new(sid, query.to_string(), kind, options, clarify_ttl);
@@ -770,7 +787,12 @@ impl PicoRuntime {
 
     pub async fn provide_feedback(&self, feedback: i32) -> Result<()> {
         let sid = self.current_session_id().await;
-        let obs_id = self.last_observation_by_session.lock().await.get(&sid).cloned();
+        let obs_id = self
+            .last_observation_by_session
+            .lock()
+            .await
+            .get(&sid)
+            .cloned();
         if let Some(obs_id) = obs_id {
             let learning = self.learning.clone();
             tokio::task::spawn_blocking(move || learning.record_feedback(&obs_id, feedback))
@@ -779,24 +801,35 @@ impl PicoRuntime {
             info!(feedback, session = %sid, "Recorded feedback for turn");
             Ok(())
         } else {
-            Err(PicoError::NotFound("No recent observation found for the active session".into()))
+            Err(PicoError::NotFound(
+                "No recent observation found for the active session".into(),
+            ))
         }
     }
 
     pub async fn provide_correction(&self, target_action: &str) -> Result<()> {
         let sid = self.current_session_id().await;
-        let obs_id = self.last_observation_by_session.lock().await.get(&sid).cloned();
+        let obs_id = self
+            .last_observation_by_session
+            .lock()
+            .await
+            .get(&sid)
+            .cloned();
         if let Some(obs_id) = obs_id {
             let learning = self.learning.clone();
             let target_action = target_action.to_string();
             let target_action_log = target_action.clone();
-            tokio::task::spawn_blocking(move || learning.record_correction(&obs_id, &target_action))
-                .await
-                .map_err(|e| PicoError::Internal(format!("Correction worker failed: {}", e)))??;
+            tokio::task::spawn_blocking(move || {
+                learning.record_correction(&obs_id, &target_action)
+            })
+            .await
+            .map_err(|e| PicoError::Internal(format!("Correction worker failed: {}", e)))??;
             info!(target_action = %target_action_log, session = %sid, "Recorded user correction");
             Ok(())
         } else {
-            Err(PicoError::NotFound("No recent observation found for the active session".into()))
+            Err(PicoError::NotFound(
+                "No recent observation found for the active session".into(),
+            ))
         }
     }
 
@@ -962,8 +995,14 @@ mod session_turn_state_tests {
         remember_session_observation(&store, session_b, "observation-b".into()).await;
 
         let guard = store.lock().await;
-        assert_eq!(guard.get(&session_a).map(String::as_str), Some("observation-a"));
-        assert_eq!(guard.get(&session_b).map(String::as_str), Some("observation-b"));
+        assert_eq!(
+            guard.get(&session_a).map(String::as_str),
+            Some("observation-a")
+        );
+        assert_eq!(
+            guard.get(&session_b).map(String::as_str),
+            Some("observation-b")
+        );
     }
 
     #[tokio::test]
@@ -975,12 +1014,16 @@ mod session_turn_state_tests {
 
         token_a.store(true, Ordering::Release);
         tokio::time::timeout(std::time::Duration::from_secs(1), waiter_a)
-            .await.expect("session A cancellation timed out").unwrap();
+            .await
+            .expect("session A cancellation timed out")
+            .unwrap();
         assert!(!token_b.load(Ordering::Acquire));
 
         token_b.store(true, Ordering::Release);
         tokio::time::timeout(std::time::Duration::from_secs(1), waiter_b)
-            .await.expect("session B cancellation timed out").unwrap();
+            .await
+            .expect("session B cancellation timed out")
+            .unwrap();
     }
 }
 

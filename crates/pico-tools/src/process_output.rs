@@ -55,7 +55,10 @@ async fn finish_reader(
         )),
         Err(_) => {
             task.abort();
-            Ok(CapturedOutput { bytes: Vec::new(), truncated: true })
+            Ok(CapturedOutput {
+                bytes: Vec::new(),
+                truncated: true,
+            })
         }
     }
 }
@@ -67,12 +70,14 @@ pub async fn wait_with_bounded_output(
     timeout: Duration,
     max_bytes_per_stream: usize,
 ) -> io::Result<Option<ProcessOutput>> {
-    let stdout = child.stdout.take().ok_or_else(|| {
-        io::Error::new(io::ErrorKind::InvalidInput, "child stdout is not piped")
-    })?;
-    let stderr = child.stderr.take().ok_or_else(|| {
-        io::Error::new(io::ErrorKind::InvalidInput, "child stderr is not piped")
-    })?;
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "child stdout is not piped"))?;
+    let stderr = child
+        .stderr
+        .take()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "child stderr is not piped"))?;
     let stdout_task = tokio::spawn(read_bounded(stdout, max_bytes_per_stream));
     let stderr_task = tokio::spawn(read_bounded(stderr, max_bytes_per_stream));
 
@@ -95,7 +100,11 @@ pub async fn wait_with_bounded_output(
     let stdout = finish_reader(stdout_task).await?;
     let stderr = finish_reader(stderr_task).await?;
 
-    Ok(Some(ProcessOutput { status, stdout, stderr }))
+    Ok(Some(ProcessOutput {
+        status,
+        stdout,
+        stderr,
+    }))
 }
 
 #[cfg(test)]

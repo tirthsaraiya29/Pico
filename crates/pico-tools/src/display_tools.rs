@@ -83,13 +83,17 @@ impl Tool for SetBrightnessTool {
 
     async fn execute(&self, arguments: Value) -> Result<Value> {
         let level = if let Some(abs_lvl) = arguments.get("level").and_then(|v| v.as_u64()) {
-            tokio::task::spawn_blocking(move || PlatformDisplay::set_brightness(abs_lvl.min(100) as u32))
-                .await
-                .map_err(|e| PicoError::Internal(format!("Display control worker failed: {}", e)))??
+            tokio::task::spawn_blocking(move || {
+                PlatformDisplay::set_brightness(abs_lvl.min(100) as u32)
+            })
+            .await
+            .map_err(|e| PicoError::Internal(format!("Display control worker failed: {}", e)))??
         } else if let Some(delta) = arguments.get("delta").and_then(|v| v.as_i64()) {
             tokio::task::spawn_blocking(move || PlatformDisplay::adjust_brightness(delta as i32))
                 .await
-                .map_err(|e| PicoError::Internal(format!("Display control worker failed: {}", e)))??
+                .map_err(|e| {
+                    PicoError::Internal(format!("Display control worker failed: {}", e))
+                })??
         } else {
             return Err(PicoError::ToolExecution {
                 tool: self.name().into(),

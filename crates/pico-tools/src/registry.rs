@@ -142,15 +142,27 @@ impl ToolRegistry {
             depth: usize,
         ) -> std::result::Result<(), String> {
             if depth > 32 {
-                return Err(format!("Tool '{}' arguments exceed maximum schema nesting at {}", tool_name, path));
+                return Err(format!(
+                    "Tool '{}' arguments exceed maximum schema nesting at {}",
+                    tool_name, path
+                ));
             }
             if let Some(expected) = schema.get("enum").and_then(|v| v.as_array()) {
                 if !expected.iter().any(|candidate| candidate == value) {
-                    return Err(format!("Tool '{}' argument {} is not an allowed enum value", tool_name, path));
+                    return Err(format!(
+                        "Tool '{}' argument {} is not an allowed enum value",
+                        tool_name, path
+                    ));
                 }
             }
-            if schema.get("const").is_some_and(|expected| expected != value) {
-                return Err(format!("Tool '{}' argument {} does not match its constant value", tool_name, path));
+            if schema
+                .get("const")
+                .is_some_and(|expected| expected != value)
+            {
+                return Err(format!(
+                    "Tool '{}' argument {} does not match its constant value",
+                    tool_name, path
+                ));
             }
             if let Some(all) = schema.get("allOf").and_then(|v| v.as_array()) {
                 for child_schema in all {
@@ -158,19 +170,35 @@ impl ToolRegistry {
                 }
             }
             if let Some(any) = schema.get("anyOf").and_then(|v| v.as_array()) {
-                if !any.iter().any(|child_schema| validate(tool_name, child_schema, value, path, depth + 1).is_ok()) {
-                    return Err(format!("Tool '{}' argument {} matches none of its anyOf schemas", tool_name, path));
+                if !any.iter().any(|child_schema| {
+                    validate(tool_name, child_schema, value, path, depth + 1).is_ok()
+                }) {
+                    return Err(format!(
+                        "Tool '{}' argument {} matches none of its anyOf schemas",
+                        tool_name, path
+                    ));
                 }
             }
             if let Some(one) = schema.get("oneOf").and_then(|v| v.as_array()) {
-                let matches = one.iter().filter(|child_schema| validate(tool_name, child_schema, value, path, depth + 1).is_ok()).count();
+                let matches = one
+                    .iter()
+                    .filter(|child_schema| {
+                        validate(tool_name, child_schema, value, path, depth + 1).is_ok()
+                    })
+                    .count();
                 if matches != 1 {
-                    return Err(format!("Tool '{}' argument {} must match exactly one oneOf schema", tool_name, path));
+                    return Err(format!(
+                        "Tool '{}' argument {} must match exactly one oneOf schema",
+                        tool_name, path
+                    ));
                 }
             }
             if let Some(not) = schema.get("not") {
                 if validate(tool_name, not, value, path, depth + 1).is_ok() {
-                    return Err(format!("Tool '{}' argument {} matches a forbidden schema", tool_name, path));
+                    return Err(format!(
+                        "Tool '{}' argument {} matches a forbidden schema",
+                        tool_name, path
+                    ));
                 }
             }
             if let Some(ty) = schema.get("type") {
@@ -192,35 +220,86 @@ impl ToolRegistry {
                     false
                 };
                 if !valid {
-                    return Err(format!("Tool '{}' argument {} has an invalid type", tool_name, path));
+                    return Err(format!(
+                        "Tool '{}' argument {} has an invalid type",
+                        tool_name, path
+                    ));
                 }
             }
             if let Some(s) = value.as_str() {
-                if schema.get("minLength").and_then(|v| v.as_u64()).is_some_and(|n| s.chars().count() < n as usize) {
-                    return Err(format!("Tool '{}' argument {} is shorter than minLength", tool_name, path));
+                if schema
+                    .get("minLength")
+                    .and_then(|v| v.as_u64())
+                    .is_some_and(|n| s.chars().count() < n as usize)
+                {
+                    return Err(format!(
+                        "Tool '{}' argument {} is shorter than minLength",
+                        tool_name, path
+                    ));
                 }
-                if schema.get("maxLength").and_then(|v| v.as_u64()).is_some_and(|n| s.chars().count() > n as usize) {
-                    return Err(format!("Tool '{}' argument {} exceeds maxLength", tool_name, path));
+                if schema
+                    .get("maxLength")
+                    .and_then(|v| v.as_u64())
+                    .is_some_and(|n| s.chars().count() > n as usize)
+                {
+                    return Err(format!(
+                        "Tool '{}' argument {} exceeds maxLength",
+                        tool_name, path
+                    ));
                 }
             }
             if let Some(n) = value.as_f64() {
-                if schema.get("minimum").and_then(|v| v.as_f64()).is_some_and(|min| n < min) {
-                    return Err(format!("Tool '{}' argument {} is below minimum", tool_name, path));
+                if schema
+                    .get("minimum")
+                    .and_then(|v| v.as_f64())
+                    .is_some_and(|min| n < min)
+                {
+                    return Err(format!(
+                        "Tool '{}' argument {} is below minimum",
+                        tool_name, path
+                    ));
                 }
-                if schema.get("maximum").and_then(|v| v.as_f64()).is_some_and(|max| n > max) {
-                    return Err(format!("Tool '{}' argument {} exceeds maximum", tool_name, path));
+                if schema
+                    .get("maximum")
+                    .and_then(|v| v.as_f64())
+                    .is_some_and(|max| n > max)
+                {
+                    return Err(format!(
+                        "Tool '{}' argument {} exceeds maximum",
+                        tool_name, path
+                    ));
                 }
             }
             if let Some(items) = value.as_array() {
-                if schema.get("minItems").and_then(|v| v.as_u64()).is_some_and(|n| items.len() < n as usize) {
-                    return Err(format!("Tool '{}' argument {} has too few items", tool_name, path));
+                if schema
+                    .get("minItems")
+                    .and_then(|v| v.as_u64())
+                    .is_some_and(|n| items.len() < n as usize)
+                {
+                    return Err(format!(
+                        "Tool '{}' argument {} has too few items",
+                        tool_name, path
+                    ));
                 }
-                if schema.get("maxItems").and_then(|v| v.as_u64()).is_some_and(|n| items.len() > n as usize) {
-                    return Err(format!("Tool '{}' argument {} has too many items", tool_name, path));
+                if schema
+                    .get("maxItems")
+                    .and_then(|v| v.as_u64())
+                    .is_some_and(|n| items.len() > n as usize)
+                {
+                    return Err(format!(
+                        "Tool '{}' argument {} has too many items",
+                        tool_name, path
+                    ));
                 }
                 if let Some(item_schema) = schema.get("items") {
                     for (index, item) in items.iter().enumerate() {
-                        validate(tool_name, item_schema, item, &format!("{}[{}]", path, index), depth + 1)?;
+                        validate(
+                            tool_name,
+                            item_schema,
+                            item,
+                            &format!("{}[{}]", path, index),
+                            depth + 1,
+                        )?;
                     }
                 }
             }
@@ -229,17 +308,40 @@ impl ToolRegistry {
                 if let Some(required) = schema.get("required").and_then(|v| v.as_array()) {
                     for key in required.iter().filter_map(|v| v.as_str()) {
                         if !object.contains_key(key) {
-                            return Err(format!("Tool '{}' is missing required argument '{}'", tool_name, key));
+                            return Err(format!(
+                                "Tool '{}' is missing required argument '{}'",
+                                tool_name, key
+                            ));
                         }
                     }
                 }
                 for (key, child) in object {
                     if let Some(child_schema) = properties.and_then(|p| p.get(key)) {
-                        validate(tool_name, child_schema, child, &format!("{}.{}", path, key), depth + 1)?;
-                    } else if schema.get("additionalProperties") == Some(&serde_json::Value::Bool(false)) {
-                        return Err(format!("Tool '{}' does not accept unknown argument '{}'", tool_name, key));
-                    } else if schema.get("additionalProperties").is_some_and(|v| v.is_object()) {
-                        validate(tool_name, schema.get("additionalProperties").unwrap(), child, &format!("{}.{}", path, key), depth + 1)?;
+                        validate(
+                            tool_name,
+                            child_schema,
+                            child,
+                            &format!("{}.{}", path, key),
+                            depth + 1,
+                        )?;
+                    } else if schema.get("additionalProperties")
+                        == Some(&serde_json::Value::Bool(false))
+                    {
+                        return Err(format!(
+                            "Tool '{}' does not accept unknown argument '{}'",
+                            tool_name, key
+                        ));
+                    } else if schema
+                        .get("additionalProperties")
+                        .is_some_and(|v| v.is_object())
+                    {
+                        validate(
+                            tool_name,
+                            schema.get("additionalProperties").unwrap(),
+                            child,
+                            &format!("{}.{}", path, key),
+                            depth + 1,
+                        )?;
                     }
                 }
             }
@@ -312,7 +414,8 @@ impl ToolRegistry {
         tool_name: &str,
         arguments: serde_json::Value,
     ) -> ToolResult {
-        self.execute_call_in_session(None, call_id, tool_name, arguments).await
+        self.execute_call_in_session(None, call_id, tool_name, arguments)
+            .await
     }
 
     /// Executes a tool call while binding any required approval to its originating session.
@@ -349,15 +452,26 @@ impl ToolRegistry {
             }
         };
 
-        if let Err(err_msg) = Self::validate_arguments(tool_name, &tool.parameters_schema(), &arguments) {
+        if let Err(err_msg) =
+            Self::validate_arguments(tool_name, &tool.parameters_schema(), &arguments)
+        {
             warn!(tool = %tool_name, error = %err_msg, "Rejected tool call with invalid arguments");
             if let Some(ref audit) = self.audit_logger {
-                audit.log_attempt(tool_name, &format!("{:?}", tool.permission_tier()), &arguments,
-                    "InvalidArguments", Some(start.elapsed().as_millis() as u64), Some(&err_msg));
+                audit.log_attempt(
+                    tool_name,
+                    &format!("{:?}", tool.permission_tier()),
+                    &arguments,
+                    "InvalidArguments",
+                    Some(start.elapsed().as_millis() as u64),
+                    Some(&err_msg),
+                );
             }
             return ToolResult {
-                call_id: call_id.to_string(), name: tool_name.to_string(), success: false,
-                content: serde_json::json!({ "error": err_msg }), error: Some(err_msg),
+                call_id: call_id.to_string(),
+                name: tool_name.to_string(),
+                success: false,
+                content: serde_json::json!({ "error": err_msg }),
+                error: Some(err_msg),
                 execution_duration_ms: start.elapsed().as_millis() as u64,
             };
         }
@@ -368,7 +482,9 @@ impl ToolRegistry {
         // Security permission check
         let verify_res = {
             let policy = self.security_policy.read().await;
-            policy.verify_permission_for_session(session_id, tool_name, tier, &arguments).await
+            policy
+                .verify_permission_for_session(session_id, tool_name, tier, &arguments)
+                .await
         };
 
         if let Err(e) = verify_res {
@@ -499,11 +615,36 @@ mod tests {
             "required": ["name", "count"],
             "additionalProperties": false
         });
-        assert!(ToolRegistry::validate_arguments("test", &schema, &serde_json::json!({"name":"pico","count":3,"tags":["voice"]})).is_ok());
-        assert!(ToolRegistry::validate_arguments("test", &schema, &serde_json::json!({"name":"pico"})).is_err());
-        assert!(ToolRegistry::validate_arguments("test", &schema, &serde_json::json!({"name":"pico","count":"3"})).is_err());
-        assert!(ToolRegistry::validate_arguments("test", &schema, &serde_json::json!({"name":"pico","count":3,"admin":true})).is_err());
-        assert!(ToolRegistry::validate_arguments("test", &schema, &serde_json::json!({"name":"pico","count":9})).is_err());
+        assert!(ToolRegistry::validate_arguments(
+            "test",
+            &schema,
+            &serde_json::json!({"name":"pico","count":3,"tags":["voice"]})
+        )
+        .is_ok());
+        assert!(ToolRegistry::validate_arguments(
+            "test",
+            &schema,
+            &serde_json::json!({"name":"pico"})
+        )
+        .is_err());
+        assert!(ToolRegistry::validate_arguments(
+            "test",
+            &schema,
+            &serde_json::json!({"name":"pico","count":"3"})
+        )
+        .is_err());
+        assert!(ToolRegistry::validate_arguments(
+            "test",
+            &schema,
+            &serde_json::json!({"name":"pico","count":3,"admin":true})
+        )
+        .is_err());
+        assert!(ToolRegistry::validate_arguments(
+            "test",
+            &schema,
+            &serde_json::json!({"name":"pico","count":9})
+        )
+        .is_err());
     }
 
     #[test]
@@ -521,16 +662,30 @@ mod tests {
             "required":["options"],
             "additionalProperties":false
         });
-        assert!(ToolRegistry::validate_arguments("nested", &schema, &serde_json::json!({"options":{"enabled":true}})).is_ok());
-        assert!(ToolRegistry::validate_arguments("nested", &schema, &serde_json::json!({"options":{"enabled":"yes"}})).is_err());
+        assert!(ToolRegistry::validate_arguments(
+            "nested",
+            &schema,
+            &serde_json::json!({"options":{"enabled":true}})
+        )
+        .is_ok());
+        assert!(ToolRegistry::validate_arguments(
+            "nested",
+            &schema,
+            &serde_json::json!({"options":{"enabled":"yes"}})
+        )
+        .is_err());
     }
 
     struct SchemaGuardTool(std::sync::Arc<std::sync::atomic::AtomicBool>);
 
     #[async_trait::async_trait]
     impl Tool for SchemaGuardTool {
-        fn name(&self) -> &str { "schema_guard" }
-        fn description(&self) -> &str { "Test tool proving registry argument enforcement" }
+        fn name(&self) -> &str {
+            "schema_guard"
+        }
+        fn description(&self) -> &str {
+            "Test tool proving registry argument enforcement"
+        }
         fn parameters_schema(&self) -> serde_json::Value {
             serde_json::json!({
                 "type":"object",
@@ -539,8 +694,13 @@ mod tests {
                 "additionalProperties":false
             })
         }
-        fn permission_tier(&self) -> PermissionTier { PermissionTier::ReadOnly }
-        async fn execute(&self, _arguments: serde_json::Value) -> pico_core::error::Result<serde_json::Value> {
+        fn permission_tier(&self) -> PermissionTier {
+            PermissionTier::ReadOnly
+        }
+        async fn execute(
+            &self,
+            _arguments: serde_json::Value,
+        ) -> pico_core::error::Result<serde_json::Value> {
             self.0.store(true, std::sync::atomic::Ordering::SeqCst);
             Ok(serde_json::json!({"executed":true}))
         }
@@ -551,11 +711,13 @@ mod tests {
         let executed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let mut registry = ToolRegistry::new(SecurityPolicy::new(false, false), None);
         registry.register(std::sync::Arc::new(SchemaGuardTool(executed.clone())));
-        let result = registry.execute_call(
-            "call-invalid",
-            "schema_guard",
-            serde_json::json!({"count":"one","unexpected":true})
-        ).await;
+        let result = registry
+            .execute_call(
+                "call-invalid",
+                "schema_guard",
+                serde_json::json!({"count":"one","unexpected":true}),
+            )
+            .await;
         assert!(!result.success);
         assert!(!executed.load(std::sync::atomic::Ordering::SeqCst));
     }
@@ -563,10 +725,16 @@ mod tests {
     #[test]
     fn schema_combinators_are_enforced() {
         let any_of = serde_json::json!({"anyOf":[{"type":"string"},{"type":"integer"}]});
-        assert!(ToolRegistry::validate_arguments("union", &any_of, &serde_json::json!("hello")).is_ok());
-        assert!(ToolRegistry::validate_arguments("union", &any_of, &serde_json::json!(false)).is_err());
+        assert!(
+            ToolRegistry::validate_arguments("union", &any_of, &serde_json::json!("hello")).is_ok()
+        );
+        assert!(
+            ToolRegistry::validate_arguments("union", &any_of, &serde_json::json!(false)).is_err()
+        );
         let one_of = serde_json::json!({"oneOf":[{"type":"number"},{"minimum":0}]});
-        assert!(ToolRegistry::validate_arguments("exclusive", &one_of, &serde_json::json!(4)).is_err());
+        assert!(
+            ToolRegistry::validate_arguments("exclusive", &one_of, &serde_json::json!(4)).is_err()
+        );
     }
 
     #[test]

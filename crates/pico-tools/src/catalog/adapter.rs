@@ -299,18 +299,20 @@ async fn execute_linux_command(
                 canonical_str
             )));
         }
-        let file = tokio::fs::File::open(&canonical)
-            .await
-            .map_err(|e| PicoError::ToolExecution {
-                tool: meta.canonical_id.clone(),
-                message: format!("Failed to open {}: {}", canonical.display(), e),
-            })?;
-        let content = read_bounded(file, MAX_OUTPUT_BYTES)
-            .await
-            .map_err(|e| PicoError::ToolExecution {
-                tool: meta.canonical_id.clone(),
-                message: format!("Failed to read {}: {}", canonical.display(), e),
-            })?;
+        let file =
+            tokio::fs::File::open(&canonical)
+                .await
+                .map_err(|e| PicoError::ToolExecution {
+                    tool: meta.canonical_id.clone(),
+                    message: format!("Failed to open {}: {}", canonical.display(), e),
+                })?;
+        let content =
+            read_bounded(file, MAX_OUTPUT_BYTES)
+                .await
+                .map_err(|e| PicoError::ToolExecution {
+                    tool: meta.canonical_id.clone(),
+                    message: format!("Failed to read {}: {}", canonical.display(), e),
+                })?;
         return Ok(serde_json::json!({
             "status": "success",
             "path": canonical.display().to_string(),

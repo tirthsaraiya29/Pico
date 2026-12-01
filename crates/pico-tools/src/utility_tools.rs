@@ -394,13 +394,17 @@ impl Tool for ClipboardTool {
                 let length = text.len();
                 tokio::task::spawn_blocking(move || PlatformClipboard::set_text(&text_owned))
                     .await
-                    .map_err(|e| PicoError::Internal(format!("Clipboard write worker failed: {}", e)))??;
+                    .map_err(|e| {
+                        PicoError::Internal(format!("Clipboard write worker failed: {}", e))
+                    })??;
                 Ok(json!({ "action": "set", "status": "success", "length": length }))
             }
             _ => {
                 let content = tokio::task::spawn_blocking(PlatformClipboard::get_text)
                     .await
-                    .map_err(|e| PicoError::Internal(format!("Clipboard read worker failed: {}", e)))??;
+                    .map_err(|e| {
+                        PicoError::Internal(format!("Clipboard read worker failed: {}", e))
+                    })??;
                 Ok(json!({ "action": "get", "content": content }))
             }
         }

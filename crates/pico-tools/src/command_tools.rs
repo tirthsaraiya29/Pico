@@ -23,7 +23,10 @@ fn is_shell_interpreter_wrapper(cmd: &str) -> bool {
 fn bounded_lossy_utf8(output: &CapturedOutput) -> String {
     let mut text = String::from_utf8_lossy(&output.bytes).to_string();
     if output.truncated {
-        text.push_str(&format!("\n...[output truncated at {} bytes]", MAX_COMMAND_OUTPUT_BYTES));
+        text.push_str(&format!(
+            "\n...[output truncated at {} bytes]",
+            MAX_COMMAND_OUTPUT_BYTES
+        ));
     }
     text
 }
