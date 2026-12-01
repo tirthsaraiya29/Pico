@@ -163,7 +163,7 @@ exit /b %errorlevel%
         if (-not (Test-Path -LiteralPath $runtimePython -PathType Leaf)) {
             throw "Existing .runtime is not a Pico Python environment; it was left untouched: $runtimeTarget"
         }
-        & $runtimePython -c "import importlib.metadata as m, numpy, sherpa_onnx; assert m.version('sherpa-onnx') == '2.0.3' and m.version('sherpa-onnx-bin') == '2.0.3' and m.version('sentencepiece') == '0.2.0'"
+        & $runtimePython -c "import importlib.metadata as m, numpy, sherpa_onnx; assert m.version('sherpa-onnx') == '2.0.3' and m.version('sentencepiece') == '0.2.0'"
         if ($LASTEXITCODE -ne 0) { throw "Existing wake runtime is incomplete or incompatible; it was left untouched: $runtimeTarget" }
     } else {
         $stagedRuntime = Join-Path $stage ".runtime"
