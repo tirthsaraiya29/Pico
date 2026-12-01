@@ -9,7 +9,6 @@ fetch from the fixed upstream HTTPS release URL.
 from __future__ import annotations
 
 import argparse
-import bz2
 import hashlib
 import io
 import json
@@ -33,6 +32,7 @@ MODEL_URL = (
 )
 MAX_ARCHIVE_BYTES = 32 * 1024 * 1024
 MAX_MODEL_BYTES = 20 * 1024 * 1024
+MAX_ARCHIVE_EXPANDED_BYTES = 64 * 1024 * 1024
 MAX_MEMBER_BYTES = 15 * 1024 * 1024
 MAX_AUDIO_SAMPLES = 8192
 SAMPLE_RATE = 16000
@@ -117,7 +117,7 @@ def prepare_model(model_dir: Path) -> dict[str, Path]:
                 if member.size < 0 or member.size > MAX_MEMBER_BYTES:
                     raise RuntimeError("Model archive contains an oversized entry.")
                 declared_total += member.size
-                if declared_total > MAX_MODEL_BYTES:
+                if declared_total > MAX_ARCHIVE_EXPANDED_BYTES:
                     raise RuntimeError("Model archive declares an oversized expanded payload.")
                 path = PurePosixPath(member.name)
                 if path.is_absolute() or ".." in path.parts:
