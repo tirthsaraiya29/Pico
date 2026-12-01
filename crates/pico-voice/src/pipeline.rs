@@ -270,9 +270,8 @@ impl VoicePipeline {
                     barge_in_frames = 0;
                 }
 
-                // Wake spotting runs on the existing 16 kHz worker path. The detector's
-                // internal VAD rejects silence before feature comparison, and we skip
-                // detection entirely during playback/echo-tail windows.
+                // Wake spotting consumes the existing 16 kHz stream. It is skipped
+                // during playback/echo-tail windows to avoid self-triggering.
                 if wake_word_enabled && !playing && !in_echo_tail {
                     if let Ok(mut guard) = wake_word_spotter.lock() {
                         if let Some(spotter) = guard.as_mut() {
