@@ -203,6 +203,7 @@ atomic_install "$stage/manifest" "$INSTALL_ROOT/$MANIFEST_NAME" 0600
 
 if ! systemctl --user daemon-reload || ! systemctl --user enable --now pico-assistant.service; then
     printf 'Pico startup integration failed; restoring the previous installation...\n' >&2
+    systemctl --user disable --now pico-assistant.service >/dev/null 2>&1 || true
     for path in "$INSTALL_ROOT/pico-cli" "$INSTALL_ROOT/pico-desktop" "$INSTALL_ROOT/bin/pico-assistant" "$INSTALL_ROOT/uninstall.sh" "$INSTALL_ROOT/$MANIFEST_NAME" "$UNIT_FILE" "$AUTOSTART_FILE"; do
         key="$(printf '%s' "$path" | sha256sum | awk '{print $1}')"
         if [[ -f "$stage/backup/$key" ]]; then
@@ -212,7 +213,6 @@ if ! systemctl --user daemon-reload || ! systemctl --user enable --now pico-assi
             rm -f -- "$path"
         fi
     done
-    rm -f -- "$INSTALL_ROOT/$MANIFEST_NAME"
     systemctl --user daemon-reload >/dev/null 2>&1 || true
     fail "Could not activate the per-user service. Previous files were restored; inspect systemd --user status for details."
 fi
