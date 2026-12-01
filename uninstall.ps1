@@ -7,12 +7,35 @@ param(
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
 $taskName = "Pico Assistant (User)"
+$manifestPath = Join-Path $InstallDir ".pico-install-manifest"
+$markerOwned = $false
+if (Test-Path -LiteralPath $manifestPath -PathType Leaf) {
+    $markerOwned = (Get-Content -LiteralPath $manifestPath -Raw).Trim() -eq "pico-installer-v1"
+}
+$legacyOwned = (
+    (Test-Path -LiteralPath (Join-Path $InstallDir "Pico.ps1") -PathType Leaf) -and
+    (Test-Path -LiteralPath (Join-Path $InstallDir "Pico.cmd") -PathType Leaf) -and
+    (Test-Path -LiteralPath (Join-Path $InstallDir "pico-cli.exe") -PathType Leaf) -and
+    (Test-Path -LiteralPath (Join-Path $InstallDir "pico-desktop.exe") -PathType Leaf)
+)
+if (-not $markerOwned -and -not $legacyOwned) {
+    Write-Warning "No verifiable Pico installation marker was found. Nothing was removed."
+    exit 1
+}
 
-try {
-    Stop-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
-    Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue
-} catch {
-    Write-Warning "Could not remove scheduled startup task: $_"
+# Remove the startup task only when its action points into this exact install.
+$task = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+if ($task) {
+    $expectedLauncher = Join-Path $InstallDir "Pico.ps1"
+    $taskOwned = @($task.Actions | Where-Object {
+        $_.Arguments -and $_.Arguments.IndexOf($expectedLauncher, [System.StringComparison]::OrdinalIgnoreCase) -ge 0
+    }).Count -gt 0
+    if ($taskOwned) {
+        Stop-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+        Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue
+    } else {
+        Write-Warning "A Scheduled Task named '$taskName' points elsewhere. It was left untouched."
+    }
 }
 
 # Stop only processes whose executable path belongs to this install directory.
@@ -32,18 +55,13 @@ foreach ($processName in @("pico-cli", "pico-desktop")) {
     }
 }
 
-if (-not (Test-Path -LiteralPath $InstallDir -PathType Container)) {
-    Write-Host "Pico binaries are already absent."
-    exit 0
-}
-
 if ($PurgeData) {
     Remove-Item -LiteralPath $InstallDir -Recurse -Force
     Write-Host "Pico binaries and user data removed from $InstallDir."
     exit 0
 }
 
-foreach ($name in @("pico-cli.exe", "pico-desktop.exe", "Pico.ps1", "Pico.cmd", "Uninstall-Pico.ps1")) {
+foreach ($name in @("pico-cli.exe", "pico-desktop.exe", "Pico.ps1", "Pico.cmd", "Uninstall-Pico.ps1", ".pico-install-manifest")) {
     Remove-Item -LiteralPath (Join-Path $InstallDir $name) -Force -ErrorAction SilentlyContinue
 }
 
