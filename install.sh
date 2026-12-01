@@ -204,7 +204,7 @@ if has_path "$INSTALL_ROOT/.runtime"; then
 else
     python3 -m venv "$stage/.runtime"
     "$stage/.runtime/bin/python" -m pip install --no-input --disable-pip-version-check -r "$ROOT/scripts/wakeword-requirements.txt"
-    printf '%s\\n' 'pico-wake-runtime-v1' > "$stage/.runtime/.pico-runtime-manifest"
+    printf '%s\n' 'pico-wake-runtime-v1' > "$stage/.runtime/.pico-runtime-manifest"
     chmod 0600 "$stage/.runtime/.pico-runtime-manifest"
     "$stage/.runtime/bin/python" "$ROOT/scripts/wakeword_service.py" --self-test --model-dir "$INSTALL_ROOT/data/wakeword/sherpa-kws" --phrase Pico || fail "Neural wake-word runtime validation failed."
     runtime_staged=true
