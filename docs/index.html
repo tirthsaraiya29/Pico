@@ -723,8 +723,7 @@
           <h3>WINDOWS [MSVC]</h3>
           <p style="font-size:0.9rem;">Run the installer from the source checkout. It bootstraps Rust and Visual Studio C++ Build Tools when missing, then builds and installs Pico for your user.</p>
           <div class="code-block">
-Set-ExecutionPolicy -Scope Process RemoteSigned<br>
-.\install.ps1
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
           </div>
         </div>
         <div class="b-card">
