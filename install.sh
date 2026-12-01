@@ -186,7 +186,8 @@ desktop_quote() {
     printf '"%s"' "$value"
 }
 atomic_install() {
-    local source="$1" destination="$2" mode="$3" temporary="$destination.pico-new.$$"
+    local source="$1" destination="$2" mode="$3" temporary
+    temporary="$destination.pico-new.$"
     install -m "$mode" -- "$source" "$temporary"
     mv -f -- "$temporary" "$destination"
 }
