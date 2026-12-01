@@ -789,10 +789,11 @@ impl PicoRuntime {
         if let Some(obs_id) = obs_id {
             let learning = self.learning.clone();
             let target_action = target_action.to_string();
+            let target_action_log = target_action.clone();
             tokio::task::spawn_blocking(move || learning.record_correction(&obs_id, &target_action))
                 .await
                 .map_err(|e| PicoError::Internal(format!("Correction worker failed: {}", e)))??;
-            info!(target_action, session = %sid, "Recorded user correction");
+            info!(target_action = %target_action_log, session = %sid, "Recorded user correction");
             Ok(())
         } else {
             Err(PicoError::NotFound("No recent observation found for the active session".into()))
