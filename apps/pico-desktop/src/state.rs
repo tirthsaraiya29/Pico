@@ -8,6 +8,7 @@ pub enum ActiveTab {
     Timers,
     Notes,
     Stash,
+    Voice,
     Ask,
 }
 
