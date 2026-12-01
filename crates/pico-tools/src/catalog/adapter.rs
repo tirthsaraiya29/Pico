@@ -4,7 +4,7 @@
 //! enforces PathSandbox on path parameters, and caps output sizes cleanly.
 
 use crate::catalog::types::{LatencyClass, TargetOs, ToolMetadata};
-use crate::process_output::{wait_with_bounded_output, CapturedOutput};
+use crate::process_output::{read_bounded, wait_with_bounded_output, CapturedOutput};
 use pico_core::error::{PicoError, Result};
 use pico_security::PathSandbox;
 use std::time::Duration;
@@ -299,7 +299,13 @@ async fn execute_linux_command(
                 canonical_str
             )));
         }
-        let content = tokio::fs::read(&canonical)
+        let file = tokio::fs::File::open(&canonical)
+            .await
+            .map_err(|e| PicoError::ToolExecution {
+                tool: meta.canonical_id.clone(),
+                message: format!("Failed to open {}: {}", canonical.display(), e),
+            })?;
+        let content = read_bounded(file, MAX_OUTPUT_BYTES)
             .await
             .map_err(|e| PicoError::ToolExecution {
                 tool: meta.canonical_id.clone(),
@@ -308,7 +314,7 @@ async fn execute_linux_command(
         return Ok(serde_json::json!({
             "status": "success",
             "path": canonical.display().to_string(),
-            "content": truncate_utf8(&content, MAX_OUTPUT_BYTES)
+            "content": render_bounded_output(&content)
         }));
     }
 
