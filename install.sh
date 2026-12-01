@@ -8,6 +8,7 @@ UNIT_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
 AUTOSTART_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/autostart"
 UNIT_FILE="$UNIT_DIR/pico-assistant.service"
 AUTOSTART_FILE="$AUTOSTART_DIR/pico.desktop"
+BIN_ROOT="$HOME/.local/bin"
 MANIFEST_NAME=".pico-install-manifest"
 MANIFEST_VALUE="pico-installer-v1"
 stage=""
@@ -93,10 +94,10 @@ if [[ -e "$INSTALL_ROOT" ]]; then
         fail "Install directory already contains files that Pico cannot identify as its own: $INSTALL_ROOT. Nothing there was changed. Choose a new path with PICO_INSTALL_DIR=/path/to/pico."
     fi
 fi
-if [[ -e "$UNIT_FILE" ]] && ! grep -Fq "$MANIFEST_VALUE" "$UNIT_FILE" && ! grep -Fq "Description=Pico Local Assistant Runtime" "$UNIT_FILE"; then
+if [[ -e "$UNIT_FILE" ]] && ! grep -Fq "$MANIFEST_VALUE" "$UNIT_FILE" && { ! grep -Fq "Description=Pico Local Assistant Runtime" "$UNIT_FILE" || ! grep -Fq "$INSTALL_ROOT/pico-cli" "$UNIT_FILE"; }; then
     fail "A different user service already occupies $UNIT_FILE. It was left untouched."
 fi
-if [[ -e "$AUTOSTART_FILE" ]] && ! grep -Fq "Name=Pico Companion" "$AUTOSTART_FILE" && ! grep -Fq "$MANIFEST_VALUE" "$AUTOSTART_FILE"; then
+if [[ -e "$AUTOSTART_FILE" ]] && ! grep -Fq "$MANIFEST_VALUE" "$AUTOSTART_FILE" && { ! grep -Fq "Name=Pico Companion" "$AUTOSTART_FILE" || ! grep -Fq "$BIN_ROOT/pico" "$AUTOSTART_FILE"; }; then
     fail "A different desktop autostart entry already occupies $AUTOSTART_FILE. It was left untouched."
 fi
 
@@ -118,7 +119,7 @@ mkdir -p -- "$INSTALL_ROOT" "$INSTALL_ROOT/bin" "$CONFIG_ROOT" "$UNIT_DIR" "$AUT
 [[ -f "$CONFIG_ROOT/pico.toml" ]] || install -m 0600 -- "$ROOT/configs/pico.toml" "$CONFIG_ROOT/pico.toml"
 
 # Back up every file that this transaction may replace.
-for path in "$INSTALL_ROOT/pico-cli" "$INSTALL_ROOT/pico-desktop" "$INSTALL_ROOT/bin/pico-assistant" "$INSTALL_ROOT/uninstall.sh" "$UNIT_FILE" "$AUTOSTART_FILE"; do
+for path in "$INSTALL_ROOT/pico-cli" "$INSTALL_ROOT/pico-desktop" "$INSTALL_ROOT/bin/pico-assistant" "$INSTALL_ROOT/uninstall.sh" "$INSTALL_ROOT/$MANIFEST_NAME" "$UNIT_FILE" "$AUTOSTART_FILE"; do
     key="$(printf '%s' "$path" | sha256sum | awk '{print $1}')"
     if [[ -e "$path" ]]; then cp -p -- "$path" "$stage/backup/$key"; printf '%s\n' "$key" >> "$stage/backup/existing"; fi
 done
@@ -202,7 +203,7 @@ atomic_install "$stage/manifest" "$INSTALL_ROOT/$MANIFEST_NAME" 0600
 
 if ! systemctl --user daemon-reload || ! systemctl --user enable --now pico-assistant.service; then
     printf 'Pico startup integration failed; restoring the previous installation...\n' >&2
-    for path in "$INSTALL_ROOT/pico-cli" "$INSTALL_ROOT/pico-desktop" "$INSTALL_ROOT/bin/pico-assistant" "$INSTALL_ROOT/uninstall.sh" "$UNIT_FILE" "$AUTOSTART_FILE"; do
+    for path in "$INSTALL_ROOT/pico-cli" "$INSTALL_ROOT/pico-desktop" "$INSTALL_ROOT/bin/pico-assistant" "$INSTALL_ROOT/uninstall.sh" "$INSTALL_ROOT/$MANIFEST_NAME" "$UNIT_FILE" "$AUTOSTART_FILE"; do
         key="$(printf '%s' "$path" | sha256sum | awk '{print $1}')"
         if [[ -f "$stage/backup/$key" ]]; then
             install -m "$(stat -c '%a' "$stage/backup/$key")" -- "$stage/backup/$key" "$path.pico-restore.$$"
