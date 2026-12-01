@@ -149,6 +149,30 @@ impl ToolRegistry {
                     return Err(format!("Tool '{}' argument {} is not an allowed enum value", tool_name, path));
                 }
             }
+            if schema.get("const").is_some_and(|expected| expected != value) {
+                return Err(format!("Tool '{}' argument {} does not match its constant value", tool_name, path));
+            }
+            if let Some(all) = schema.get("allOf").and_then(|v| v.as_array()) {
+                for child_schema in all {
+                    validate(tool_name, child_schema, value, path, depth + 1)?;
+                }
+            }
+            if let Some(any) = schema.get("anyOf").and_then(|v| v.as_array()) {
+                if !any.iter().any(|child_schema| validate(tool_name, child_schema, value, path, depth + 1).is_ok()) {
+                    return Err(format!("Tool '{}' argument {} matches none of its anyOf schemas", tool_name, path));
+                }
+            }
+            if let Some(one) = schema.get("oneOf").and_then(|v| v.as_array()) {
+                let matches = one.iter().filter(|child_schema| validate(tool_name, child_schema, value, path, depth + 1).is_ok()).count();
+                if matches != 1 {
+                    return Err(format!("Tool '{}' argument {} must match exactly one oneOf schema", tool_name, path));
+                }
+            }
+            if let Some(not) = schema.get("not") {
+                if validate(tool_name, not, value, path, depth + 1).is_ok() {
+                    return Err(format!("Tool '{}' argument {} matches a forbidden schema", tool_name, path));
+                }
+            }
             if let Some(ty) = schema.get("type") {
                 let matches_type = |kind: &str| match kind {
                     "object" => value.is_object(),
@@ -487,6 +511,50 @@ mod tests {
         });
         assert!(ToolRegistry::validate_arguments("nested", &schema, &serde_json::json!({"options":{"enabled":true}})).is_ok());
         assert!(ToolRegistry::validate_arguments("nested", &schema, &serde_json::json!({"options":{"enabled":"yes"}})).is_err());
+    }
+
+    struct SchemaGuardTool(std::sync::Arc<std::sync::atomic::AtomicBool>);
+
+    #[async_trait::async_trait]
+    impl Tool for SchemaGuardTool {
+        fn name(&self) -> &str { "schema_guard" }
+        fn description(&self) -> &str { "Test tool proving registry argument enforcement" }
+        fn parameters_schema(&self) -> serde_json::Value {
+            serde_json::json!({
+                "type":"object",
+                "properties":{"count":{"type":"integer","minimum":1}},
+                "required":["count"],
+                "additionalProperties":false
+            })
+        }
+        fn permission_tier(&self) -> PermissionTier { PermissionTier::ReadOnly }
+        async fn execute(&self, _arguments: serde_json::Value) -> pico_core::error::Result<serde_json::Value> {
+            self.0.store(true, std::sync::atomic::Ordering::SeqCst);
+            Ok(serde_json::json!({"executed":true}))
+        }
+    }
+
+    #[tokio::test]
+    async fn registry_rejects_invalid_arguments_before_tool_execution() {
+        let executed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let mut registry = ToolRegistry::new(SecurityPolicy::new(false, false), None);
+        registry.register(std::sync::Arc::new(SchemaGuardTool(executed.clone())));
+        let result = registry.execute_call(
+            "call-invalid",
+            "schema_guard",
+            serde_json::json!({"count":"one","unexpected":true})
+        ).await;
+        assert!(!result.success);
+        assert!(!executed.load(std::sync::atomic::Ordering::SeqCst));
+    }
+
+    #[test]
+    fn schema_combinators_are_enforced() {
+        let any_of = serde_json::json!({"anyOf":[{"type":"string"},{"type":"integer"}]});
+        assert!(ToolRegistry::validate_arguments("union", &any_of, &serde_json::json!("hello")).is_ok());
+        assert!(ToolRegistry::validate_arguments("union", &any_of, &serde_json::json!(false)).is_err());
+        let one_of = serde_json::json!({"oneOf":[{"type":"number"},{"minimum":0}]});
+        assert!(ToolRegistry::validate_arguments("exclusive", &one_of, &serde_json::json!(4)).is_err());
     }
 
     #[test]
