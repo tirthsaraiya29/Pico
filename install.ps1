@@ -6,6 +6,7 @@ $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
 
 if ($env:OS -ne "Windows_NT") { throw "This installer supports Windows only." }
+$InstallDir = [System.IO.Path]::GetFullPath($InstallDir)
 $repoRoot = $PSScriptRoot
 if (-not (Test-Path -LiteralPath (Join-Path $repoRoot "Cargo.toml") -PathType Leaf)) { throw "Run this installer from the Pico source checkout." }
 
@@ -27,6 +28,15 @@ function Test-MsvcBuildTools {
     if (-not (Test-Path -LiteralPath $vswhere)) { return $false }
     $installation = & $vswhere -latest -products "*" -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
     return [bool]($installation -and $installation.Trim())
+}
+function Get-MsvcDevCmd {
+    $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
+    if (-not (Test-Path -LiteralPath $vswhere)) { throw "Visual Studio vswhere.exe was not found after installing Build Tools." }
+    $installation = (& $vswhere -latest -products "*" -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath | Select-Object -First 1).Trim()
+    if (-not $installation) { throw "The Visual Studio C++ installation path could not be resolved." }
+    $devCmd = Join-Path $installation "Common7\Tools\VsDevCmd.bat"
+    if (-not (Test-Path -LiteralPath $devCmd -PathType Leaf)) { throw "Visual Studio developer environment script is missing: $devCmd" }
+    return $devCmd
 }
 
 # Install Rust automatically when it is absent. The rustup package is installed
@@ -60,6 +70,41 @@ if (-not (Get-Command cargo.exe -ErrorAction SilentlyContinue)) { throw "Cargo i
 $rustVersionText = (& rustc.exe --version).Split()[1]
 if ([version]$rustVersionText -lt [version]"1.88.0") { throw "Pico requires Rust 1.88 or newer. Found $rustVersionText." }
 
+# Do not adopt an arbitrary directory or overwrite unrelated files. A manifest
+# marks new installs; the previous complete Pico layout is accepted for upgrades.
+$manifestPath = Join-Path $InstallDir ".pico-install-manifest"
+$legacyInstall = (
+    (Test-Path -LiteralPath (Join-Path $InstallDir "Pico.ps1") -PathType Leaf) -and
+    (Test-Path -LiteralPath (Join-Path $InstallDir "Pico.cmd") -PathType Leaf) -and
+    (Test-Path -LiteralPath (Join-Path $InstallDir "pico-cli.exe") -PathType Leaf) -and
+    (Test-Path -LiteralPath (Join-Path $InstallDir "pico-desktop.exe") -PathType Leaf)
+)
+$markedInstall = $false
+if (Test-Path -LiteralPath $manifestPath -PathType Leaf) {
+    $marker = (Get-Content -LiteralPath $manifestPath -Raw).Trim()
+    if ($marker -ne "pico-installer-v1") { throw "Install directory has an unrecognized Pico manifest. No files were changed: $InstallDir" }
+    $markedInstall = $true
+}
+$ownedLayout = $markedInstall -or $legacyInstall
+foreach ($name in @("pico-cli.exe", "pico-desktop.exe", "Pico.ps1", "Pico.cmd", "Uninstall-Pico.ps1")) {
+    $candidate = Join-Path $InstallDir $name
+    if ((Test-Path -LiteralPath $candidate) -and -not $ownedLayout) {
+        throw "Refusing to overwrite an existing file not owned by Pico: $candidate. Choose another InstallDir with -InstallDir."
+    }
+}
+
+$taskName = "Pico Assistant (User)"
+$existingTask = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+if ($existingTask) {
+    $expectedLauncher = Join-Path $InstallDir "Pico.ps1"
+    $taskOwned = @($existingTask.Actions | Where-Object {
+        $_.Arguments -and $_.Arguments.IndexOf($expectedLauncher, [System.StringComparison]::OrdinalIgnoreCase) -ge 0
+    }).Count -gt 0
+    if (-not $taskOwned) {
+        throw "A different Windows Scheduled Task already uses the name '$taskName'. It was left untouched. Remove or rename that task, or choose a different task name."
+    }
+}
+
 $stage = Join-Path $env:TEMP ("pico-install-" + [guid]::NewGuid().ToString("N"))
 $backup = Join-Path $stage "backup"
 $binNames = @("pico-cli.exe", "pico-desktop.exe")
@@ -68,11 +113,19 @@ try {
     New-Item -ItemType Directory -Path $stage -Force | Out-Null
     New-Item -ItemType Directory -Path $backup -Force | Out-Null
     Write-Host "Building Pico with locked release dependencies..." -ForegroundColor Cyan
-    Push-Location $repoRoot
-    try {
-        & cargo.exe build --locked --release --manifest-path (Join-Path $repoRoot "Cargo.toml") -p pico-cli -p pico-desktop
-        if ($LASTEXITCODE -ne 0) { throw "Cargo build failed with exit code $LASTEXITCODE." }
-    } finally { Pop-Location }
+    $vsDevCmd = Get-MsvcDevCmd
+    $buildScriptPath = Join-Path $stage "build-pico.cmd"
+    $buildScript = @"
+@echo off
+call "$vsDevCmd" -no_logo -arch=x64 -host_arch=x64
+if errorlevel 1 exit /b %errorlevel%
+cd /d "$repoRoot"
+cargo.exe build --locked --release --manifest-path "$repoRoot\Cargo.toml" -p pico-cli -p pico-desktop
+exit /b %errorlevel%
+"@
+    Set-Content -LiteralPath $buildScriptPath -Value $buildScript -Encoding ASCII
+    & $env:ComSpec /d /c "`"$buildScriptPath`""
+    if ($LASTEXITCODE -ne 0) { throw "Cargo build failed in the Visual Studio developer environment (exit code $LASTEXITCODE)." }
 
     foreach ($name in $binNames) {
         $source = Join-Path $repoRoot ("target\release\" + $name)
@@ -87,13 +140,19 @@ try {
     $installedConfig = Join-Path $configDir "pico.toml"
     if (-not (Test-Path -LiteralPath $installedConfig -PathType Leaf)) { Copy-Item -LiteralPath $configSource -Destination $installedConfig }
 
+    Set-Content -LiteralPath "$manifestPath.pico-new" -Value "pico-installer-v1" -Encoding ASCII
+    Move-Item -LiteralPath "$manifestPath.pico-new" -Destination $manifestPath -Force
+
     foreach ($name in $binNames) {
         $target = Join-Path $InstallDir $name
         if (Test-Path -LiteralPath $target -PathType Leaf) { Copy-Item -LiteralPath $target -Destination (Join-Path $backup $name) }
     }
     try {
         foreach ($name in $binNames) {
-            Copy-Item -LiteralPath (Join-Path $stage $name) -Destination (Join-Path $InstallDir $name) -Force
+            $target = Join-Path $InstallDir $name
+            $temporary = "$target.pico-new"
+            Copy-Item -LiteralPath (Join-Path $stage $name) -Destination $temporary -Force
+            Move-Item -LiteralPath $temporary -Destination $target -Force
             $installed += $name
         }
     } catch {
@@ -110,7 +169,7 @@ try {
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
 $config = Join-Path $PSScriptRoot "configs\pico.toml"
-$daemon = Start-Process -FilePath (Join-Path $PSScriptRoot "pico-cli.exe") -ArgumentList @("--config", $config, "daemon") -WorkingDirectory $PSScriptRoot -WindowStyle Hidden -PassThru
+$daemon = Start-Process -FilePath (Join-Path $PSScriptRoot "pico-cli.exe") -ArgumentList @("--config", ('"' + $config + '"'), "daemon") -WorkingDirectory $PSScriptRoot -WindowStyle Hidden -PassThru
 try {
     Start-Sleep -Milliseconds 1200
     if ($daemon.HasExited) { throw "Pico daemon exited during startup. Run pico-cli.exe doctor for diagnostics." }
@@ -121,10 +180,14 @@ try {
 }
 '@
     $launcherPath = Join-Path $InstallDir "Pico.ps1"
-    Set-Content -LiteralPath $launcherPath -Value $launcher -Encoding UTF8
-    $cmd = @("@echo off", "setlocal", 'powershell.exe -NoLogo -NoProfile -File "%~dp0Pico.ps1"') -join [Environment]::NewLine
-    Set-Content -LiteralPath (Join-Path $InstallDir "Pico.cmd") -Value $cmd -Encoding ASCII
-
+    $launcherTemporary = "$launcherPath.pico-new"
+    Set-Content -LiteralPath $launcherTemporary -Value $launcher -Encoding UTF8
+    Move-Item -LiteralPath $launcherTemporary -Destination $launcherPath -Force
+    $cmd = @("@echo off", "setlocal", 'powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%~dp0Pico.ps1"') -join [Environment]::NewLine
+    $cmdPath = Join-Path $InstallDir "Pico.cmd"
+    $cmdTemporary = "$cmdPath.pico-new"
+    Set-Content -LiteralPath $cmdTemporary -Value $cmd -Encoding ASCII
+    Move-Item -LiteralPath $cmdTemporary -Destination $cmdPath -Force
     $taskName = "Pico Assistant (User)"
     $userId = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
     $taskAction = New-ScheduledTaskAction -Execute "powershell.exe" -Argument ('-NoLogo -NoProfile -WindowStyle Hidden -ExecutionPolicy RemoteSigned -File "' + $launcherPath + '"')
@@ -137,7 +200,9 @@ try {
 
     $uninstaller = Join-Path $repoRoot "uninstall.ps1"
     if (Test-Path -LiteralPath $uninstaller -PathType Leaf) {
-        Copy-Item -LiteralPath $uninstaller -Destination (Join-Path $InstallDir "Uninstall-Pico.ps1") -Force
+        $uninstallerTarget = Join-Path $InstallDir "Uninstall-Pico.ps1"
+        Copy-Item -LiteralPath $uninstaller -Destination "$uninstallerTarget.pico-new" -Force
+        Move-Item -LiteralPath "$uninstallerTarget.pico-new" -Destination $uninstallerTarget -Force
     }
     Write-Host ""
     Write-Host "Pico installed to: $InstallDir" -ForegroundColor Green
