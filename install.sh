@@ -133,8 +133,19 @@ if has_path "$INSTALL_ROOT"; then
     [[ -d "$INSTALL_ROOT" && ! -L "$INSTALL_ROOT" ]] || fail "Install path is not a normal directory."
     if [[ -f "$INSTALL_ROOT/$MANIFEST" ]] && grep -Fxq "$VERSION" "$INSTALL_ROOT/$MANIFEST"; then owned=true
     elif [[ -f "$INSTALL_ROOT/pico-cli" && -f "$INSTALL_ROOT/pico-desktop" && -f "$UNIT_FILE" ]] && grep -Fq "$INSTALL_ROOT/pico-cli" "$UNIT_FILE"; then legacy=true
-    elif [[ -n "$(find "$INSTALL_ROOT" -mindepth 1 -maxdepth 1 -print -quit)" ]]; then fail "Install directory contains unverified files: $INSTALL_ROOT. Choose an empty PICO_INSTALL_DIR."; fi
+    fi
 fi
+
+# A non-empty install directory is not itself a conflict: older Pico versions
+# may have left data, caches, or files with names this installer does not use.
+# Preserve all such entries. Only replace exact managed destinations when
+# ownership is established by our marker or the recognised legacy service.
+if [[ "$owned" != true && "$legacy" != true ]]; then
+    for managed in "$INSTALL_ROOT/pico-cli" "$INSTALL_ROOT/pico-desktop" "$INSTALL_ROOT/bin/pico-assistant" "$INSTALL_ROOT/uninstall.sh" "$INSTALL_ROOT/$MANIFEST"; do
+        has_path "$managed" && fail "Existing file blocks Pico's managed destination but cannot be verified as Pico-owned: $managed. It has been left untouched. Back it up or move it manually only after inspecting it."
+    done
+fi
+
 if has_path "$UNIT_FILE"; then
     [[ -f "$UNIT_FILE" && ! -L "$UNIT_FILE" ]] || fail "Service path is not a regular file."
     { { grep -Fq "$VERSION" "$UNIT_FILE" || grep -Fq 'Description=Pico Local Assistant Runtime' "$UNIT_FILE"; } && grep -Fq "$INSTALL_ROOT/pico-cli" "$UNIT_FILE"; } || fail "Foreign service at $UNIT_FILE; left untouched."
