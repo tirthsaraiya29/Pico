@@ -44,7 +44,7 @@ if (( need_packages )); then
     if [[ $EUID -eq 0 ]]; then SUDO=(); elif command -v sudo >/dev/null 2>&1; then SUDO=(sudo); else fail "Missing native build dependencies and sudo is unavailable."; fi
     if command -v apt-get >/dev/null 2>&1; then
         "${SUDO[@]}" apt-get update
-        DEBIAN_FRONTEND=noninteractive "${SUDO[@]}" apt-get install -y --no-install-recommends build-essential pkg-config libasound2-dev espeak-ng curl ca-certificates
+        "${SUDO[@]}" env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends build-essential pkg-config libasound2-dev espeak-ng curl ca-certificates
     elif command -v dnf >/dev/null 2>&1; then
         "${SUDO[@]}" dnf install -y gcc gcc-c++ make pkgconf-pkg-config alsa-lib-devel espeak-ng curl ca-certificates
     elif command -v pacman >/dev/null 2>&1; then
@@ -56,6 +56,7 @@ if (( need_packages )); then
     fi
 fi
 
+export PATH="$HOME/.cargo/bin:$PATH"
 if ! command -v rustup >/dev/null 2>&1; then
     case "$(uname -m)" in
         x86_64) rust_host="x86_64-unknown-linux-gnu" ;;
@@ -71,7 +72,6 @@ if ! command -v rustup >/dev/null 2>&1; then
     rust_tmp=""
 fi
 
-export PATH="$HOME/.cargo/bin:$PATH"
 command -v rustup >/dev/null 2>&1 || fail "rustup installation completed but rustup is not available."
 rustup toolchain install stable --profile minimal --component rustfmt --component clippy
 rustup default stable
