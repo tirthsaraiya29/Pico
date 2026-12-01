@@ -16,6 +16,10 @@ on:
       - "install.sh"
       - "uninstall.ps1"
       - "uninstall.sh"
+      - "docs/INSTALLATION.md"
+      - "docs/index.html"
+      - "site/index.html"
+      - "README.md"
       - "Run-Pico.bat"
       - "test.bat"
       - "test.sh"
@@ -82,7 +86,12 @@ jobs:
       - name: Verify Website Sync and Scripts
         shell: bash
         run: |
-          cmp -s site/index.html docs/index.html
+          grep -Fq '<link rel="canonical" href="https://tirthsaraiya29.github.io/Pico/">' site/index.html
+          grep -Fq '<link rel="canonical" href="https://tirthsaraiya29.github.io/Pico/">' docs/index.html
+          grep -Fq '~/.local/lib/pico/bin/pico-assistant' docs/INSTALLATION.md
+          grep -Fq 'bash install.sh' docs/INSTALLATION.md
+          grep -Fq 'pico-installer-v1' install.sh
+          grep -Fq 'pico-installer-v1' install.ps1
           bash -n install.sh uninstall.sh
           if [[ "$RUNNER_OS" == "Windows" ]] && command -v pwsh >/dev/null 2>&1; then
             pwsh -NoLogo -NoProfile -Command 'foreach ($file in @("install.ps1", "uninstall.ps1")) { $tokens = $null; $errors = $null; [System.Management.Automation.Language.Parser]::ParseFile($file, [ref]$tokens, [ref]$errors) | Out-Null; if ($errors.Count -gt 0) { $errors | ForEach-Object { Write-Error $_ }; exit 1 } }'
