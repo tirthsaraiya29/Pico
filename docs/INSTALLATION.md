@@ -32,7 +32,7 @@ From a logged-in desktop session:
 bash install.sh
 ```
 
-The installer detects apt, dnf, pacman or zypper and installs the required C/C++ compiler, `pkg-config`, ALSA development headers, curl and CA certificates. It asks for sudo only for operating-system package installation. It bootstraps the official Rustup binary over HTTPS, installs stable Rust with `rustfmt` and `clippy`, and builds with `cargo build --locked --release`.
+The installer detects apt, dnf, pacman or zypper and installs the required C/C++ compiler, `pkg-config`, ALSA development headers, the `espeak-ng` local speech-synthesis fallback, curl and CA certificates. It asks for sudo only for operating-system package installation. It bootstraps the official Rustup binary over HTTPS, installs stable Rust with `rustfmt` and `clippy`, and builds with `cargo build --locked --release`.
 
 The default paths are:
 
@@ -72,7 +72,7 @@ The installer enables a `systemd --user` service and a desktop-session autostart
 ## What gets installed
 
 - Stable Rust toolchain, `rustfmt`, and `clippy`.
-- Native build dependencies from the distribution's package manager or Microsoft's Visual Studio Build Tools package.
+- Native build dependencies from the distribution's package manager or Microsoft's Visual Studio Build Tools package. Linux also installs `espeak-ng` as the local speech-synthesis fallback.
 - `pico-cli` headless runtime and `pico-desktop` companion.
 - Per-user startup integration; Pico itself is not installed as a privileged root or SYSTEM service.
 
