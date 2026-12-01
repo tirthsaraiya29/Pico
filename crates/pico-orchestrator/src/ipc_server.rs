@@ -331,7 +331,10 @@ async fn dispatch_request(
             match runtime.cancel_session(&session_id).await {
                 Ok(()) => {
                     let mut pending = shared.pending_confirmation.lock().await;
-                    if pending.as_ref().is_some_and(|item| item.session_id.as_deref() == Some(session_id.as_str())) {
+                    if pending
+                        .as_ref()
+                        .is_some_and(|item| item.session_id.as_deref() == Some(session_id.as_str()))
+                    {
                         *pending = None;
                     }
                     IpcResponse::Ack { ok: true }

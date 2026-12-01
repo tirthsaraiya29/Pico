@@ -73,7 +73,9 @@ pub enum IpcRequest {
     SetVoicePaused {
         paused: bool,
     },
-    InterruptSpeech { session_id: String },
+    InterruptSpeech {
+        session_id: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
