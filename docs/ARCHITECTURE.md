@@ -39,7 +39,7 @@ The current architecture splits concerns cleanly:
 
 ## Local wake activation and desktop presentation
 
-When `[voice.wake_word].enabled = true`, the voice capture worker loads one user-enrolled RustPotter reference and feeds it 16 kHz mono chunks from the same capture stream used by VAD. It does not create a second CPAL stream. The reference matcher uses a fixed frame size, hard VAD and averaged score checks. A match increments a sequence number, publishes a wake event, and opens the configured activation window. Only utterances completed inside that window are sent to STT; the recognized leading wake phrase is removed before it becomes a user objective.
+When `[voice.wake_word].enabled = true`, the voice capture worker feeds bounded 16 kHz mono chunks from the single CPAL stream shared with VAD to a supervised Sherpa-ONNX streaming Zipformer keyword spotter. It does not create a second microphone stream. The reference matcher uses a fixed frame size, hard VAD and averaged score checks. A match increments a sequence number, publishes a wake event, and opens the configured activation window. Only utterances completed inside that window are sent to STT; the recognized leading wake phrase is removed before it becomes a user objective.
 
 Wake enrollment is intentionally local. The CLI builds a personal MFCC/DTW reference from 3-8 separate WAV examples and re-opens the result through the runtime detector before it reports success. The source code does not bundle a pre-trained personal wake reference or send recordings to a remote service. Accuracy and resource consumption remain unmeasured until repeatable positive/negative samples and host microphone tests exist.
 
