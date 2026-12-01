@@ -71,13 +71,17 @@ $rustVersionText = (& rustc.exe --version).Split()[1]
 if ([version]$rustVersionText -lt [version]"1.88.0") { throw "Pico requires Rust 1.88 or newer. Found $rustVersionText." }
 
 # Pin the wake worker to CPython 3.12, for which the selected CPU wheels exist.
-if (-not (Get-Command py.exe -ErrorAction SilentlyContinue)) {
+$pythonVersion = $null
+if (Get-Command py.exe -ErrorAction SilentlyContinue) {
+    $pythonVersion = & py.exe -3.12 -c "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}')" 2>$null
+}
+if ($LASTEXITCODE -ne 0 -or -not $pythonVersion -or $pythonVersion.Trim() -ne "3.12") {
     Invoke-WingetInstall "Python.Python.3.12"
     Refresh-UserPath
+    $pythonVersion = & py.exe -3.12 -c "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}')" 2>$null
 }
-$pythonVersion = & py.exe -3.12 -c "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}')"
-if ($LASTEXITCODE -ne 0 -or $pythonVersion.Trim() -ne "3.12") {
-    throw "CPython 3.12 is required for the pinned neural wake runtime. Install Python 3.12 and rerun install.ps1."
+if ($LASTEXITCODE -ne 0 -or -not $pythonVersion -or $pythonVersion.Trim() -ne "3.12") {
+    throw "CPython 3.12 could not be verified after bootstrap. Install Python 3.12 and rerun install.ps1."
 }
 
 # Do not adopt an arbitrary directory or overwrite unrelated files. A manifest
