@@ -327,9 +327,20 @@ async fn dispatch_request(
             }
             IpcResponse::Ack { ok: true }
         }
-        IpcRequest::InterruptSpeech => {
-            runtime.cancel();
-            IpcResponse::Ack { ok: true }
+        IpcRequest::InterruptSpeech { session_id } => {
+            match runtime.cancel_session(&session_id).await {
+                Ok(()) => {
+                    let mut pending = shared.pending_confirmation.lock().await;
+                    if pending.as_ref().is_some_and(|item| item.session_id.as_deref() == Some(&session_id)) {
+                        *pending = None;
+                    }
+                    IpcResponse::Ack { ok: true }
+                }
+                Err(error) => IpcResponse::Error {
+                    code: "cancel_error".into(),
+                    message: error.to_string(),
+                },
+            }
         }
     }
 }

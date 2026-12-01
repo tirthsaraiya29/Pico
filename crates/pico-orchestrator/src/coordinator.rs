@@ -892,6 +892,22 @@ impl PicoRuntime {
         info!("PicoRuntime active turns cancelled");
     }
 
+    /// Cancels only the specified session's active turn and pending confirmation.
+    pub async fn cancel_session(&self, session_id: &str) -> Result<()> {
+        let parsed = uuid::Uuid::parse_str(session_id)
+            .map(SessionId)
+            .map_err(|_| PicoError::Security("Invalid session identifier".into()))?;
+        if let Ok(active) = self.active_turn_cancels.lock() {
+            if let Some(token) = active.get(&parsed) {
+                token.store(true, Ordering::Release);
+            }
+        }
+        self.confirmation_mgr.cancel_session(session_id).await;
+        self.voice.interrupt_playback();
+        info!(session_id, "PicoRuntime session turn cancelled");
+        Ok(())
+    }
+
     /// Gracefully shuts down active turns, voice listener workers, playback, and pending session
     /// clarifications. Callers hosting an external `IpcServerHandle` must stop/drop that handle separately.
     pub async fn shutdown(&self) {
