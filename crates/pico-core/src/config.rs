@@ -186,13 +186,13 @@ pub struct VoiceConfig {
 pub struct WakeWordConfig {
     /// Whether the local detector gates voice-to-text transcription.
     pub enabled: bool,
-    /// Wake phrase represented in the locally enrolled model.
+    /// English wake phrase configured in the pretrained neural keyword spotter.
     pub phrase: String,
-    /// Local RustPotter reference-model file.
+    /// Local directory containing the downloaded Sherpa-ONNX model files.
     pub model_path: PathBuf,
-    /// Match threshold in the detector's [0, 1] score range.
+    /// Keyword trigger threshold (higher reduces false activations, but may miss speech).
     pub threshold: f32,
-    /// Early averaged threshold to reject unrelated audio cheaply.
+    /// Retained for backward-compatible config deserialization; unused by neural KWS.
     pub averaged_threshold: f32,
     /// Time after a wake detection during which follow-up speech is accepted.
     pub activation_window_seconds: u64,
@@ -205,16 +205,9 @@ impl WakeWordConfig {
                 "wake_word.phrase must contain 1-64 characters".into(),
             ));
         }
-        if !(0.05..=0.99).contains(&self.threshold) {
+        if !(0.05..=0.95).contains(&self.threshold) {
             return Err(PicoError::Config(
-                "wake_word.threshold must be between 0.05 and 0.99".into(),
-            ));
-        }
-        if !(0.01..=0.95).contains(&self.averaged_threshold)
-            || self.averaged_threshold >= self.threshold
-        {
-            return Err(PicoError::Config(
-                "wake_word.averaged_threshold must be positive and lower than threshold".into(),
+                "wake_word.threshold must be between 0.05 and 0.95".into(),
             ));
         }
         if !(3..=60).contains(&self.activation_window_seconds) {
@@ -231,8 +224,8 @@ impl Default for WakeWordConfig {
         Self {
             enabled: true,
             phrase: "Pico".into(),
-            model_path: PathBuf::from("data/wakeword/pico.rpw"),
-            threshold: 0.58,
+            model_path: PathBuf::from("data/wakeword/sherpa-kws"),
+            threshold: 0.25,
             averaged_threshold: 0.22,
             activation_window_seconds: 10,
         }

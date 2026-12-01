@@ -253,7 +253,7 @@ async fn dispatch_request(
                 wake_word_event_sequence: runtime.voice().wake_word_event_sequence(),
                 wake_word_active_until_ms: runtime.voice().wake_word_active_until_ms(),
                 wake_word_last_score: runtime.voice().wake_word_last_score(),
-                wake_word_error: runtime.voice().wake_word_model_error().map(str::to_string),
+                wake_word_error: runtime.voice().wake_word_model_error(),
             }))
         }
         IpcRequest::SubmitPrompt {

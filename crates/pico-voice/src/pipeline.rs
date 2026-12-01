@@ -270,9 +270,8 @@ impl VoicePipeline {
                     barge_in_frames = 0;
                 }
 
-                // Wake spotting runs on the existing 16 kHz worker path. The detector's
-                // internal VAD rejects silence before feature comparison, and we skip
-                // detection entirely during playback/echo-tail windows.
+                // Wake spotting consumes the existing 16 kHz stream. It is skipped
+                // during playback/echo-tail windows to avoid self-triggering.
                 if wake_word_enabled && !playing && !in_echo_tail {
                     if let Ok(mut guard) = wake_word_spotter.lock() {
                         if let Some(spotter) = guard.as_mut() {
@@ -534,10 +533,23 @@ impl VoicePipeline {
 
     pub fn wake_word_ready(&self) -> bool {
         self.wake_word_ready
+            && self
+                .wake_word_spotter
+                .lock()
+                .map(|guard| guard.as_ref().is_some_and(WakeWordSpotter::is_healthy))
+                .unwrap_or(false)
     }
 
-    pub fn wake_word_model_error(&self) -> Option<&str> {
-        self.wake_word_model_error.as_deref()
+    pub fn wake_word_model_error(&self) -> Option<String> {
+        if let Some(error) = &self.wake_word_model_error {
+            return Some(error.clone());
+        }
+        if self.wake_word_ready && !self.wake_word_ready() {
+            return Some(
+                "The local wake-word worker exited. Restart Pico to reinitialise it.".into(),
+            );
+        }
+        None
     }
 
     pub fn wake_word_phrase(&self) -> &str {

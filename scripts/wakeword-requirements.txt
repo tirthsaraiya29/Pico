@@ -1,0 +1,6 @@
+# Pinned local wake-word inference runtime; NumPy is required for PCM conversion.
+# SentencePiece 0.2.3 includes upstream normalization-model security fixes.
+sherpa-onnx==2.0.3
+numpy==2.5.5
+sentencepiece==0.2.3
+pypinyin==0.55.0

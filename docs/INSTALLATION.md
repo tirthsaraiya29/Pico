@@ -1,6 +1,6 @@
 # Installing Pico
 
-Pico's source installers bootstrap the supported compiler toolchain and native dependencies, build the locked Rust workspace, and install the application for the current user. They are designed to be safe on machines that already have commands, application directories, service files, or user configuration with similar names.
+Pico's source installers bootstrap the supported compiler toolchain and native dependencies, build the locked Rust workspace, provision the pinned CPython 3.12 wake-word runtime in a private per-install environment, and install the application for the current user. They are designed to be safe on machines that already have commands, application directories, service files, or user configuration with similar names.
 
 ## One-command installation
 
@@ -58,7 +58,7 @@ Choose a different installation directory if the default already contains unrela
 PICO_INSTALL_DIR="$HOME/.local/opt/pico" bash install.sh
 ```
 
-The installer enables a `systemd --user` service and a desktop-session autostart entry. The daemon starts after user login, not before the login screen; microphone and desktop audio access belong to the logged-in user. A working systemd user manager and graphical session are required.
+The installer provisions CPython 3 and pip/venv support, installs pinned Sherpa-ONNX CPU packages into `.runtime`, copies the isolated wake worker, then enables a `systemd --user` service and a desktop-session autostart entry. The daemon starts after user login, not before the login screen; microphone and desktop audio access belong to the logged-in user. A working systemd user manager and graphical session are required.
 
 ## Upgrade and collision handling
 
@@ -72,11 +72,13 @@ The installer enables a `systemd --user` service and a desktop-session autostart
 ## What gets installed
 
 - Stable Rust toolchain, `rustfmt`, and `clippy`.
+- Isolated CPython 3.12 runtime with pinned Sherpa-ONNX neural keyword spotting dependencies.
+- Pretrained wake model downloaded on first daemon startup; no personal wake samples are collected.
 - Native build dependencies from the distribution's package manager or Microsoft's Visual Studio Build Tools package. Linux also installs `espeak-ng` as the local speech-synthesis fallback.
 - `pico-cli` headless runtime and `pico-desktop` companion.
 - Per-user startup integration; Pico itself is not installed as a privileged root or SYSTEM service.
 
-The installer does not download prebuilt Pico binaries, optional speech models, or wake-reference recordings. It does not silently broaden filesystem permissions. Review `security.allowed_directories` and `security.blocked_directories` before granting additional file access.
+The installer does not download prebuilt Pico binaries or optional speech-to-text models. The pretrained wake model is downloaded and validated during installation; personal wake-reference recordings are not required. It does not silently broaden filesystem permissions. Review `security.allowed_directories` and `security.blocked_directories` before granting additional file access.
 
 ## Uninstall
 

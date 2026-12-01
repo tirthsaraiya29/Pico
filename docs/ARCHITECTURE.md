@@ -6,7 +6,7 @@ Pico is structured as a modular Rust workspace split cleanly into a headless ass
 
 ```text
 Microphone (CPAL) -> Lock-Free SPSC Ring Buffer -> AudioConverter (Lanczos-3 -> 16 kHz mono)
-  -> WakeWordSpotter (local MFCC/DTW reference, optional; same capture stream)
+  -> WakeWordSpotter (supervised streaming Zipformer KWS worker; same capture stream)
   -> VadProcessor (sample-counted clock + 160ms pre-roll)
   -> Activation-window gate -> SpeechRecognizer (Parakeet-TDT / Moonshine / whisper-cli -> SpeechNormalizer)
   -> PicoRuntime::process_turn_in_session(session_id, text)
@@ -39,8 +39,8 @@ The current architecture splits concerns cleanly:
 
 ## Local wake activation and desktop presentation
 
-When `[voice.wake_word].enabled = true`, the voice capture worker loads one user-enrolled RustPotter reference and feeds it 16 kHz mono chunks from the same capture stream used by VAD. It does not create a second CPAL stream. The reference matcher uses a fixed frame size, hard VAD and averaged score checks. A match increments a sequence number, publishes a wake event, and opens the configured activation window. Only utterances completed inside that window are sent to STT; the recognized leading wake phrase is removed before it becomes a user objective.
+When `[voice.wake_word].enabled = true`, the voice capture worker feeds bounded 16 kHz mono chunks from the single CPAL stream shared with VAD to a supervised Sherpa-ONNX streaming Zipformer keyword spotter. It does not create a second microphone stream. The worker uses bounded PCM/event queues and a fixed 16 kHz sample stream. A match increments a sequence number, publishes a wake event, and opens the configured activation window. Only utterances completed inside that window are sent to STT; the recognized leading wake phrase is removed before it becomes a user objective.
 
-Wake enrollment is intentionally local. The CLI builds a personal MFCC/DTW reference from 3-8 separate WAV examples and re-opens the result through the runtime detector before it reports success. The source code does not bundle a pre-trained personal wake reference or send recordings to a remote service. Accuracy and resource consumption remain unmeasured until repeatable positive/negative samples and host microphone tests exist.
+The bundled GigaSpeech model supports English only. It tokenizes the configured phrase locally; no personal WAV samples, voiceprint or per-user training are required. The model is downloaded over HTTPS on first use, while microphone audio remains on-device. The default threshold is an engine control rather than a measured probability. Wake performance is not claimed until labelled false-accept/false-reject tests are run on target microphones.
 
-The companion starts hidden unless explicitly requested. It polls the authenticated daemon snapshot at a short interval only when a wake reference is ready, reads the monotonically increasing wake sequence, and opens the selected activation surface. The Nudge mode is a top-centred panel. Halo mode combines a circular listening display with transparent click-through edge windows around the current/primary monitor. The overlay returns the companion to its prior visibility and geometry when the activation window ends.
+The companion starts hidden unless explicitly requested. It polls the authenticated daemon snapshot at a short interval only when the neural wake worker is ready, reads the monotonically increasing wake sequence, and opens the selected activation surface. The Nudge mode is a top-centred panel. Halo mode combines a circular listening display with transparent click-through edge windows around the current/primary monitor. The overlay returns the companion to its prior visibility and geometry when the activation window ends.
