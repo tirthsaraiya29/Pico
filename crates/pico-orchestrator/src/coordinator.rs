@@ -836,11 +836,12 @@ impl PicoRuntime {
     pub async fn trigger_training(&self) -> Result<Option<(String, EvaluationMetrics)>> {
         let curr_weights = self.decision.current_weights();
         let learning = self.learning.clone();
-        let obs_count = tokio::task::spawn_blocking(move || {
-            learning.store().count_observations().unwrap_or(0)
-        })
-        .await
-        .map_err(|e| PicoError::Internal(format!("Training observation-count worker failed: {}", e)))?;
+        let obs_count =
+            tokio::task::spawn_blocking(move || learning.store().count_observations().unwrap_or(0))
+                .await
+                .map_err(|e| {
+                    PicoError::Internal(format!("Training observation-count worker failed: {}", e))
+                })?;
 
         let _ = self.event_tx.send(PicoEvent::ModelTrainingStarted {
             version: "candidate".to_string(),

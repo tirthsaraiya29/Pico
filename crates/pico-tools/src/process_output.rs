@@ -49,7 +49,10 @@ async fn finish_reader(
 ) -> io::Result<CapturedOutput> {
     match tokio::time::timeout(Duration::from_secs(1), &mut task).await {
         Ok(Ok(result)) => result,
-        Ok(Err(error)) => Err(io::Error::other(format!("output reader task failed: {}", error))),
+        Ok(Err(error)) => Err(io::Error::other(format!(
+            "output reader task failed: {}",
+            error
+        ))),
         Err(_) => {
             task.abort();
             Ok(CapturedOutput {
