@@ -210,13 +210,6 @@ impl WakeWordConfig {
                 "wake_word.threshold must be between 0.05 and 0.95".into(),
             ));
         }
-        if !(0.01..=0.95).contains(&self.averaged_threshold)
-            || self.averaged_threshold >= self.threshold
-        {
-            return Err(PicoError::Config(
-                "wake_word.averaged_threshold must be positive and lower than threshold".into(),
-            ));
-        }
         if !(3..=60).contains(&self.activation_window_seconds) {
             return Err(PicoError::Config(
                 "wake_word.activation_window_seconds must be between 3 and 60".into(),
