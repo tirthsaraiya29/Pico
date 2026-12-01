@@ -198,7 +198,7 @@ runtime_staged=false
 if has_path "$INSTALL_ROOT/.runtime"; then
     runtime_python="$INSTALL_ROOT/.runtime/bin/python"
     [[ -x "$runtime_python" ]] || fail "Existing .runtime is not a Pico Python environment; left untouched: $INSTALL_ROOT/.runtime"
-    "$runtime_python" -c "import importlib.metadata as m, numpy, sherpa_onnx; assert m.version('sherpa-onnx') == '2.0.3' and m.version('sherpa-onnx-bin') == '2.0.3' and m.version('sentencepiece') == '0.2.0'" || fail "Existing wake runtime is incomplete or has incompatible pinned packages; left untouched: $INSTALL_ROOT/.runtime"
+    "$runtime_python" -c "import importlib.metadata as m, numpy, sherpa_onnx; assert m.version('sherpa-onnx') == '2.0.3' and m.version('sentencepiece') == '0.2.0'" || fail "Existing wake runtime is incomplete or has incompatible pinned packages; left untouched: $INSTALL_ROOT/.runtime"
 else
     python3 -m venv "$stage/.runtime"
     "$stage/.runtime/bin/python" -m pip install --no-input --disable-pip-version-check -r "$ROOT/scripts/wakeword-requirements.txt"
