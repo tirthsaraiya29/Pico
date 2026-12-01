@@ -9,6 +9,8 @@
   <meta property="og:title" content="Pico — A quieter kind of intelligence">
   <meta property="og:description" content="Local by design. Precise by architecture. Built in Rust for Windows and Linux.">
   <meta property="og:type" content="website">
+  <meta property="og:url" content="https://tirthsaraiya29.github.io/Pico/">
+  <link rel="canonical" href="https://tirthsaraiya29.github.io/Pico/">
   <meta name="color-scheme" content="dark">
   <style>
     :root {
@@ -449,14 +451,14 @@
       <div class="install-grid reveal">
         <article class="install-card">
           <div class="platform-head"><h3>Windows</h3><span class="platform-tag">MSVC</span></div>
-          <p>Install Rust and Visual Studio C++ Build Tools, then run PowerShell from the source checkout.</p>
+          <p>Run the installer from the source checkout. It bootstraps Rust and the Visual Studio C++ workload when they are missing, then builds and installs Pico for your user.</p>
           <div class="codebox">Set-ExecutionPolicy -Scope Process RemoteSigned<br>.\install.ps1</div>
           <div class="install-links"><a href="docs/INSTALLATION.md">Full install and uninstall guide ↗</a><a href="docs/WAKE_WORD.md">Enroll wake phrase ↗</a></div>
         </article>
         <article class="install-card">
           <div class="platform-head"><h3>Linux</h3><span class="platform-tag">SYSTEMD USER</span></div>
-          <p>Install Rust, pkg-config and ALSA development headers, then run from your logged-in desktop session.</p>
-          <div class="codebox">chmod +x install.sh<br>./install.sh<br>pico</div>
+          <p>The installer bootstraps Rust, the compiler, pkg-config and ALSA headers. It preserves existing commands and installs a dedicated launcher inside Pico's own directory.</p>
+          <div class="codebox">chmod +x install.sh<br>./install.sh<br><br>~/.local/lib/pico/bin/pico-assistant</div>
           <div class="install-links"><a href="docs/INSTALLATION.md">Full install and uninstall guide ↗</a><a href="docs/WAKE_WORD.md">Enroll wake phrase ↗</a></div>
         </article>
       </div>
