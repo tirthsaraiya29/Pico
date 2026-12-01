@@ -96,8 +96,20 @@ enum LearnAction {
     },
 }
 
-type PendingConfirmationQueue = VecDeque<(String, String, oneshot::Sender<bool>)>;
+type PendingConfirmation = (String, String, String, oneshot::Sender<bool>);
+type PendingConfirmationQueue = VecDeque<PendingConfirmation>;
 type SharedPendingConfirmation = Arc<Mutex<PendingConfirmationQueue>>;
+
+fn take_pending_confirmation_for_session(
+    queue: &mut PendingConfirmationQueue,
+    session_id: &str,
+) -> Option<PendingConfirmation> {
+    queue.retain(|(_, _, _, sender)| !sender.is_closed());
+    let index = queue
+        .iter()
+        .position(|(_, pending_session, _, _)| pending_session == session_id)?;
+    queue.remove(index)
+}
 
 /// Request-scoped interactive voice confirmation provider.
 /// Prompts the user verbally and routes spoken responses ("confirm" / "cancel") to authorize high-risk actions.
@@ -123,27 +135,87 @@ impl ConfirmationProvider for VoiceConfirmationCoordinator {
         &self,
         request_id: &str,
         tool_name: &str,
+        arguments: &serde_json::Value,
+    ) -> pico_core::error::Result<bool> {
+        self.request_confirmation_for_session(None, request_id, tool_name, arguments)
+            .await
+    }
+
+    async fn request_confirmation_for_session(
+        &self,
+        session_id: Option<&str>,
+        request_id: &str,
+        tool_name: &str,
         _arguments: &serde_json::Value,
     ) -> pico_core::error::Result<bool> {
+        let Some(session_id) = session_id else {
+            return Err(PicoError::Security(
+                "Verbal confirmation requires an originating conversation session".into(),
+            ));
+        };
         let (tx, rx) = oneshot::channel();
         {
             let mut lock = self.pending.lock().await;
-            lock.push_back((request_id.to_string(), tool_name.to_string(), tx));
+            lock.retain(|(_, _, _, sender)| !sender.is_closed());
+            lock.push_back((
+                request_id.to_string(),
+                session_id.to_string(),
+                tool_name.to_string(),
+                tx,
+            ));
         }
 
-        // Wait up to 15 seconds for verbal voice confirmation
         match tokio::time::timeout(std::time::Duration::from_secs(15), rx).await {
             Ok(Ok(approved)) => Ok(approved),
             Ok(Err(_)) => Err(PicoError::Cancelled("Confirmation cancelled".into())),
             Err(_) => {
                 let mut lock = self.pending.lock().await;
-                lock.retain(|(id, _, _)| id != request_id);
+                lock.retain(|(id, _, _, _)| id != request_id);
                 Err(PicoError::PermissionDenied {
                     action: tool_name.to_string(),
                     reason: "Voice confirmation timed out after 15 seconds".to_string(),
                 })
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod voice_confirmation_session_tests {
+    use super::*;
+
+    #[test]
+    fn spoken_confirmation_only_consumes_matching_session() {
+        let mut queue = VecDeque::new();
+        let (sender, _receiver) = oneshot::channel();
+        queue.push_back((
+            "request-1".to_string(),
+            "session-a".to_string(),
+            "delete_file".to_string(),
+            sender,
+        ));
+
+        assert!(take_pending_confirmation_for_session(&mut queue, "session-b").is_none());
+        assert_eq!(queue.len(), 1);
+        let matched = take_pending_confirmation_for_session(&mut queue, "session-a")
+            .expect("matching session should retrieve its own pending approval");
+        assert_eq!(matched.1, "session-a");
+        assert_eq!(matched.2, "delete_file");
+    }
+
+    #[test]
+    fn cancelled_spoken_confirmations_are_pruned() {
+        let mut queue = VecDeque::new();
+        let (sender, receiver) = oneshot::channel();
+        queue.push_back((
+            "request-cancelled".to_string(),
+            "session-a".to_string(),
+            "delete_file".to_string(),
+            sender,
+        ));
+        drop(receiver);
+        assert!(take_pending_confirmation_for_session(&mut queue, "session-a").is_none());
+        assert!(queue.is_empty());
     }
 }
 
@@ -727,12 +799,13 @@ async fn run_voice_loop(
             println!("\n{} \"{}\"", "Heard:".green().bold(), clean_speech);
 
             // 1. Check if there is an active voice confirmation prompt awaiting user response
+            let active_session_id = rt.current_session_id().await.to_string();
             let pending_tx = {
                 let mut lock = pending_clone.lock().await;
-                lock.pop_front()
+                take_pending_confirmation_for_session(&mut lock, &active_session_id)
             };
 
-            if let Some((req_id, tool_name, tx)) = pending_tx {
+            if let Some((req_id, session_id, tool_name, tx)) = pending_tx {
                 match pico_security::VoiceAuthorizer::evaluate_utterance(clean_speech, &tool_name) {
                     pico_security::VoiceAuthDecision::Approved => {
                         println!(
@@ -765,7 +838,7 @@ async fn run_voice_loop(
                         );
                         let _ = rt.voice().speak(&prompt).await;
                         let mut lock = pending_clone.lock().await;
-                        lock.push_front((req_id, tool_name, tx));
+                        lock.push_front((req_id, session_id, tool_name, tx));
                         continue;
                     }
                 }
