@@ -452,7 +452,7 @@
         <article class="install-card">
           <div class="platform-head"><h3>Windows</h3><span class="platform-tag">MSVC</span></div>
           <p>Run the installer from the source checkout. It bootstraps Rust and the Visual Studio C++ workload when they are missing, then builds and installs Pico for your user.</p>
-          <div class="codebox">Set-ExecutionPolicy -Scope Process RemoteSigned<br>.\install.ps1</div>
+          <div class="codebox">powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install.ps1</div>
           <div class="install-links"><a href="docs/INSTALLATION.md">Full install and uninstall guide ↗</a><a href="docs/WAKE_WORD.md">Enroll wake phrase ↗</a></div>
         </article>
         <article class="install-card">
