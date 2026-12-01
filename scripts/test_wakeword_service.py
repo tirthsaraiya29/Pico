@@ -66,8 +66,20 @@ class ModelArchiveTests(unittest.TestCase):
                 second = worker.prepare_model(model_dir)
             self.assertEqual(set(first), set(worker.REQUIRED_FILES))
             self.assertTrue(all(path.is_file() for path in first.values()))
+            self.assertTrue((model_dir / ".pico-model").is_file())
             self.assertEqual(first, second)
             download.assert_called_once()
+
+    def test_refuses_cached_model_without_integrity_marker(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            model_dir = Path(tmp) / "model"
+            model_dir.mkdir()
+            for name, size in worker.REQUIRED_FILES.items():
+                (model_dir / name).write_bytes(b"x" * size)
+            with mock.patch.object(worker, "_download_archive") as download:
+                with self.assertRaises(RuntimeError):
+                    worker.prepare_model(model_dir)
+            download.assert_not_called()
 
     def test_rejects_traversal_archive_and_leaves_no_model_directory(self):
         with tempfile.TemporaryDirectory() as tmp:
