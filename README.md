@@ -17,7 +17,7 @@ Instead of shipping a heavy multi-gigabyte large language model or an Electron b
 ```text
 apps/
   pico-cli/           Headless voice loop, diagnostics, and authenticated local IPC daemon
-  pico-desktop/       Lightweight CPU-rendered companion (Media, Focus, Notes, Stash, Ask)
+  pico-desktop/       Lightweight CPU-rendered companion (Media, Focus, Notes, Stash, Voice, Ask)
 crates/
   pico-core/          Config, errors, session/clarification state, traits, and IPC wire framing
   pico-audio/         CPAL capture/playback, lock-free SPSC ring buffer, WAV decoder, Lanczos-3 DSP
