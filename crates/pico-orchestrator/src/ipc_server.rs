@@ -566,15 +566,12 @@ fn spawn_unix_socket_loop(
         let _ = std::fs::remove_file(&sock_path);
         return Err(error.into());
     }
-    let host_uid = match current_effective_uid() {
-        Some(uid) => uid,
-        None => {
-            drop(listener);
-            let _ = std::fs::remove_file(&sock_path);
-            return Err(PicoError::Security(
-                "Unable to determine effective UID; refusing to start an IPC socket without peer authentication".into(),
-            ));
-        }
+    let Some(host_uid) = current_effective_uid() else {
+        drop(listener);
+        let _ = std::fs::remove_file(&sock_path);
+        return Err(PicoError::Security(
+            "Unable to determine effective UID; refusing to start an IPC socket without peer authentication".into(),
+        ));
     };
 
     Ok(tokio::spawn(async move {
