@@ -187,7 +187,7 @@ desktop_quote() {
 }
 atomic_install() {
     local source="$1" destination="$2" mode="$3" temporary
-    temporary="$destination.pico-new.$"
+    temporary="$destination.pico-new.${BASHPID}"
     install -m "$mode" -- "$source" "$temporary"
     mv -f -- "$temporary" "$destination"
 }
