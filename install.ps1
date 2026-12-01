@@ -122,6 +122,9 @@ try {
     $installedConfig = Join-Path $configDir "pico.toml"
     if (-not (Test-Path -LiteralPath $installedConfig -PathType Leaf)) { Copy-Item -LiteralPath $configSource -Destination $installedConfig }
 
+    Set-Content -LiteralPath "$manifestPath.pico-new" -Value "pico-installer-v1" -Encoding ASCII
+    Move-Item -LiteralPath "$manifestPath.pico-new" -Destination $manifestPath -Force
+
     foreach ($name in $binNames) {
         $target = Join-Path $InstallDir $name
         if (Test-Path -LiteralPath $target -PathType Leaf) { Copy-Item -LiteralPath $target -Destination (Join-Path $backup $name) }
@@ -167,9 +170,6 @@ try {
     $cmdTemporary = "$cmdPath.pico-new"
     Set-Content -LiteralPath $cmdTemporary -Value $cmd -Encoding ASCII
     Move-Item -LiteralPath $cmdTemporary -Destination $cmdPath -Force
-    Set-Content -LiteralPath "$manifestPath.pico-new" -Value "pico-installer-v1" -Encoding ASCII
-    Move-Item -LiteralPath "$manifestPath.pico-new" -Destination $manifestPath -Force
-
     $taskName = "Pico Assistant (User)"
     $userId = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
     $taskAction = New-ScheduledTaskAction -Execute "powershell.exe" -Argument ('-NoLogo -NoProfile -WindowStyle Hidden -ExecutionPolicy RemoteSigned -File "' + $launcherPath + '"')
@@ -182,7 +182,9 @@ try {
 
     $uninstaller = Join-Path $repoRoot "uninstall.ps1"
     if (Test-Path -LiteralPath $uninstaller -PathType Leaf) {
-        Copy-Item -LiteralPath $uninstaller -Destination (Join-Path $InstallDir "Uninstall-Pico.ps1") -Force
+        $uninstallerTarget = Join-Path $InstallDir "Uninstall-Pico.ps1"
+        Copy-Item -LiteralPath $uninstaller -Destination "$uninstallerTarget.pico-new" -Force
+        Move-Item -LiteralPath "$uninstallerTarget.pico-new" -Destination $uninstallerTarget -Force
     }
     Write-Host ""
     Write-Host "Pico installed to: $InstallDir" -ForegroundColor Green
