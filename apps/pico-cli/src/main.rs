@@ -654,6 +654,16 @@ async fn run_voice_loop(
                     );
                 }
                 PicoEvent::ToolExecutionFinished { result, .. } => {
+                    {
+                        let mut pending = pending_event_queue.lock().await;
+                        pending.retain(|(request_id, _, _, _)| request_id != &result.call_id);
+                    }
+                    if let Some(ref st) = ipc_shared {
+                        let mut pending = st.pending_confirmation.lock().await;
+                        if pending.as_ref().is_some_and(|item| item.request_id == result.call_id) {
+                            *pending = None;
+                        }
+                    }
                     let tag = if result.success {
                         "[OK]".green().bold()
                     } else {
@@ -744,6 +754,12 @@ async fn run_voice_loop(
                     pico_security::VoiceAuthDecision::Approved => {
                         match rt.respond_confirmation(&req_id, &session_id, true).await {
                             Ok(()) => {
+                                if let Some(ref st) = ipc_paused_ref {
+                                    let mut pending = st.pending_confirmation.lock().await;
+                                    if pending.as_ref().is_some_and(|item| item.request_id == req_id) {
+                                        *pending = None;
+                                    }
+                                }
                                 println!(
                                     "{} User verbally confirmed action '{}'. Proceeding.",
                                     "[APPROVED]".green().bold(),
@@ -761,6 +777,12 @@ async fn run_voice_loop(
                     pico_security::VoiceAuthDecision::Declined { reason } => {
                         match rt.respond_confirmation(&req_id, &session_id, false).await {
                             Ok(()) => {
+                                if let Some(ref st) = ipc_paused_ref {
+                                    let mut pending = st.pending_confirmation.lock().await;
+                                    if pending.as_ref().is_some_and(|item| item.request_id == req_id) {
+                                        *pending = None;
+                                    }
+                                }
                                 println!(
                                     "{} User verbally declined action '{}' ({}). Aborting.",
                                     "[DECLINED]".red().bold(),
