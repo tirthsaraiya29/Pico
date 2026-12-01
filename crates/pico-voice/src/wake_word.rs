@@ -50,7 +50,7 @@ impl WakeWordSpotter {
         config.validate()?;
         validate_phrase(&config.phrase)?;
 
-        let phrase = config.phrase.trim().to_string();
+        let phrase = config.phrase.split_whitespace().collect::<Vec<_>>().join(" ");
         let model_path = resolve_model_path(&config.model_path);
         let script_path = resolve_worker_script()?;
         let python = resolve_python()?;
