@@ -680,6 +680,7 @@ async fn run_voice_loop(
                     println!("{} Objective for {}: {}", tag, tool, evidence);
                 }
                 PicoEvent::ToolPermissionPrompt {
+                    session_id,
                     call_id,
                     tool,
                     arguments,
@@ -690,6 +691,7 @@ async fn run_voice_loop(
                         let mut lock = st.pending_confirmation.lock().await;
                         *lock = Some(pico_core::PendingConfirmationView {
                             request_id: call_id,
+                            session_id: session_id.map(|sid| sid.to_string()),
                             tool_name: tool.clone(),
                             arguments_preview: arguments.to_string(),
                         });

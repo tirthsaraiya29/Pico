@@ -284,8 +284,9 @@ async fn dispatch_request(
         }
         IpcRequest::RespondConfirmation {
             request_id,
+            session_id,
             approved,
-        } => match runtime.respond_confirmation(&request_id, approved).await {
+        } => match runtime.respond_confirmation(&request_id, &session_id, approved).await {
             Ok(()) => {
                 let mut lock = shared.pending_confirmation.lock().await;
                 if lock.as_ref().is_some_and(|c| c.request_id == request_id) {
