@@ -65,10 +65,10 @@ if ($PurgeData) {
     exit 0
 }
 
-foreach ($name in @("pico-cli.exe", "pico-desktop.exe", "Pico.ps1", "Pico.cmd", "Uninstall-Pico.ps1", ".pico-install-manifest")) {
+foreach ($name in @("pico-cli.exe", "pico-desktop.exe", "Pico.ps1", "Pico.cmd")) {
     Remove-Item -LiteralPath (Join-Path $InstallDir $name) -Force -ErrorAction SilentlyContinue
 }
 
 Write-Host "Pico startup task and executables removed."
-Write-Host "User configuration, models, logs and data were preserved in: $InstallDir"
+Write-Host "User configuration, models, logs and data were preserved in: $InstallDir"\nWrite-Host "The ownership marker and uninstaller remain so this operation can be safely repeated or fully purged later."
 Write-Host "Use -PurgeData only when you explicitly want to erase that data."
