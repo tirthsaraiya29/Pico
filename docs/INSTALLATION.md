@@ -92,7 +92,7 @@ Linux:
 ~/.local/lib/pico/uninstall.sh
 ```
 
-The uninstallers verify Pico's install marker or recognised legacy layout before deleting anything. They remove only Pico-owned startup integration and executables. Existing unrelated commands are preserved.
+The uninstallers verify Pico's install marker or recognised legacy layout before deleting anything. They remove only Pico-owned startup integration and executables. Existing unrelated commands are preserved. If you selected a custom Windows install directory, run the `Uninstall-Pico.ps1` copied into that directory; it resolves its own install path from the marker.
 
 Use `-PurgeData` (Windows) or `--purge-data` (Linux) only when you intentionally want to delete local configuration, wake references, logs and other stored data. For a custom `PICO_INSTALL_DIR`, set the same variable when running the Linux uninstaller, for example: `PICO_INSTALL_DIR="$HOME/.local/opt/pico" "$HOME/.local/opt/pico/uninstall.sh"`.
 
