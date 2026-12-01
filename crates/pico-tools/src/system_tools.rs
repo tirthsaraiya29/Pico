@@ -125,7 +125,7 @@ impl Tool for KillProcessTool {
             return Ok(json!({ "terminated_pid": pid, "status": "success" }));
         }
         if let Some(name) = arguments.get("name").and_then(|v| v.as_str()) {
-            let count = let target_name = name.to_string();
+            let target_name = name.to_string();
             let count = tokio::task::spawn_blocking(move || PlatformApps::close_application(&target_name))
                 .await
                 .map_err(|e| PicoError::Internal(format!("Application close worker failed: {}", e)))??;
