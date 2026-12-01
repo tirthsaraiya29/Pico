@@ -1405,9 +1405,10 @@ impl CompanionApp {
             (ActiveTab::Timers, "Focus"),
             (ActiveTab::Notes, "Notes"),
             (ActiveTab::Stash, "Stash"),
+            (ActiveTab::Voice, "Voice"),
             (ActiveTab::Ask, "Ask"),
         ];
-        let tab_w = (log_w - 20 - 16) / 5;
+        let tab_w = (log_w - 20 - 20) / 6;
         for (i, (tab, title)) in tabs.iter().enumerate() {
             let rx = 10 + (i as i32) * (tab_w + 4);
             let r = Rect::new(rx, 42, tab_w, 26);
@@ -1714,7 +1715,7 @@ impl CompanionApp {
                 );
                 cv.draw_text_clipped(
                     fonts,
-                    "Shortcut: Alt+Space toggle   Ctrl+1..5 tabs   Drop files anywhere in Stash",
+                    "Shortcut: Alt+Space toggle   Ctrl+1..6 tabs   Drop files anywhere in Stash",
                     22,
                     466,
                     log_w - 44,
@@ -2636,6 +2637,171 @@ impl CompanionApp {
                     action: UiAction::ClearAskHistory,
                     is_slider: false,
                 });
+            }
+            ActiveTab::Voice => {
+                let snapshot = self.daemon_snapshot.as_ref();
+                let daemon_online = snapshot.is_some();
+                let enabled = snapshot.is_some_and(|s| s.wake_word_enabled);
+                let ready = snapshot.is_some_and(|s| s.wake_word_enabled && s.wake_word_ready);
+                let paused = snapshot.is_some_and(|s| s.voice_paused);
+                let phrase = snapshot
+                    .map(|s| s.wake_word_phrase.as_str())
+                    .filter(|value| !value.is_empty())
+                    .unwrap_or("Pico");
+                let state_label = if !daemon_online {
+                    "DAEMON OFFLINE"
+                } else if paused {
+                    "MICROPHONE PAUSED"
+                } else if ready {
+                    "READY"
+                } else if enabled {
+                    "MODEL SETUP REQUIRED"
+                } else {
+                    "WAKE WORD DISABLED"
+                };
+                let state_color = if ready {
+                    C_GREEN
+                } else if !daemon_online || paused {
+                    C_WARN
+                } else {
+                    C_MUTED
+                };
+
+                // Wake identity card
+                let hero = Rect::new(10, 78, log_w - 20, 142);
+                cv.fill_rounded_gradient(hero, 13.0, C_CARD_ALT, C_CARD, 1.0);
+                cv.stroke_rounded_rect(hero, 13.0, C_BORDER, 1.0);
+                cv.draw_text_clipped(fonts, "VOICE SYSTEM", 22, 91, 130, 10.5, true, C_MUTED);
+                let state_chip = Rect::new(log_w - 132, 87, 108, 22);
+                cv.fill_rounded_rect(state_chip, 7.0, C_BG, 1.0);
+                cv.draw_text_clipped(
+                    fonts,
+                    state_label,
+                    state_chip.x + 7,
+                    93,
+                    96,
+                    9.0,
+                    true,
+                    state_color,
+                );
+                cv.draw_text_clipped(fonts, phrase, 22, 119, log_w - 44, 30.0, true, C_FG);
+                cv.draw_text_clipped(
+                    fonts,
+                    "NEURAL WAKE PHRASE",
+                    24,
+                    158,
+                    log_w - 48,
+                    10.0,
+                    true,
+                    C_ACCENT,
+                );
+                let detail = if ready {
+                    "Listening locally for your wake phrase."
+                } else if paused {
+                    "Microphone capture is paused from the companion."
+                } else if !daemon_online {
+                    "Start the Pico daemon to initialise voice services."
+                } else if enabled {
+                    "The local model is being prepared or needs attention."
+                } else {
+                    "Wake gating is disabled in the voice configuration."
+                };
+                cv.draw_text_clipped(fonts, detail, 22, 185, log_w - 44, 11.0, false, C_MUTED);
+
+                // Engine identity and execution surface
+                let engine = Rect::new(10, 230, log_w - 20, 102);
+                cv.fill_rounded_rect(engine, 12.0, C_CARD, 1.0);
+                cv.stroke_rounded_rect(engine, 12.0, C_BORDER, 1.0);
+                cv.draw_text_clipped(fonts, "ACOUSTIC ENGINE", 22, 242, 150, 10.5, true, C_MUTED);
+                cv.draw_text_clipped(
+                    fonts,
+                    "Sherpa-ONNX / Zipformer",
+                    22,
+                    262,
+                    log_w - 44,
+                    15.0,
+                    true,
+                    C_FG,
+                );
+                cv.draw_text_clipped(
+                    fonts,
+                    "3.3M parameters   ·   Quantized INT8",
+                    22,
+                    286,
+                    log_w - 44,
+                    10.5,
+                    false,
+                    C_MUTED,
+                );
+                cv.draw_text_clipped(
+                    fonts,
+                    "CPU inference   /   English   /   On-device",
+                    22,
+                    307,
+                    log_w - 44,
+                    10.5,
+                    true,
+                    C_ACCENT,
+                );
+
+                // The actual single-capture path, not a decorative marketing animation
+                let flow = Rect::new(10, 342, log_w - 20, 98);
+                cv.fill_rounded_rect(flow, 12.0, C_CARD, 1.0);
+                cv.draw_text_clipped(fonts, "LIVE SIGNAL PATH", 22, 353, 150, 10.5, true, C_MUTED);
+                let stages = [
+                    ("MIC", 16),
+                    ("WAKE", 96),
+                    ("SPEECH", 176),
+                    ("ACTION", 256),
+                ];
+                for (label, x) in stages {
+                    let stage = Rect::new(x, 374, 70, 28);
+                    cv.fill_rounded_rect(stage, 7.0, C_CARD_ALT, 1.0);
+                    cv.draw_text_clipped(
+                        fonts,
+                        label,
+                        x + 8,
+                        383,
+                        58,
+                        10.0,
+                        true,
+                        if label == "WAKE" && ready { C_GREEN } else { C_FG },
+                    );
+                }
+                cv.draw_text_clipped(
+                    fonts,
+                    "One microphone stream · wake opens the command window",
+                    22,
+                    412,
+                    log_w - 44,
+                    10.0,
+                    false,
+                    C_MUTED,
+                );
+
+                // Privacy and operational note
+                let privacy = Rect::new(10, 449, log_w - 20, 44);
+                cv.fill_rounded_rect(privacy, 10.0, C_CARD_ALT, 1.0);
+                cv.draw_text_clipped(
+                    fonts,
+                    "LOCAL AUDIO  /  No wake audio upload",
+                    20,
+                    459,
+                    log_w - 40,
+                    10.5,
+                    true,
+                    C_GREEN,
+                );
+                cv.draw_text_clipped(
+                    fonts,
+                    "Only the model is downloaded on first setup.",
+                    20,
+                    477,
+                    log_w - 40,
+                    9.5,
+                    false,
+                    C_MUTED,
+                );
             }
         }
 
