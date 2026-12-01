@@ -67,16 +67,9 @@ enum Commands {
 
 #[derive(Subcommand)]
 enum WakewordAction {
-    /// Enrol a personal wake phrase from at least three WAV recordings
-    Enroll {
-        /// Separate recordings containing only the configured wake phrase
-        #[arg(required = true)]
-        samples: Vec<PathBuf>,
-        /// Override the phrase name stored in the model
-        #[arg(long)]
-        phrase: Option<String>,
-    },
-    /// Show local wake-word model readiness
+    /// Download and initialise the local neural keyword-spotting model
+    Setup,
+    /// Show local neural wake-word runtime readiness
     Status,
 }
 
@@ -183,48 +176,28 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
             }
         }
         Commands::Wakeword { action } => {
-            let mut config = load_or_default_config(&cli.config);
-            match action {
-                WakewordAction::Enroll { samples, phrase } => {
-                    if let Some(phrase) = phrase {
-                        config.voice.wake_word.phrase = phrase;
-                    }
-                    let path = WakeWordSpotter::enroll_from_wav_samples(
-                        &config.voice.wake_word,
-                        &samples,
-                    )?;
+            let config = load_or_default_config(&cli.config);
+            let phrase = config.voice.wake_word.phrase.clone();
+            let model_path = WakeWordSpotter::model_path(&config.voice.wake_word);
+            match WakeWordSpotter::load(&config.voice.wake_word) {
+                Ok(spotter) => {
                     println!(
-                        "{} Enrolled '{}' using {} recordings.",
-                        "[OK]".green().bold(),
-                        config.voice.wake_word.phrase,
-                        samples.len()
+                        "{} Neural wake phrase '{}' is ready.",
+                        "[READY]".green().bold(),
+                        phrase
                     );
-                    println!("  Local model: {}", path.display());
-                    println!("  No audio was uploaded.");
-                }
-                WakewordAction::Status => {
-                    let path = WakeWordSpotter::model_path(&config.voice.wake_word);
-                    if path.is_file() {
-                        match WakeWordSpotter::load(&config.voice.wake_word) {
-                            Ok(_) => println!(
-                                "{} Wake phrase '{}' is ready.",
-                                "[READY]".green().bold(),
-                                config.voice.wake_word.phrase
-                            ),
-                            Err(error) => {
-                                eprintln!("{} {}", "[ERROR]".red().bold(), error);
-                                std::process::exit(1);
-                            }
-                        }
-                    } else {
-                        println!(
-                            "{} Wake phrase '{}' is not enrolled.",
-                            "[NOT ENROLLED]".yellow().bold(),
-                            config.voice.wake_word.phrase
-                        );
-                        println!("Record at least three WAV examples and run:");
-                        println!("  pico-cli --config <config> wakeword enroll sample1.wav sample2.wav sample3.wav");
+                    println!("  Engine: Sherpa-ONNX streaming Zipformer KWS (CPU)");
+                    println!("  Language: English");
+                    println!("  Model: {}", model_path.display());
+                    println!("  Local audio: microphone frames are never uploaded.");
+                    if matches!(action, WakewordAction::Setup) {
+                        println!("  First-run model setup completed.");
                     }
+                    drop(spotter);
+                }
+                Err(error) => {
+                    eprintln!("{} {}", "[NOT READY]".red().bold(), error);
+                    std::process::exit(1);
                 }
             }
         }
