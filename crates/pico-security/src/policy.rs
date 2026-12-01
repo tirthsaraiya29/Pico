@@ -486,22 +486,32 @@ mod tests {
         let manager = Arc::new(ChannelConfirmationManager::new(Duration::from_secs(2)));
         let first_manager = manager.clone();
         let first = tokio::spawn(async move {
-            first_manager.request_confirmation_for_session(
-                Some("session-a"), "request-a", "delete_file",
-                &serde_json::json!({"path":"a.txt"})
-            ).await
+            first_manager
+                .request_confirmation_for_session(
+                    Some("session-a"),
+                    "request-a",
+                    "delete_file",
+                    &serde_json::json!({"path":"a.txt"}),
+                )
+                .await
         });
         tokio::time::sleep(Duration::from_millis(20)).await;
 
-        let second = manager.request_confirmation_for_session(
-            Some("session-b"), "request-b", "delete_file",
-            &serde_json::json!({"path":"b.txt"})
-        ).await;
+        let second = manager
+            .request_confirmation_for_session(
+                Some("session-b"),
+                "request-b",
+                "delete_file",
+                &serde_json::json!({"path":"b.txt"}),
+            )
+            .await;
         assert!(second.is_err());
         assert_eq!(manager.pending_count().await, 1);
 
-        manager.respond_for_session("request-a", Some("session-a"), true)
-            .await.expect("first session can resolve its approval");
+        manager
+            .respond_for_session("request-a", Some("session-a"), true)
+            .await
+            .expect("first session can resolve its approval");
         assert!(first.await.unwrap().unwrap());
     }
 
