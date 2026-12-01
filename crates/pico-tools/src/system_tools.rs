@@ -30,7 +30,9 @@ impl Tool for GetSystemInfoTool {
     }
 
     async fn execute(&self, _arguments: serde_json::Value) -> Result<serde_json::Value> {
-        let stats = PlatformSysInfo::get_system_stats()?;
+        let stats = tokio::task::spawn_blocking(PlatformSysInfo::get_system_stats)
+            .await
+            .map_err(|e| PicoError::Internal(format!("System information worker failed: {}", e)))??;
         Ok(json!(stats))
     }
 }
@@ -73,7 +75,9 @@ impl Tool for ListProcessesTool {
             .and_then(|v| v.as_u64())
             .unwrap_or(10) as usize;
 
-        let procs = PlatformApps::list_processes(limit)?;
+        let procs = tokio::task::spawn_blocking(move || PlatformApps::list_processes(limit))
+            .await
+            .map_err(|e| PicoError::Internal(format!("Process listing worker failed: {}", e)))??;
         Ok(json!({ "processes": procs }))
     }
 }
@@ -114,11 +118,17 @@ impl Tool for KillProcessTool {
 
     async fn execute(&self, arguments: serde_json::Value) -> Result<serde_json::Value> {
         if let Some(pid) = arguments.get("pid").and_then(|v| v.as_u64()) {
-            PlatformApps::kill_process(pid as u32)?;
+            let target_pid = pid as u32;
+            tokio::task::spawn_blocking(move || PlatformApps::kill_process(target_pid))
+                .await
+                .map_err(|e| PicoError::Internal(format!("Process termination worker failed: {}", e)))??;
             return Ok(json!({ "terminated_pid": pid, "status": "success" }));
         }
         if let Some(name) = arguments.get("name").and_then(|v| v.as_str()) {
-            let count = PlatformApps::close_application(name)?;
+            let count = let target_name = name.to_string();
+            let count = tokio::task::spawn_blocking(move || PlatformApps::close_application(&target_name))
+                .await
+                .map_err(|e| PicoError::Internal(format!("Application close worker failed: {}", e)))??;
             return Ok(json!({
                 "terminated_name": name,
                 "terminated_count": count,
@@ -175,7 +185,10 @@ impl Tool for OpenApplicationTool {
                         .into(),
             })?;
 
-        PlatformApps::open_application(app)?;
+        let target_app = app.to_string();
+        tokio::task::spawn_blocking(move || PlatformApps::open_application(&target_app))
+            .await
+            .map_err(|e| PicoError::Internal(format!("Application launch worker failed: {}", e)))??;
         Ok(json!({ "opened": app, "status": "success" }))
     }
 }
@@ -221,7 +234,10 @@ impl Tool for CloseApplicationTool {
                 message: "Missing 'application' argument specifying what to close".into(),
             })?;
 
-        let count = PlatformApps::close_application(app)?;
+        let target_app = app.to_string();
+        let count = tokio::task::spawn_blocking(move || PlatformApps::close_application(&target_app))
+            .await
+            .map_err(|e| PicoError::Internal(format!("Application close worker failed: {}", e)))??;
         Ok(json!({
             "closed": app,
             "terminated_count": count,
