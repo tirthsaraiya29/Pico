@@ -167,7 +167,7 @@ exit /b %errorlevel%
         if ((Get-Content -LiteralPath $runtimeMarker -Raw).Trim() -ne "pico-wake-runtime-v1") {
             throw "Existing .runtime has an unrecognized ownership marker; it was left untouched: $runtimeTarget"
         }
-        & $runtimePython -c "import importlib.metadata as m, numpy, sherpa_onnx; assert m.version('sherpa-onnx') == '2.0.3' and m.version('sentencepiece') == '0.2.0'"
+        & $runtimePython -c "import importlib.metadata as m, numpy, sherpa_onnx; assert m.version('sherpa-onnx') == '2.0.3' and m.version('sentencepiece') == '0.2.3'"
         if ($LASTEXITCODE -ne 0) { throw "Existing wake runtime is incomplete or incompatible; it was left untouched: $runtimeTarget" }
     } else {
         $stagedRuntime = Join-Path $stage ".runtime"
