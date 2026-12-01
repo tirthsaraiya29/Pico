@@ -92,6 +92,17 @@ def prepare_model(model_dir: Path) -> dict[str, Path]:
     existing = {name: model_dir / name for name in REQUIRED_FILES}
     if all(path.is_file() and path.stat().st_size >= REQUIRED_FILES[name]
            for name, path in existing.items()):
+        marker = model_dir / ".pico-model"
+        try:
+            marker_lines = marker.read_text(encoding="ascii").splitlines()
+        except (OSError, UnicodeError):
+            raise RuntimeError("Cached wake model is missing its integrity marker.") from None
+        if (
+            len(marker_lines) != 2
+            or marker_lines[0] != MODEL_ID
+            or not re.fullmatch(r"[0-9a-f]{64}", marker_lines[1])
+        ):
+            raise RuntimeError("Cached wake model failed its integrity marker check.")
         return existing
 
     if model_dir.exists():
@@ -204,6 +215,24 @@ def create_keywords(model: dict[str, Path], phrase: str) -> Path:
     return keyword_file
 
 
+def create_spotter(model: dict[str, Path], keyword_file: Path, threshold: float, threads: int):
+    import sherpa_onnx
+
+    return sherpa_onnx.KeywordSpotter(
+        tokens=str(model["tokens.txt"]),
+        encoder=str(model["encoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx"]),
+        decoder=str(model["decoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx"]),
+        joiner=str(model["joiner-epoch-12-avg-2-chunk-16-left-64.int8.onnx"]),
+        keywords_file=str(keyword_file),
+        num_threads=max(1, min(threads, 4)),
+        sample_rate=SAMPLE_RATE,
+        feature_dim=80,
+        keywords_score=1.0,
+        keywords_threshold=threshold,
+        provider="cpu",
+    )
+
+
 def read_exact(stream: BinaryIO, size: int) -> bytes | None:
     data = bytearray()
     while len(data) < size:
@@ -226,19 +255,7 @@ def run(args: argparse.Namespace) -> int:
 
     model = prepare_model(Path(args.model_dir))
     keywords_file = create_keywords(model, phrase)
-    spotter = sherpa_onnx.KeywordSpotter(
-        tokens=str(model["tokens.txt"]),
-        encoder=str(model["encoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx"]),
-        decoder=str(model["decoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx"]),
-        joiner=str(model["joiner-epoch-12-avg-2-chunk-16-left-64.int8.onnx"]),
-        keywords_file=str(keywords_file),
-        num_threads=max(1, min(args.threads, 4)),
-        sample_rate=SAMPLE_RATE,
-        feature_dim=80,
-        keywords_score=1.0,
-        keywords_threshold=args.threshold,
-        provider="cpu",
-    )
+    spotter = create_spotter(model, keywords_file, args.threshold, args.threads)
     stream = spotter.create_stream()
     emit("ready", phrase=phrase, model=MODEL_ID, sample_rate=SAMPLE_RATE, provider="cpu")
 
@@ -276,6 +293,11 @@ def main() -> int:
     parser.add_argument("--threshold", type=float, default=0.25)
     parser.add_argument("--threads", type=int, default=1)
     parser.add_argument("--self-test", action="store_true")
+    parser.add_argument(
+        "--verify-model",
+        action="store_true",
+        help="Download, validate, tokenize against, and instantiate the configured model.",
+    )
     args = parser.parse_args()
     try:
         if args.self_test:
@@ -283,7 +305,17 @@ def main() -> int:
             import sherpa_onnx
             if not hasattr(sherpa_onnx, "KeywordSpotter") or not hasattr(sherpa_onnx, "text2token"):
                 raise RuntimeError("Installed sherpa-onnx is missing keyword-spotter APIs.")
-            print(f"wake runtime ready: sherpa-onnx {getattr(sherpa_onnx, '__version__', 'unknown')}")
+            if not 0.05 <= args.threshold <= 0.95:
+                raise ValueError("Wake threshold must be between 0.05 and 0.95.")
+            if args.verify_model:
+                phrase = safe_phrase(args.phrase)
+                model = prepare_model(Path(args.model_dir))
+                keywords_file = create_keywords(model, phrase)
+                spotter = create_spotter(model, keywords_file, args.threshold, args.threads)
+                spotter.create_stream()
+                print(f"wake model ready: {MODEL_ID}; phrase={phrase}; provider=cpu")
+            else:
+                print(f"wake runtime ready: sherpa-onnx {getattr(sherpa_onnx, '__version__', 'unknown')}")
             return 0
         return run(args)
     except Exception as exc:
