@@ -59,7 +59,7 @@ cargo build --workspace --release
 On Windows, double-click `Run-Pico.bat` or run the installer directly from PowerShell:
 
 ```powershell
-.\install.ps1
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
 ```
 
 Both paths automatically bootstrap missing Rust/MSVC prerequisites, build the release binaries, and register Pico for the current user. Linux uses `bash install.sh`. The Linux installer installs a dedicated launcher at `~/.local/lib/pico/bin/pico-assistant` and deliberately leaves existing `~/.local/bin/pico`, `pico-cli`, and `pico-desktop` commands untouched. See the [installation guide](docs/INSTALLATION.md) for collision handling, custom paths, upgrades and safe uninstall.
