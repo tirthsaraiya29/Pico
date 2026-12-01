@@ -107,8 +107,18 @@ def prepare_model(model_dir: Path) -> dict[str, Path]:
     try:
         found: set[str] = set()
         total_written = 0
+        declared_total = 0
+        member_count = 0
         with tarfile.open(fileobj=io.BytesIO(archive), mode="r:bz2") as tar:
             for member in tar:
+                member_count += 1
+                if member_count > 256:
+                    raise RuntimeError("Model archive contains too many entries.")
+                if member.size < 0 or member.size > MAX_MEMBER_BYTES:
+                    raise RuntimeError("Model archive contains an oversized entry.")
+                declared_total += member.size
+                if declared_total > MAX_MODEL_BYTES:
+                    raise RuntimeError("Model archive declares an oversized expanded payload.")
                 path = PurePosixPath(member.name)
                 if path.is_absolute() or ".." in path.parts:
                     raise RuntimeError("Model archive contains an unsafe path.")
@@ -177,9 +187,20 @@ def create_keywords(model: dict[str, Path], phrase: str) -> Path:
     keyword_line = " ".join(encoded[0]) + " @pico\n"
     digest = hashlib.sha256(phrase.encode("utf-8")).hexdigest()[:16]
     keyword_file = model["tokens.txt"].parent / f"keywords-{digest}.txt"
-    temporary = keyword_file.with_suffix(".txt.new")
-    temporary.write_text(keyword_line, encoding="utf-8")
-    os.replace(temporary, keyword_file)
+    temporary_name = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=keyword_file.parent,
+            prefix=".pico-keywords-", suffix=".tmp", delete=False
+        ) as temporary:
+            temporary_name = temporary.name
+            temporary.write(keyword_line)
+            temporary.flush()
+            os.fsync(temporary.fileno())
+        os.replace(temporary_name, keyword_file)
+    finally:
+        if temporary_name and os.path.exists(temporary_name):
+            os.unlink(temporary_name)
     return keyword_file
 
 
