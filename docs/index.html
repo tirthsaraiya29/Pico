@@ -932,8 +932,8 @@ bash install.sh<br><br>
             const issueUrl = new URL('https://github.com/tirthsaraiya29/Pico/issues/new');
             const title = String(fields.component || fields.title || category).slice(0, 100);
             const body = Object.entries(fields)
-              .map(([name, value]) => '### ' + name + '\\n' + String(value))
-              .join('\\n\\n');
+              .map(([name, value]) => '### ' + name + '\n' + String(value))
+              .join('\n\n');
             issueUrl.searchParams.set('title', '[Pico ' + category + '] ' + title);
             issueUrl.searchParams.set('body', body);
             statusEl.append(document.createTextNode('GitHub Pages is static. Your report fields are prefilled below; contact details are intentionally not copied to a public issue: '));
