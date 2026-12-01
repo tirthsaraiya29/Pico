@@ -104,9 +104,10 @@ impl PicoRuntime {
         let sid_ref = Arc::new(Mutex::new(SessionId::new()));
         let mut confirmation_mgr = ChannelConfirmationManager::new(confirmation_timeout);
         let ev_sender = event_tx.clone();
-        let prompt_sid_ref = sid_ref.clone();
-        confirmation_mgr.set_prompt_callback(Arc::new(move |req_id, tool, args| {
-            let sid = prompt_sid_ref.try_lock().ok().map(|g| *g);
+        confirmation_mgr.set_prompt_callback(Arc::new(move |session_id, req_id, tool, args| {
+            let sid = session_id
+                .and_then(|raw| uuid::Uuid::parse_str(raw).ok())
+                .map(SessionId);
             let _ = ev_sender.send(PicoEvent::ToolPermissionPrompt {
                 session_id: sid,
                 call_id: req_id.to_string(),
@@ -194,8 +195,15 @@ impl PicoRuntime {
         })
     }
 
-    pub async fn respond_confirmation(&self, request_id: &str, approved: bool) -> Result<()> {
-        self.confirmation_mgr.respond(request_id, approved).await
+    pub async fn respond_confirmation(
+        &self,
+        request_id: &str,
+        session_id: &str,
+        approved: bool,
+    ) -> Result<()> {
+        self.confirmation_mgr
+            .respond_for_session(request_id, Some(session_id), approved)
+            .await
     }
 
     pub async fn set_confirmation_provider(&self, provider: Arc<dyn ConfirmationProvider>) {
@@ -644,8 +652,9 @@ impl PicoRuntime {
             tool: action_name.to_string(),
         });
 
+        let session_key = sid.to_string();
         let result = tokio::select! {
-            result = self.registry.execute_call(&call_id, action_name, arguments.clone()) => result,
+            result = self.registry.execute_call_in_session(Some(&session_key), &call_id, action_name, arguments.clone()) => result,
             _ = wait_until_cancelled(turn_cancel.clone()) => {
                 return Err(PicoError::Cancelled("Tool execution was cancelled by user".into()));
             }

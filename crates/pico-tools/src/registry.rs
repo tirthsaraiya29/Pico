@@ -305,8 +305,20 @@ impl ToolRegistry {
     }
 
     /// Executes a tool call with safety validation, permission check, and audit logging.
+    /// Executes a tool call without an associated conversation session.
     pub async fn execute_call(
         &self,
+        call_id: &str,
+        tool_name: &str,
+        arguments: serde_json::Value,
+    ) -> ToolResult {
+        self.execute_call_in_session(None, call_id, tool_name, arguments).await
+    }
+
+    /// Executes a tool call while binding any required approval to its originating session.
+    pub async fn execute_call_in_session(
+        &self,
+        session_id: Option<&str>,
         call_id: &str,
         tool_name: &str,
         arguments: serde_json::Value,
@@ -356,7 +368,7 @@ impl ToolRegistry {
         // Security permission check
         let verify_res = {
             let policy = self.security_policy.read().await;
-            policy.verify_permission(tool_name, tier, &arguments).await
+            policy.verify_permission_for_session(session_id, tool_name, tier, &arguments).await
         };
 
         if let Err(e) = verify_res {
