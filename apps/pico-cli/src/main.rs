@@ -102,9 +102,7 @@ fn take_pending_confirmation_for_session(
     queue: &mut PendingConfirmationQueue,
     session_id: &str,
 ) -> Option<PendingConfirmation> {
-    queue.retain(|(_, _, _, created_at)| {
-        created_at.elapsed() < std::time::Duration::from_secs(15)
-    });
+    queue.retain(|(_, _, _, created_at)| created_at.elapsed() < std::time::Duration::from_secs(15));
     let index = queue
         .iter()
         .position(|(_, pending_session, _, _)| pending_session == session_id)?;
@@ -662,7 +660,10 @@ async fn run_voice_loop(
                     }
                     if let Some(ref st) = ipc_shared {
                         let mut pending = st.pending_confirmation.lock().await;
-                        if pending.as_ref().is_some_and(|item| item.request_id == result.call_id) {
+                        if pending
+                            .as_ref()
+                            .is_some_and(|item| item.request_id == result.call_id)
+                        {
                             *pending = None;
                         }
                     }
@@ -786,7 +787,10 @@ async fn run_voice_loop(
                             Ok(()) => {
                                 if let Some(ref st) = ipc_paused_ref {
                                     let mut pending = st.pending_confirmation.lock().await;
-                                    if pending.as_ref().is_some_and(|item| item.request_id == req_id) {
+                                    if pending
+                                        .as_ref()
+                                        .is_some_and(|item| item.request_id == req_id)
+                                    {
                                         *pending = None;
                                     }
                                 }
@@ -795,11 +799,21 @@ async fn run_voice_loop(
                                     "[APPROVED]".green().bold(),
                                     tool_name
                                 );
-                                let _ = rt.voice().speak("Confirmed. Proceeding with execution.").await;
+                                let _ = rt
+                                    .voice()
+                                    .speak("Confirmed. Proceeding with execution.")
+                                    .await;
                             }
                             Err(error) => {
-                                println!("{} Confirmation is no longer pending: {}", "[WARN]".yellow(), error);
-                                let _ = rt.voice().speak("That confirmation is no longer pending.").await;
+                                println!(
+                                    "{} Confirmation is no longer pending: {}",
+                                    "[WARN]".yellow(),
+                                    error
+                                );
+                                let _ = rt
+                                    .voice()
+                                    .speak("That confirmation is no longer pending.")
+                                    .await;
                             }
                         }
                         continue;
@@ -809,7 +823,10 @@ async fn run_voice_loop(
                             Ok(()) => {
                                 if let Some(ref st) = ipc_paused_ref {
                                     let mut pending = st.pending_confirmation.lock().await;
-                                    if pending.as_ref().is_some_and(|item| item.request_id == req_id) {
+                                    if pending
+                                        .as_ref()
+                                        .is_some_and(|item| item.request_id == req_id)
+                                    {
                                         *pending = None;
                                     }
                                 }
@@ -822,8 +839,15 @@ async fn run_voice_loop(
                                 let _ = rt.voice().speak("Cancelled. Operation was aborted.").await;
                             }
                             Err(error) => {
-                                println!("{} Confirmation is no longer pending: {}", "[WARN]".yellow(), error);
-                                let _ = rt.voice().speak("That confirmation is no longer pending.").await;
+                                println!(
+                                    "{} Confirmation is no longer pending: {}",
+                                    "[WARN]".yellow(),
+                                    error
+                                );
+                                let _ = rt
+                                    .voice()
+                                    .speak("That confirmation is no longer pending.")
+                                    .await;
                             }
                         }
                         continue;
@@ -835,7 +859,12 @@ async fn run_voice_loop(
                         );
                         let _ = rt.voice().speak(&prompt).await;
                         let mut lock = pending_clone.lock().await;
-                        lock.push_front((req_id, session_id, tool_name, tokio::time::Instant::now()));
+                        lock.push_front((
+                            req_id,
+                            session_id,
+                            tool_name,
+                            tokio::time::Instant::now(),
+                        ));
                         continue;
                     }
                 }
