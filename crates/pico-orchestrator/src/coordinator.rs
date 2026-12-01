@@ -344,7 +344,9 @@ impl PicoRuntime {
 
                     // Record correction against the selected tool when disambiguated
                     if let Some(obs_id) = self.last_observation_by_session.lock().await.get(&sid).cloned() {
-                        let _ = self.learning.record_correction(&obs_id, &action_name);
+                        let learning = self.learning.clone();
+                        let action = action_name.clone();
+                        let _ = tokio::task::spawn_blocking(move || learning.record_correction(&obs_id, &action)).await;
                     }
 
                     let ranked_scores: Vec<CandidateScore> = pending_state
@@ -519,7 +521,8 @@ impl PicoRuntime {
                         corrected_action: None,
                         quality: LabelQuality::Inferred,
                     };
-                    let _ = self.learning.record_observation(obs);
+                    let learning = self.learning.clone();
+                    let _ = tokio::task::spawn_blocking(move || learning.record_observation(obs)).await;
                     remember_session_observation(&self.last_observation_by_session, sid, obs_id).await;
 
                     let cstate =
@@ -733,7 +736,8 @@ impl PicoRuntime {
                 LabelQuality::Inferred
             },
         };
-        let _ = self.learning.record_observation(obs);
+        let learning = self.learning.clone();
+        let _ = tokio::task::spawn_blocking(move || learning.record_observation(obs)).await;
         remember_session_observation(&self.last_observation_by_session, sid, obs_id.clone()).await;
 
         let _ = self.event_tx.send(PicoEvent::ExperienceObserved {
@@ -768,8 +772,11 @@ impl PicoRuntime {
         let sid = self.current_session_id().await;
         let obs_id = self.last_observation_by_session.lock().await.get(&sid).cloned();
         if let Some(obs_id) = obs_id {
-            self.learning.record_feedback(&obs_id, feedback)?;
-            info!(obs_id = %obs_id, feedback, session = %sid, "Recorded feedback for turn");
+            let learning = self.learning.clone();
+            tokio::task::spawn_blocking(move || learning.record_feedback(&obs_id, feedback))
+                .await
+                .map_err(|e| PicoError::Internal(format!("Feedback worker failed: {}", e)))??;
+            info!(feedback, session = %sid, "Recorded feedback for turn");
             Ok(())
         } else {
             Err(PicoError::NotFound("No recent observation found for the active session".into()))
@@ -780,8 +787,12 @@ impl PicoRuntime {
         let sid = self.current_session_id().await;
         let obs_id = self.last_observation_by_session.lock().await.get(&sid).cloned();
         if let Some(obs_id) = obs_id {
-            self.learning.record_correction(&obs_id, target_action)?;
-            info!(obs_id = %obs_id, target_action, session = %sid, "Recorded user correction");
+            let learning = self.learning.clone();
+            let target_action = target_action.to_string();
+            tokio::task::spawn_blocking(move || learning.record_correction(&obs_id, &target_action))
+                .await
+                .map_err(|e| PicoError::Internal(format!("Correction worker failed: {}", e)))??;
+            info!(target_action, session = %sid, "Recorded user correction");
             Ok(())
         } else {
             Err(PicoError::NotFound("No recent observation found for the active session".into()))
@@ -790,14 +801,19 @@ impl PicoRuntime {
 
     pub async fn trigger_training(&self) -> Result<Option<(String, EvaluationMetrics)>> {
         let curr_weights = self.decision.current_weights();
-        let obs_count = self.learning.store().count_observations().unwrap_or(0);
+        let learning = self.learning.clone();
+        let (obs_count, res) = tokio::task::spawn_blocking(move || {
+            let obs_count = learning.store().count_observations().unwrap_or(0);
+            let result = learning.train_and_evaluate(&curr_weights)?;
+            Ok::<_, PicoError>((obs_count, result))
+        })
+        .await
+        .map_err(|e| PicoError::Internal(format!("Training worker failed: {}", e)))??;
 
         let _ = self.event_tx.send(PicoEvent::ModelTrainingStarted {
             version: "candidate".to_string(),
             eligible_observations: obs_count,
         });
-
-        let res = self.learning.train_and_evaluate(&curr_weights)?;
         if let Some((new_weights, version, metrics)) = res {
             self.decision.update_weights(new_weights, version.clone());
             let _ = self.event_tx.send(PicoEvent::ModelTrainingCompleted {
@@ -813,7 +829,11 @@ impl PicoRuntime {
     }
 
     pub async fn rollback_model(&self, target_version: Option<&str>) -> Result<ModelCheckpoint> {
-        let cp = self.learning.rollback(target_version)?;
+        let learning = self.learning.clone();
+        let target_version = target_version.map(str::to_string);
+        let cp = tokio::task::spawn_blocking(move || learning.rollback(target_version.as_deref()))
+            .await
+            .map_err(|e| PicoError::Internal(format!("Model rollback worker failed: {}", e)))??;
         self.decision
             .update_weights(cp.weights.clone(), cp.version.clone());
         let _ = self.event_tx.send(PicoEvent::ModelRollbackOccurred {

@@ -202,8 +202,7 @@ impl DecisionEngine {
         }
 
         // Step 3: Score candidates via multi-feature ranker & calibrated probabilities
-        let mut scored =
-            self.score_candidates_internal(trimmed, &candidate_actions, &classification)?;
+        let mut scored = self.score_candidates_internal(trimmed, &candidate_actions, &classification).await?;
 
         if scored.is_empty() {
             let response =
@@ -341,7 +340,7 @@ impl DecisionEngine {
         })
     }
 
-    fn score_candidates_internal(
+    async fn score_candidates_internal(
         &self,
         request: &str,
         candidates: &[CandidateAction],
@@ -357,16 +356,18 @@ impl DecisionEngine {
             .collect();
 
         // Dynamically compute historical tool success rate from experience store
-        let history_scores: Vec<f32> = {
-            let provider_opt = self.history_provider.read().unwrap().clone();
-            if let Some(provider) = provider_opt {
-                candidates
-                    .iter()
-                    .map(|c| provider.get_success_rate(&c.name))
-                    .collect()
-            } else {
-                vec![0.8f32; candidates.len()]
-            }
+        let provider_opt = self.history_provider.read().unwrap().clone();
+        let history_scores: Vec<f32> = if let Some(provider) = provider_opt {
+            let names: Vec<String> = candidates.iter().map(|candidate| candidate.name.clone()).collect();
+            tokio::task::spawn_blocking(move || {
+                names.iter().map(|name| provider.get_success_rate(name)).collect()
+            })
+            .await
+            .map_err(|e| pico_core::error::PicoError::Internal(format!(
+                "Historical success-rate worker failed: {}", e
+            )))?
+        } else {
+            vec![0.8f32; candidates.len()]
         };
 
         let cfg = self.config.read().unwrap();
@@ -436,6 +437,6 @@ impl DecisionModel for DecisionEngine {
         candidates: &[CandidateAction],
     ) -> Result<Vec<CandidateScore>> {
         let classification = self.classifier.classify(request);
-        self.score_candidates_internal(request, candidates, &classification)
+        self.score_candidates_internal(request, candidates, &classification).await
     }
 }
