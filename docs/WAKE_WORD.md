@@ -1,66 +1,65 @@
-# Local Wake Phrase
+# Local Neural Wake Phrase
 
-Pico can keep its microphone capture worker active while withholding speech from the speech-to-text engine until a locally enrolled wake phrase is detected. The wake detector and the rest of the voice pipeline run on the same 16 kHz mono capture stream; the companion UI does not open a second microphone.
+Pico no longer requires personal WAV recordings or per-user wake-model training. It uses a pretrained streaming Zipformer keyword-spotting model and tokenizes the configured phrase locally. A fresh installation can detect the default phrase, "Pico", without collecting a voice profile.
 
-## What happens
+## Runtime
 
-1. The voice runtime opens the selected input device and normalizes its audio to 16 kHz mono.
-2. A small streaming reference matcher processes fixed-size frames. Voice-activity gating rejects silence before wake comparison.
-3. A match publishes a \`WakeWordDetected\` event and opens a short activation window.
-4. Speech captured inside that window is passed to the configured local STT backend. The leading wake phrase is stripped from the transcript before it is routed as a user command.
-5. The authenticated local IPC snapshot signals the desktop companion. It displays the selected activation treatment and returns to its prior visibility and geometry when the activation window expires.
+- Detector: Sherpa-ONNX streaming Zipformer keyword spotter, 3.3M-parameter GigaSpeech model, quantized INT8 CPU inference
+- Language: English only for the bundled model
+- Audio: one 16 kHz mono capture stream shared with VAD; there is no second microphone capture
+- Privacy: wake audio remains on the device. The model archive is fetched once over HTTPS; audio is never sent to the model host
+- Activation: a successful wake event opens the configured follow-up speech window (10 seconds by default). Speech is then passed to the selected STT backend
 
-Pico uses a reference-based MFCC/DTW detector with a personal reference file. It does not bundle a pre-trained neural model or download one. Reference matching is compact and local, but is less robust than a well-trained neural wake-word model in noisy environments, with far-field microphones, or across different speakers.
+The model supports custom English keywords, so changing the wake phrase does not require recording or retraining a personal model. The phrase must use English ASCII letters, digits, spaces or apostrophes and contain no more than five words.
 
-## Enroll your voice
+## First-run setup
 
-Record **3 to 8 separate WAV recordings** containing only the configured wake phrase. Use the microphone you intend to use with Pico. Make the recordings at slightly different natural distances and speaking volumes, but avoid music, other people speaking, clipping, and long silences.
+The Windows and Linux installers create a private Python virtual environment under the Pico installation directory and install the pinned Sherpa-ONNX CPU runtime. The pretrained model is downloaded lazily when the voice daemon first starts.
 
-From a terminal, run the installed CLI **with the Pico installation directory as the working directory** so the relative \`data/wakeword/pico.rpw\` path is consistent with the user service:
+To initialise or verify the runtime manually:
 
 ### Windows
 
-\`\`\`powershell
-Set-Location "$env:LOCALAPPDATA\\Programs\\Pico"
-.\\pico-cli.exe --config .\\configs\\pico.toml wakeword enroll C:\\path\\to\\wake-1.wav C:\\path\\to\\wake-2.wav C:\\path\\to\\wake-3.wav
-.\\pico-cli.exe --config .\\configs\\pico.toml wakeword status
-\`\`\`
+    Set-Location "$env:LOCALAPPDATA\Programs\Pico"
+    .\pico-cli.exe --config .\configs\pico.toml wakeword setup
+    .\pico-cli.exe --config .\configs\pico.toml wakeword status
 
 ### Linux
 
-\`\`\`bash
-cd "$HOME/.local/lib/pico"
-./pico-cli --config "$HOME/.config/pico/pico.toml" wakeword enroll "$HOME/recordings/wake-1.wav" "$HOME/recordings/wake-2.wav" "$HOME/recordings/wake-3.wav"
-./pico-cli --config "$HOME/.config/pico/pico.toml" wakeword status
-\`\`\`
+    cd "$HOME/.local/lib/pico"
+    ./pico-cli --config "$HOME/.config/pico/pico.toml" wakeword setup
+    ./pico-cli --config "$HOME/.config/pico/pico.toml" wakeword status
 
-The personal reference is written to \`data/wakeword/pico.rpw\` beneath the installation directory. On Unix, the file is restricted to the current user (\`0600\`). The recordings remain at their original locations; Pico does not upload them.
+The model is stored below the configured wake-word model directory (default: data/wakeword/sherpa-kws). Existing legacy .rpw reference files are left untouched; old config paths ending in .rpw are mapped to a separate sherpa-kws directory.
 
-## Thresholds
+## Threshold behaviour
 
-The default reference thresholds are starting points, not universal accuracy guarantees:
+The default keyword trigger threshold is 0.25. It is an engine threshold, not a probability calibrated for your room or a guarantee of accuracy. Raising it makes the detector more conservative and can reduce false activations, but can also miss genuine wake phrases. Lowering it tends to improve recall while increasing false activations.
 
-- \`threshold = 0.58\`: the individual match threshold.
-- \`averaged_threshold = 0.22\`: early average-score threshold; it must remain below the individual threshold.
-- \`activation_window_seconds = 10\`: maximum follow-up speech window after a match.
+No 100% accuracy claim is made. Reliable false-accept and false-reject rates require a labelled test set with positive wake utterances and negative speech/noise recorded on the actual microphones and in the rooms being evaluated. Threshold tuning should be based on that test set, not on a single demonstration.
 
-The thresholds must be calibrated with an evaluation set containing both positive recordings and negative speech/noise from the real room and microphone. Raising thresholds tends to reduce false activations at the cost of missed wake phrases; lowering them has the opposite trade-off. No false-accept rate, false-reject rate, or acoustic hardware benchmark is claimed until that evaluation has been run.
+The old averaged_threshold setting remains readable so existing configuration files continue to load; neural keyword spotting does not use it.
 
-## Disable wake gating
+## Using Pico
 
-Set \`enabled = false\` under \`[voice.wake_word]\` in the configuration to return to the existing voice-activity-to-STT flow. With wake gating enabled but no valid enrolled reference, Pico deliberately does **not** send arbitrary background speech to STT; the CLI reports the missing model and the detector is marked not ready.
+1. Start Pico through the installed launcher or the per-user startup service.
+2. Confirm the desktop companion's Voice tab reports READY.
+3. Say "Pico" naturally.
+4. Speak the command during the follow-up window, for example: "open Firefox" or "set a timer for ten minutes".
+5. The companion's Nudge or Halo treatment indicates the wake activation. The runtime routes the resulting transcript through Pico's normal intent, policy, execution and verification pipeline.
 
-## Presentation modes
+The Voice tab shows daemon and microphone state, the configured phrase, detector identity, language and the local signal path. It does not claim a recognition confidence score: the underlying keyword event is a thresholded match, not a calibrated probability.
 
-The desktop preference persists in its companion state:
+## Troubleshooting
 
-- **Nudge**: a compact top-centred panel with a restrained listening indicator.
-- **Halo**: a circular listening treatment with thin transparent accent strips along the current display's perimeter.
-
-The overlays are local desktop windows; they do not capture the screen or inject content into other applications. The current halo implementation targets the primary/current monitor rather than every connected display.
+- MODEL SETUP REQUIRED: run the setup command above while online, then restart the per-user daemon.
+- Worker/runtime error: run the setup command again and inspect the daemon journal on Linux or the scheduled task output on Windows.
+- No wake response: verify the correct microphone is selected, the device is not muted, the phrase is spoken in English, and the Voice tab reports READY.
+- False activations or missed wakes: adjust threshold in the [voice.wake_word] configuration section in small increments, then restart Pico. Record and compare real positive and negative trials before accepting a change.
+- No microphone before login: intentional. Pico runs in the signed-in user's session, not as a privileged pre-login system service.
 
 ## Startup and privacy
 
-The installers register a least-privilege, per-user startup mechanism. Windows uses Task Scheduler at the current user's logon; Linux uses a \`systemd --user\` service and desktop-session autostart entry. These start after the user session begins, not before the login screen: the microphone and user audio stack are intentionally kept out of a privileged system service.
+Windows uses a least-privilege Scheduled Task at the current user's logon. Linux uses a systemd --user service and desktop-session autostart entry. These start after the user session begins so microphone and desktop audio access remain in the logged-in user's security context.
 
-Wake processing is on-device. Audio is not transmitted to a remote wake service. After wake activation, any configured STT backend is still responsible for recognition; configure a local STT backend and model if you require fully offline command transcription.
+The wake spotter runs locally on CPU. The service does not upload microphone frames, record enrollment samples or build a personal voiceprint. The model download is the only network activity belonging to wake-word setup. The following STT backend is separately configured; choose a local STT backend and model if fully offline command transcription is required.

@@ -65,8 +65,13 @@ if ($PurgeData) {
     exit 0
 }
 
-foreach ($name in @("pico-cli.exe", "pico-desktop.exe", "Pico.ps1", "Pico.cmd")) {
+foreach ($name in @("pico-cli.exe", "pico-desktop.exe", "pico-wakeword.py", "Pico.ps1", "Pico.cmd")) {
     Remove-Item -LiteralPath (Join-Path $InstallDir $name) -Force -ErrorAction SilentlyContinue
+}
+$runtimeMarker = Join-Path $InstallDir ".runtime\.pico-runtime-manifest"
+if ((Test-Path -LiteralPath $runtimeMarker -PathType Leaf) -and
+    ((Get-Content -LiteralPath $runtimeMarker -Raw).Trim() -eq "pico-wake-runtime-v1")) {
+    Remove-Item -LiteralPath (Join-Path $InstallDir ".runtime") -Recurse -Force
 }
 
 Write-Host "Pico startup task and executables removed."

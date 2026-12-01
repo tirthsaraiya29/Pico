@@ -1,199 +1,201 @@
-//! Low-resource, entirely local wake-phrase detection and user enrollment.
-//! Audio is processed in the voice pipeline's existing 16 kHz capture worker.
-
+//! Local, streaming neural keyword spotting over Pico's existing 16 kHz microphone path.
+//!
+//! The pretrained Sherpa-ONNX model recognises the configured English phrase without
+//! per-user recordings. The Python/native inference runtime is isolated in a child
+//! process so a native-extension fault cannot terminate Pico's Rust daemon.
 use pico_core::config::WakeWordConfig;
 use pico_core::error::{PicoError, Result};
-use rustpotter::{
-    Endianness, Rustpotter, RustpotterConfig, SampleFormat, ScoreMode, VADMode, WakewordRef,
-    WakewordRefBuildFromFiles, WakewordSave,
-};
-use std::fs;
+use serde_json::Value;
+use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError, TrySendError};
+use std::sync::Arc;
+use std::thread;
+use std::time::Duration;
 
-const SAMPLE_RATE: usize = 16_000;
-const MIN_ENROLLMENT_SAMPLES: usize = 3;
-const MAX_ENROLLMENT_SAMPLES: usize = 8;
-const MAX_SAMPLE_BYTES: u64 = 20 * 1024 * 1024;
-const MFCC_SIZE: u16 = 16;
+const MAX_PCM_SAMPLES: usize = 8_192;
+const PCM_QUEUE_CAPACITY: usize = 32;
+const STARTUP_TIMEOUT: Duration = Duration::from_secs(180);
 
-/// A confirmed local wake-phrase match.
+/// A confirmed keyword event. The score is retained for IPC compatibility and is a
+/// binary match marker (1.0), not a confidence or calibrated probability.
 #[derive(Debug, Clone, PartialEq)]
 pub struct WakeWordMatch {
     pub phrase: String,
     pub score: f32,
 }
 
-/// Stateful streaming detector. RustPotter consumes fixed 30 ms frames at
-/// 16 kHz mono; partial microphone chunks are buffered between calls.
+enum WorkerEvent {
+    Ready,
+    Match(String),
+    Error(String),
+}
+
+/// Stateful streaming detector. It forwards bounded PCM frames to a supervised
+/// local Sherpa-ONNX worker and never blocks the microphone-processing task.
 pub struct WakeWordSpotter {
-    detector: Rustpotter,
-    frame_samples: usize,
-    pending: Vec<i16>,
+    child: Child,
+    pcm_tx: SyncSender<Vec<i16>>,
+    event_rx: Receiver<WorkerEvent>,
     phrase: String,
+    alive: Arc<AtomicBool>,
 }
 
 impl WakeWordSpotter {
-    fn detector_config(config: &WakeWordConfig) -> RustpotterConfig {
-        let mut cfg = RustpotterConfig::default();
-        cfg.fmt.sample_rate = SAMPLE_RATE;
-        cfg.fmt.sample_format = SampleFormat::I16;
-        cfg.fmt.channels = 1;
-        cfg.fmt.endianness = Endianness::Little;
-
-        cfg.detector.threshold = config.threshold;
-        cfg.detector.avg_threshold = config.averaged_threshold;
-        // Multiple partial matches prevent a single noisy frame from opening
-        // the speech gate. Averaging is less permissive than taking the max.
-        cfg.detector.min_scores = 3;
-        cfg.detector.eager = false;
-        cfg.detector.score_mode = ScoreMode::Average;
-        cfg.detector.vad_mode = Some(VADMode::Hard);
-        cfg
-    }
-
-    /// Loads a locally enrolled reference file. No network or remote model
-    /// download is performed by this component.
+    /// Starts the local neural spotter, downloading the pinned model on first use.
+    /// Audio remains in-process/local; only model files are downloaded over HTTPS.
     pub fn load(config: &WakeWordConfig) -> Result<Self> {
         config.validate()?;
-        let path = resolve_model_path(&config.model_path);
-        if !path.is_file() {
-            return Err(PicoError::NotFound(format!(
-                "Wake-word reference is not enrolled: {}",
-                path.display()
-            )));
-        }
+        validate_phrase(&config.phrase)?;
 
-        let mut detector = Rustpotter::new(&Self::detector_config(config)).map_err(|e| {
-            PicoError::Audio(format!("Could not initialize wake-word detector: {e}"))
-        })?;
-        detector
-            .add_wakeword_from_file(&config.phrase, &path.to_string_lossy())
-            .map_err(|e| PicoError::Audio(format!("Could not load wake-word reference: {e}")))?;
-        let frame_samples = detector.get_samples_per_frame();
-        if frame_samples == 0 || frame_samples > 4096 {
-            return Err(PicoError::Audio(format!(
-                "Wake-word detector returned an invalid frame size: {frame_samples}"
-            )));
-        }
+        let phrase = config
+            .phrase
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        let model_path = resolve_model_path(&config.model_path);
+        let script_path = resolve_worker_script()?;
+        let python = resolve_python();
 
-        Ok(Self {
-            detector,
-            frame_samples,
-            pending: Vec::with_capacity(frame_samples * 4),
-            phrase: config.phrase.clone(),
-        })
-    }
+        let mut command = Command::new(&python);
+        command
+            .arg(&script_path)
+            .arg("--model-dir")
+            .arg(&model_path)
+            .arg("--phrase")
+            .arg(&phrase)
+            .arg("--threshold")
+            .arg(config.threshold.to_string())
+            .arg("--threads")
+            .arg("1")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::inherit())
+            .env("PYTHONUNBUFFERED", "1")
+            .env("PYTHONUTF8", "1")
+            .env("PYTHONNOUSERSITE", "1");
 
-    /// Builds a personal reference from 3-8 recordings of the configured phrase.
-    /// The reference is stored locally and protected with user-only permissions
-    /// on Unix-like systems.
-    pub fn enroll_from_wav_samples(
-        config: &WakeWordConfig,
-        sample_paths: &[PathBuf],
-    ) -> Result<PathBuf> {
-        config.validate()?;
-        if !(MIN_ENROLLMENT_SAMPLES..=MAX_ENROLLMENT_SAMPLES).contains(&sample_paths.len()) {
-            return Err(PicoError::Config(format!(
-                "Record between {MIN_ENROLLMENT_SAMPLES} and {MAX_ENROLLMENT_SAMPLES} separate wake-phrase WAV samples"
-            )));
-        }
-
-        for (index, path) in sample_paths.iter().enumerate() {
-            let metadata = fs::metadata(path).map_err(|e| {
-                PicoError::NotFound(format!(
-                    "Enrollment sample {} ({}): {e}",
-                    index + 1,
-                    path.display()
-                ))
-            })?;
-            if !metadata.is_file() || metadata.len() < 2048 || metadata.len() > MAX_SAMPLE_BYTES {
-                return Err(PicoError::Config(format!(
-                    "Enrollment sample {} must be a WAV file between 2 KB and 20 MB: {}",
-                    index + 1,
-                    path.display()
-                )));
-            }
-            if !path
-                .extension()
-                .is_some_and(|ext| ext.eq_ignore_ascii_case("wav"))
-            {
-                return Err(PicoError::Config(format!(
-                    "Enrollment sample must use WAV format: {}",
-                    path.display()
-                )));
-            }
-        }
-
-        let output = resolve_model_path(&config.model_path);
-        let parent = output.parent().ok_or_else(|| {
-            PicoError::Config("Wake-word reference path must have a parent directory".into())
-        })?;
-        fs::create_dir_all(parent)?;
-
-        let paths = sample_paths
-            .iter()
-            .map(|path| path.to_string_lossy().into_owned())
-            .collect();
-        let reference = WakewordRef::new_from_sample_files(
-            config.phrase.clone(),
-            Some(config.threshold),
-            Some(config.averaged_threshold),
-            paths,
-            MFCC_SIZE,
-        )
-        .map_err(|e| PicoError::Audio(format!("Could not build wake-word reference: {e}")))?;
-
-        let output_string = output.to_string_lossy().into_owned();
-        reference
-            .save_to_file(&output_string)
-            .map_err(|e| PicoError::Audio(format!("Could not write wake-word reference: {e}")))?;
-
-        #[cfg(unix)]
+        #[cfg(windows)]
         {
-            use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(&output, fs::Permissions::from_mode(0o600))?;
+            use std::os::windows::process::CommandExt;
+            command.creation_flags(0x08000000); // CREATE_NO_WINDOW
         }
 
-        // Re-open the file and construct the exact streaming detector used at
-        // runtime. A successful serialization alone is not considered enrolment.
-        Self::load(config)?;
-        Ok(output)
+        let mut child = command.spawn().map_err(|error| {
+            PicoError::Audio(format!(
+                "Could not start the local wake-word runtime ({}): {error}",
+                python.display()
+            ))
+        })?;
+
+        let stdin = child.stdin.take().ok_or_else(|| {
+            PicoError::Audio("Wake-word worker did not expose its PCM input pipe.".into())
+        })?;
+        let stdout = child.stdout.take().ok_or_else(|| {
+            PicoError::Audio("Wake-word worker did not expose its status pipe.".into())
+        })?;
+
+        let (pcm_tx, pcm_rx) = mpsc::sync_channel::<Vec<i16>>(PCM_QUEUE_CAPACITY);
+        thread::Builder::new()
+            .name("pico-wake-pcm".into())
+            .spawn(move || write_pcm_frames(stdin, pcm_rx))
+            .map_err(|error| PicoError::Audio(format!("Could not start PCM bridge: {error}")))?;
+
+        let (event_tx, event_rx) = mpsc::sync_channel::<WorkerEvent>(16);
+        let alive = Arc::new(AtomicBool::new(true));
+        let reader_alive = Arc::clone(&alive);
+        thread::Builder::new()
+            .name("pico-wake-events".into())
+            .spawn(move || read_worker_events(stdout, event_tx, reader_alive))
+            .map_err(|error| {
+                PicoError::Audio(format!("Could not start wake event reader: {error}"))
+            })?;
+
+        match event_rx.recv_timeout(STARTUP_TIMEOUT) {
+            Ok(WorkerEvent::Ready) => Ok(Self {
+                child,
+                pcm_tx,
+                event_rx,
+                phrase,
+                alive,
+            }),
+            Ok(WorkerEvent::Error(message)) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                Err(PicoError::Audio(format!(
+                    "Local wake-word runtime failed: {message}"
+                )))
+            }
+            Ok(WorkerEvent::Match(_)) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                Err(PicoError::Audio(
+                    "Wake-word worker emitted a match before initialization.".into(),
+                ))
+            }
+            Err(error) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                Err(PicoError::Audio(format!(
+                    "Wake-word runtime did not become ready within {} seconds: {error}",
+                    STARTUP_TIMEOUT.as_secs()
+                )))
+            }
+        }
     }
 
-    /// Returns at most one match while accepting arbitrary upstream chunk boundaries.
+    /// Queues audio without blocking. A full queue drops the newest frame rather
+    /// than allowing unbounded latency to accumulate behind the neural worker.
     pub fn process(&mut self, samples: &[i16]) -> Option<WakeWordMatch> {
-        if samples.is_empty() {
+        if samples.is_empty() || !self.alive.load(Ordering::Acquire) {
             return None;
         }
-        self.pending.extend_from_slice(samples);
-
-        // Bound this queue in case an upstream producer violates its usual
-        // 10-20 ms chunk contract.
-        let max_pending = self.frame_samples.saturating_mul(8);
-        if self.pending.len() > max_pending {
-            let excess = self.pending.len() - max_pending;
-            self.pending.drain(..excess);
+        if samples.len() > MAX_PCM_SAMPLES {
+            tracing::warn!(
+                samples = samples.len(),
+                "Discarded oversized wake-word PCM frame"
+            );
+            return None;
         }
-
-        while self.pending.len() >= self.frame_samples {
-            let frame = self.pending[..self.frame_samples].to_vec();
-            self.pending.drain(..self.frame_samples);
-            if let Some(hit) = self.detector.process_samples(frame) {
-                return Some(WakeWordMatch {
-                    phrase: hit.name,
-                    score: hit.score.clamp(0.0, 1.0),
-                });
+        match self.pcm_tx.try_send(samples.to_vec()) {
+            Ok(()) | Err(TrySendError::Full(_)) => {}
+            Err(TrySendError::Disconnected(_)) => {
+                self.alive.store(false, Ordering::Release);
+                return None;
             }
         }
-        None
-    }
 
-    pub fn frame_samples(&self) -> usize {
-        self.frame_samples
+        loop {
+            match self.event_rx.try_recv() {
+                Ok(WorkerEvent::Match(_keyword)) => {
+                    return Some(WakeWordMatch {
+                        phrase: self.phrase.clone(),
+                        score: 1.0,
+                    });
+                }
+                Ok(WorkerEvent::Error(message)) => {
+                    self.alive.store(false, Ordering::Release);
+                    tracing::error!(error = %message, "Wake-word worker stopped");
+                    return None;
+                }
+                Ok(WorkerEvent::Ready) => continue,
+                Err(TryRecvError::Empty) => return None,
+                Err(TryRecvError::Disconnected) => {
+                    self.alive.store(false, Ordering::Release);
+                    return None;
+                }
+            }
+        }
     }
 
     pub fn phrase(&self) -> &str {
         &self.phrase
+    }
+
+    pub fn is_healthy(&self) -> bool {
+        self.alive.load(Ordering::Acquire)
     }
 
     pub fn model_path(config: &WakeWordConfig) -> PathBuf {
@@ -201,7 +203,171 @@ impl WakeWordSpotter {
     }
 }
 
+impl Drop for WakeWordSpotter {
+    fn drop(&mut self) {
+        self.alive.store(false, Ordering::Release);
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+fn validate_phrase(phrase: &str) -> Result<()> {
+    let value = phrase.trim();
+    if value.is_empty()
+        || value.len() > 64
+        || !value.is_ascii()
+        || !value
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphanumeric())
+        || value
+            .chars()
+            .any(|c| !(c.is_ascii_alphanumeric() || " '-".contains(c)))
+        || value.split_whitespace().count() > 5
+    {
+        return Err(PicoError::Config(
+            "The bundled wake model supports English ASCII words and phrases of up to five words."
+                .into(),
+        ));
+    }
+    Ok(())
+}
+
+fn write_pcm_frames(mut stdin: std::process::ChildStdin, rx: Receiver<Vec<i16>>) {
+    while let Ok(samples) = rx.recv() {
+        if samples.is_empty() || samples.len() > MAX_PCM_SAMPLES {
+            continue;
+        }
+        if stdin
+            .write_all(&(samples.len() as u32).to_le_bytes())
+            .is_err()
+        {
+            break;
+        }
+        let mut pcm = Vec::with_capacity(samples.len() * 2);
+        for sample in &samples {
+            pcm.extend_from_slice(&sample.to_le_bytes());
+        }
+        if stdin.write_all(&pcm).is_err() {
+            break;
+        }
+    }
+}
+
+fn read_worker_events(
+    stdout: std::process::ChildStdout,
+    tx: SyncSender<WorkerEvent>,
+    alive: Arc<AtomicBool>,
+) {
+    for line in BufReader::new(stdout).lines() {
+        let Ok(line) = line else { break };
+        let Ok(value) = serde_json::from_str::<Value>(&line) else {
+            let _ = tx.try_send(WorkerEvent::Error(
+                "Wake-word worker emitted an invalid status frame.".into(),
+            ));
+            break;
+        };
+        match value.get("type").and_then(Value::as_str) {
+            Some("ready") => {
+                if tx.send(WorkerEvent::Ready).is_err() {
+                    break;
+                }
+            }
+            Some("wake") => {
+                if tx
+                    .try_send(WorkerEvent::Match(
+                        value
+                            .get("keyword")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_string(),
+                    ))
+                    .is_err()
+                {
+                    tracing::warn!("Wake-word event queue is full; dropping duplicate event");
+                }
+            }
+            Some("error") => {
+                let message = value
+                    .get("message")
+                    .and_then(Value::as_str)
+                    .unwrap_or("Unknown wake-word worker error")
+                    .to_string();
+                let _ = tx.try_send(WorkerEvent::Error(message));
+                break;
+            }
+            _ => {}
+        }
+    }
+    alive.store(false, Ordering::Release);
+    let _ = tx.try_send(WorkerEvent::Error(
+        "Wake-word worker exited unexpectedly.".into(),
+    ));
+}
+
+fn resolve_python() -> PathBuf {
+    if let Some(value) = std::env::var_os("PICO_WAKEWORD_PYTHON") {
+        return PathBuf::from(value);
+    }
+    let runtime = std::env::current_exe()
+        .ok()
+        .and_then(|path| path.parent().map(Path::to_path_buf));
+    if let Some(root) = runtime {
+        #[cfg(windows)]
+        let candidate = root.join(".runtime").join("Scripts").join("python.exe");
+        #[cfg(not(windows))]
+        let candidate = root.join(".runtime").join("bin").join("python");
+        if candidate.is_file() {
+            return candidate;
+        }
+    }
+    if cfg!(windows) {
+        PathBuf::from("python")
+    } else {
+        PathBuf::from("python3")
+    }
+}
+
+fn resolve_worker_script() -> Result<PathBuf> {
+    let mut candidates = Vec::new();
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(parent) = exe.parent() {
+            candidates.push(parent.join("pico-wakeword.py"));
+        }
+    }
+    if let Ok(current) = std::env::current_dir() {
+        candidates.push(current.join("scripts").join("wakeword_service.py"));
+    }
+    candidates
+        .push(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../scripts/wakeword_service.py"));
+    candidates
+        .into_iter()
+        .find(|path| path.is_file())
+        .ok_or_else(|| {
+            PicoError::NotFound(
+                "pico-wakeword.py is missing. Reinstall Pico or run from a complete source checkout."
+                    .into(),
+            )
+        })
+}
+
 fn resolve_model_path(path: &Path) -> PathBuf {
+    // Migrate legacy config paths such as data/wakeword/pico.rpw without touching
+    // the user's old personal-reference file.
+    if path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("rpw"))
+    {
+        let parent = path.parent().unwrap_or_else(|| Path::new("data/wakeword"));
+        let model_dir = parent.join("sherpa-kws");
+        return if model_dir.is_absolute() {
+            model_dir
+        } else {
+            std::env::current_dir()
+                .unwrap_or_else(|_| PathBuf::from("."))
+                .join(model_dir)
+        };
+    }
     if path.is_absolute() {
         path.to_path_buf()
     } else {
@@ -250,17 +416,20 @@ mod tests {
     }
 
     #[test]
-    fn enrollment_requires_multiple_recordings() {
-        let config = WakeWordConfig::default();
-        let result = WakeWordSpotter::enroll_from_wav_samples(&config, &[]);
-        assert!(result.is_err());
+    fn model_path_migrates_legacy_reference_without_overwriting_it() {
+        let legacy = PathBuf::from("data/wakeword/pico.rpw");
+        let path = resolve_model_path(&legacy);
+        assert!(path.is_absolute());
+        assert!(path.ends_with("data/wakeword/sherpa-kws"));
     }
 
     #[test]
-    fn model_path_is_resolved_consistently() {
-        let config = WakeWordConfig::default();
-        let path = WakeWordSpotter::model_path(&config);
-        assert!(path.is_absolute());
-        assert!(path.ends_with("data/wakeword/pico.rpw"));
+    fn worker_phrase_is_limited_to_english() {
+        assert!(validate_phrase("Pico").is_ok());
+        assert!(validate_phrase("Hey Pico").is_ok());
+        assert!(validate_phrase("हेलो Pico").is_err());
+        assert!(validate_phrase("Pico/../../bad").is_err());
+        assert!(validate_phrase("").is_err());
+        assert!(validate_phrase("One two three four five six").is_err());
     }
 }

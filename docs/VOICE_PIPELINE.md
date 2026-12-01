@@ -36,25 +36,22 @@ Pico's voice pipeline is built to avoid sample-rate distortions ("chipmunk playb
 - `SpeechNormalizer` removes utterance-initial hesitation fillers (`like um`, `uh`, `er`, `err`, `ah`, `hmm`), hyphenated stutters (`c-can`), and consecutive duplicates while preserving mid-sentence words (`looks like notepad`), math expressions (`3.14 * 2 + 5`), IPs (`8.8.8.8`), and Unix paths (`/etc/hosts`).
 
 
-## 5. Local wake phrase and activation
+## 5. Local neural wake phrase and activation
 
-The optional wake-word path consumes the same 16 kHz mono stream as the existing VAD and voice pipeline. It does not open a second microphone. The detector keeps a bounded streaming frame buffer and performs local reference matching; the heavier STT backend receives audio only while the post-wake activation window is open.
+The wake-word path consumes the same normalized 16 kHz mono microphone stream as VAD. It never opens a second capture device. A supervised local Sherpa-ONNX worker runs a streaming Zipformer keyword spotter over bounded PCM frames; STT receives speech only after a keyword match opens the activation window.
 
-The wake detector uses a local, personal MFCC/DTW reference built from 3-8 WAV examples. No voice samples or wake phrase audio are sent to an online service. The reference is loaded once when `VoicePipeline` starts. If the reference is missing or invalid, the detector reports `WakeWordStatus { ready: false }` and wake-gated speech remains withheld from STT rather than silently falling back to always-on transcription.
+The previous per-user MFCC/DTW reference detector has been replaced. No enrollment samples or personal voice model are required. The bundled GigaSpeech KWS model supports custom English keywords; the configured phrase is tokenized locally against the model vocabulary. The model uses quantized INT8 CPU inference and is downloaded over HTTPS on first use. Microphone samples are never transmitted.
 
-A positive match publishes `PicoEvent::WakeWordDetected` with a monotonically increasing sequence number, match score and expiry timestamp. The authenticated IPC snapshot exposes the sequence and deadline to the desktop companion. The companion responds with its selected activation treatment and restores its previous position, size and visibility when the activation window expires.
+The Rust daemon and native inference runtime are isolated by a framed stdin/stdout protocol. The child worker has bounded PCM and event queues, strict archive path/type/size checks, a startup timeout, and fail-closed behaviour. If the model, Python runtime or worker is unavailable, wake-gated speech remains withheld from STT rather than silently switching to always-on transcription. The daemon can continue running without the wake worker.
 
-### Reference enrollment and calibration
+A positive keyword match publishes PicoEvent::WakeWordDetected with a monotonically increasing sequence number and expiry timestamp. The compatibility score field is a binary event marker, not a confidence percentage. The authenticated IPC snapshot exposes wake readiness and activation state to the companion.
 
-Run `pico-cli wakeword enroll` with 3-8 recordings of only the configured phrase. Enrollment validates file type/size, builds a reference, stores it locally and reopens it through the runtime detector before reporting success. See [Local Wake Phrase](WAKE_WORD.md) for the full procedure and the Windows/Linux commands.
+### Model and language scope
 
-The current default thresholds are initial calibration values only. They are not a measured false-accept/false-reject result. A real evaluation still needs a labelled set containing positive wake phrases and negative speech/noise recorded on each supported microphone type.
+The default model is the 3.3M-parameter Sherpa-ONNX Zipformer GigaSpeech keyword spotter. It supports English. Non-English wake phrases must not be advertised as supported by this model. The default keyword threshold is an engine control, not a calibrated probability or measured room-specific accuracy. Raising it reduces false activations at the cost of additional misses; lowering it trades in the opposite direction.
 
-### Desktop activation treatments
+No universal or 100% wake accuracy is claimed. A production accuracy report requires a labelled positive/negative acoustic test suite on the actual microphone and environment, reporting false accepts per hour, false rejects per wake attempt, and activation latency. No personal recording is required for ordinary operation.
 
-The persisted desktop setting selects one of two modes:
+### Desktop voice surface
 
-- **Nudge**: compact top-centred listening panel.
-- **Halo**: circular listening animation with thin transparent edge overlays on the active display.
-
-The overlays are transparent click-through windows. They never record or inspect screen contents. The current implementation uses the active/primary display; multi-monitor-wide edge coverage remains a follow-up item.
+The Voice workspace presents the configured wake phrase, runtime readiness, detector identity, supported language, local CPU execution and the single-capture signal path. Nudge and Halo remain the desktop activation treatments. The companion does not open a second microphone or inspect screen contents.
