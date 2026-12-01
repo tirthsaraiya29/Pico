@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [string]$InstallDir = (Join-Path $env:LOCALAPPDATA "Programs\Pico"),
+    [string]$InstallDir = $(if (Test-Path -LiteralPath (Join-Path $PSScriptRoot ".pico-install-manifest") -PathType Leaf) { $PSScriptRoot } else { Join-Path $env:LOCALAPPDATA "Programs\Pico" }),
     [switch]$PurgeData
 )
 
