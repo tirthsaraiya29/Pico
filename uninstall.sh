@@ -38,7 +38,7 @@ if [[ -f "$UNIT_FILE" ]] && { grep -Fq "$MANIFEST_VALUE" "$UNIT_FILE" || grep -F
     unit_owned=true
 fi
 autostart_owned=false
-if [[ -f "$AUTOSTART_FILE" ]] && { grep -Fq "$MANIFEST_VALUE" "$AUTOSTART_FILE" || grep -Fq "Name=Pico Companion" "$AUTOSTART_FILE"; } && grep -Fq "$INSTALL_ROOT/bin/pico-assistant" "$AUTOSTART_FILE"; then
+if [[ -f "$AUTOSTART_FILE" ]] && { grep -Fq "$MANIFEST_VALUE" "$AUTOSTART_FILE" || grep -Fq "Name=Pico Companion" "$AUTOSTART_FILE"; } && { grep -Fq "$INSTALL_ROOT/bin/pico-assistant" "$AUTOSTART_FILE" || grep -Fq "$BIN_ROOT/pico" "$AUTOSTART_FILE"; }; then
     autostart_owned=true
 fi
 
