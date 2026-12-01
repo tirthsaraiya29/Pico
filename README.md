@@ -38,7 +38,7 @@ crates/
 
 - **Windows 10/11**: PowerShell, Windows Package Manager (`winget` / App Installer); the installer bootstraps Rust and Visual Studio C++ Build Tools when missing.
 - **Linux**: Debian/Ubuntu, Fedora, Arch or openSUSE with a working package manager, sudo access when native dependencies are missing, and a logged-in systemd desktop session. The installer bootstraps Rust and ALSA/build dependencies.
-- Optional: Python 3.10+ with `sherpa-onnx` / `faster-whisper` and local models under `models/` for offline neural ASR/
+- Optional: Python 3.10+ with `sherpa-onnx` / `faster-whisper` and local models under `models/` for offline neural ASR.
 
 ### Build and Run
 
