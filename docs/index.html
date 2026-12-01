@@ -716,7 +716,7 @@
     <section id="install">
       <div class="label">06 // START HERE</div>
       <h2>BUILD IT. KEEP IT YOURS.</h2>
-      <p>Pico currently installs from source. The setup stays in your user account, preserves existing configuration and starts the runtime in your signed-in desktop audio session.</p>
+      <p>Install Pico with one command. The bootstrapper installs missing Rust and native build/runtime dependencies, preserves your existing configuration and keeps the runtime in your signed-in user session. It never overwrites unrelated commands in your PATH.</p>
 
       <div class="b-grid">
         <div class="b-card">
@@ -917,6 +917,32 @@ bash install.sh<br><br>
           contact_github: document.getElementById('contact_github').value,
           contact_github_public: document.getElementById('contact_github_public').checked
         };
+
+        if (location.hostname === 'tirthsaraiya29.github.io') {
+          statusEl.className = 'form-status status-err';
+          statusEl.replaceChildren();
+          const link = document.createElement('a');
+          link.target = '_blank';
+          link.rel = 'noopener noreferrer';
+          if (category === 'security') {
+            statusEl.append(document.createTextNode('GitHub Pages is static. Do not submit vulnerability details as a public issue. Use GitHub private security reporting: '));
+            link.href = 'https://github.com/tirthsaraiya29/Pico/security';
+            link.textContent = 'Open GitHub Security';
+          } else {
+            const issueUrl = new URL('https://github.com/tirthsaraiya29/Pico/issues/new');
+            const title = String(fields.component || fields.title || category).slice(0, 100);
+            const body = Object.entries(fields)
+              .map(([name, value]) => '### ' + name + '\\n' + String(value))
+              .join('\\n\\n');
+            issueUrl.searchParams.set('title', '[Pico ' + category + '] ' + title);
+            issueUrl.searchParams.set('body', body);
+            statusEl.append(document.createTextNode('GitHub Pages is static. Your report fields are prefilled below; contact details are intentionally not copied to a public issue: '));
+            link.href = issueUrl.toString();
+            link.textContent = 'Continue to GitHub Issues';
+          }
+          statusEl.append(link);
+          return;
+        }
 
         try {
           const resp = await fetch('/api/submit', {
