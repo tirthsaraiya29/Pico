@@ -900,4 +900,3 @@ mod voice_confirmation_session_tests {
         assert!(queue.is_empty());
     }
 }
-
