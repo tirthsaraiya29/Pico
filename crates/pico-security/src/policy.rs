@@ -120,29 +120,10 @@ impl ChannelConfirmationManager {
         }
     }
 
-    /// Delivers a single-use confirmation response for a request ID (enforces expiration).
+    /// Delivers a response for an unscoped confirmation only. Session-scoped requests must
+    /// use respond_for_session so a stale or cross-session UI action cannot approve them.
     pub async fn respond(&self, request_id: &str, approved: bool) -> Result<()> {
-        let entry = {
-            let mut map = self.pending.lock().await;
-            map.remove(request_id)
-        };
-        let Some(entry) = entry else {
-            return Err(PicoError::NotFound(format!(
-                "No pending confirmation request found for ID '{}'",
-                request_id
-            )));
-        };
-
-        if Instant::now() >= entry.expires_at {
-            let _ = entry.sender.send(false);
-            return Err(PicoError::PermissionDenied {
-                action: entry.tool_name,
-                reason: "Confirmation token expired".to_string(),
-            });
-        }
-
-        let _ = entry.sender.send(approved);
-        Ok(())
+        self.respond_for_session(request_id, None, approved).await
     }
 
     /// Consumes an approval only when the caller supplies the exact session that created it.
@@ -472,11 +453,33 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn session_scoped_response_rejects_other_sessions_without_consuming() {
+        let mgr = Arc::new(ChannelConfirmationManager::new(Duration::from_secs(2)));
+        let mgr_waiter = mgr.clone();
+        let request = tokio::spawn(async move {
+            mgr_waiter.request_confirmation_for_session(
+                Some("session-a"), "session-request", "write_file",
+                &serde_json::json!({"path":"safe.txt"})
+            ).await
+        });
+
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        assert!(mgr.respond("session-request", true).await.is_err());
+        assert!(mgr.respond_for_session("session-request", Some("session-b"), true).await.is_err());
+        assert_eq!(mgr.pending_count().await, 1);
+
+        mgr.respond_for_session("session-request", Some("session-a"), true)
+            .await.expect("matching session should approve");
+        assert!(request.await.unwrap().unwrap());
+        assert!(mgr.respond_for_session("session-request", Some("session-a"), true).await.is_err());
+    }
+
+    #[tokio::test]
     async fn test_confirmation_replay_and_context_mismatch_blocked() {
         let mut mgr = ChannelConfirmationManager::new(Duration::from_secs(2));
         let captured = Arc::new(Mutex::new(Vec::<String>::new()));
         let captured_clone = captured.clone();
-        mgr.set_prompt_callback(Arc::new(move |id, _, _| {
+        mgr.set_prompt_callback(Arc::new(move |_, id, _, _| {
             let list = captured_clone.clone();
             let id_s = id.to_string();
             tokio::spawn(async move {
