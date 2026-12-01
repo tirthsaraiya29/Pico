@@ -2569,12 +2569,10 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "chrono",
- "half",
  "hound",
  "pico-audio",
  "pico-core",
  "regex",
- "rustpotter",
  "serde",
  "serde_json",
  "tokio",
