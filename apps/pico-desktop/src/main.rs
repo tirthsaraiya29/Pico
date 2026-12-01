@@ -1715,7 +1715,7 @@ impl CompanionApp {
                 );
                 cv.draw_text_clipped(
                     fonts,
-                    "Shortcut: Alt+Space toggle   Ctrl+1..6 tabs   Drop files anywhere in Stash",
+                    "Alt+Space toggles the companion   ·   Drop files into Stash",
                     22,
                     466,
                     log_w - 44,
