@@ -53,7 +53,7 @@ impl WakeWordSpotter {
         let phrase = config.phrase.split_whitespace().collect::<Vec<_>>().join(" ");
         let model_path = resolve_model_path(&config.model_path);
         let script_path = resolve_worker_script()?;
-        let python = resolve_python()?;
+        let python = resolve_python();
 
         let mut command = Command::new(&python);
         command
