@@ -6,6 +6,7 @@ pub mod display_tools;
 pub mod filesystem_tools;
 pub mod network_tools;
 pub mod power_tools;
+pub(crate) mod process_output;
 pub mod registry;
 pub mod system_tools;
 pub mod utility_tools;
