@@ -8,7 +8,7 @@ use tokio::sync::{oneshot, Mutex};
 use tracing::warn;
 
 pub type ConfirmationCallback = Arc<dyn Fn(&str, &serde_json::Value) -> Result<bool> + Send + Sync>;
-pub type PromptCallback = Arc<dyn Fn(&str, &str, &serde_json::Value) + Send + Sync>;
+pub type PromptCallback = Arc<dyn Fn(Option<&str>, &str, &str, &serde_json::Value) + Send + Sync>;
 
 /// Asynchronous request-scoped confirmation provider interface.
 #[async_trait]
@@ -19,6 +19,18 @@ pub trait ConfirmationProvider: Send + Sync {
         tool_name: &str,
         arguments: &serde_json::Value,
     ) -> Result<bool>;
+
+    /// Session-aware extension. Existing providers remain source-compatible; providers that
+    /// manage approvals across sessions should override this and bind the session identifier.
+    async fn request_confirmation_for_session(
+        &self,
+        _session_id: Option<&str>,
+        request_id: &str,
+        tool_name: &str,
+        arguments: &serde_json::Value,
+    ) -> Result<bool> {
+        self.request_confirmation(request_id, tool_name, arguments).await
+    }
 }
 
 #[derive(Debug)]
@@ -89,7 +101,7 @@ impl ChannelConfirmationManager {
         }
 
         if let Some(ref cb) = self.prompt_callback {
-            (cb)(request_id, tool_name, arguments);
+            (cb)(session_id, request_id, tool_name, arguments);
         }
 
         match tokio::time::timeout(self.timeout, rx).await {
@@ -130,6 +142,39 @@ impl ChannelConfirmationManager {
         }
 
         let _ = entry.sender.send(approved);
+        Ok(())
+    }
+
+    /// Consumes an approval only when the caller supplies the exact session that created it.
+    /// A mismatch leaves the pending request intact so the rightful session can still respond.
+    pub async fn respond_for_session(
+        &self,
+        request_id: &str,
+        session_id: Option<&str>,
+        approved: bool,
+    ) -> Result<()> {
+        let mut map = self.pending.lock().await;
+        let Some(entry) = map.get(request_id) else {
+            return Err(PicoError::NotFound(format!(
+                "No pending confirmation request found for ID '{}'", request_id
+            )));
+        };
+        if Instant::now() >= entry.expires_at {
+            let stale = map.remove(request_id).unwrap();
+            let _ = stale.sender.send(false);
+            return Err(PicoError::PermissionDenied {
+                action: stale.tool_name,
+                reason: "Confirmation request expired".into(),
+            });
+        }
+        if entry.session_id.as_deref() != session_id {
+            return Err(PicoError::Security(format!(
+                "Confirmation session mismatch for request '{}'", request_id
+            )));
+        }
+        let consumed = map.remove(request_id).unwrap();
+        drop(map);
+        let _ = consumed.sender.send(approved);
         Ok(())
     }
 
@@ -199,8 +244,19 @@ impl ConfirmationProvider for ChannelConfirmationManager {
         tool_name: &str,
         arguments: &serde_json::Value,
     ) -> Result<bool> {
-        self.request_confirmation_for_session(None, request_id, tool_name, arguments)
-            .await
+        self.request_confirmation_for_session(None, request_id, tool_name, arguments).await
+    }
+
+    async fn request_confirmation_for_session(
+        &self,
+        session_id: Option<&str>,
+        request_id: &str,
+        tool_name: &str,
+        arguments: &serde_json::Value,
+    ) -> Result<bool> {
+        ChannelConfirmationManager::request_confirmation_for_session(
+            self, session_id, request_id, tool_name, arguments
+        ).await
     }
 }
 
@@ -233,18 +289,27 @@ impl SecurityPolicy {
         self.confirmation_provider = Some(provider);
     }
 
-    /// Checks if a tool can be executed given its tier and arguments.
+    /// Backwards-compatible permission check without a conversation session.
     pub async fn verify_permission(
         &self,
         tool_name: &str,
         tier: PermissionTier,
         arguments: &serde_json::Value,
     ) -> Result<()> {
+        self.verify_permission_for_session(None, tool_name, tier, arguments).await
+    }
+
+    /// Checks permission while preserving the session that initiated the tool action.
+    pub async fn verify_permission_for_session(
+        &self,
+        session_id: Option<&str>,
+        tool_name: &str,
+        tier: PermissionTier,
+        arguments: &serde_json::Value,
+    ) -> Result<()> {
         match tier {
-            // Restricted operations can NEVER bypass explicit confirmation even in permissive mode.
             PermissionTier::Restricted => {
-                self.verify_with_confirmation(tool_name, arguments, true)
-                    .await
+                self.verify_with_confirmation(session_id, tool_name, arguments, true).await
             }
             PermissionTier::ConfirmationRequired => {
                 if self.confirmation_provider.is_some()
@@ -252,8 +317,7 @@ impl SecurityPolicy {
                     || self.strict_mode
                     || (tool_name == "execute_shell_command" && self.require_confirmation_for_shell)
                 {
-                    self.verify_with_confirmation(tool_name, arguments, false)
-                        .await
+                    self.verify_with_confirmation(session_id, tool_name, arguments, false).await
                 } else {
                     Ok(())
                 }
@@ -264,6 +328,7 @@ impl SecurityPolicy {
 
     async fn verify_with_confirmation(
         &self,
+        session_id: Option<&str>,
         tool_name: &str,
         arguments: &serde_json::Value,
         is_restricted: bool,
@@ -271,7 +336,7 @@ impl SecurityPolicy {
         let request_id = uuid::Uuid::new_v4().to_string();
         if let Some(ref provider) = self.confirmation_provider {
             let approved = provider
-                .request_confirmation(&request_id, tool_name, arguments)
+                .request_confirmation_for_session(session_id, &request_id, tool_name, arguments)
                 .await?;
             if approved {
                 Ok(())
