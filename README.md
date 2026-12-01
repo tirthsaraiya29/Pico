@@ -62,7 +62,7 @@ On Windows, double-click `Run-Pico.bat` or run the installer directly from Power
 .\install.ps1
 ```
 
-Both paths automatically bootstrap missing Rust/MSVC prerequisites, build the release binaries, and register Pico for the current user. Linux uses `chmod +x install.sh && ./install.sh`. The Linux installer installs a dedicated launcher at `~/.local/lib/pico/bin/pico-assistant` and deliberately leaves existing `~/.local/bin/pico`, `pico-cli`, and `pico-desktop` commands untouched. See the [installation guide](docs/INSTALLATION.md) for collision handling, custom paths, upgrades and safe uninstall.
+Both paths automatically bootstrap missing Rust/MSVC prerequisites, build the release binaries, and register Pico for the current user. Linux uses `bash install.sh`. The Linux installer installs a dedicated launcher at `~/.local/lib/pico/bin/pico-assistant` and deliberately leaves existing `~/.local/bin/pico`, `pico-cli`, and `pico-desktop` commands untouched. See the [installation guide](docs/INSTALLATION.md) for collision handling, custom paths, upgrades and safe uninstall.
 
 ### CLI Commands
 
