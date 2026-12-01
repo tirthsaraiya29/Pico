@@ -578,11 +578,13 @@ async fn run_voice_loop(
     } else {
         None
     };
+    let voice_confirmation_enabled = _capture.is_some();
 
     // Subscribe to runtime events to print diagnostic progress & mirror confirmations to IPC snapshot
     let mut event_rx = runtime.subscribe_events();
     let ipc_shared = ipc_handle.as_ref().map(|h| Arc::clone(h.shared_state()));
     let pending_event_queue = pending_confirm.clone();
+    let has_ipc_confirmation_ui = ipc_shared.is_some();
     tokio::spawn(async move {
         while let Ok(event) = event_rx.recv().await {
             match event {
@@ -704,20 +706,46 @@ async fn run_voice_loop(
                             arguments_preview: arguments.to_string(),
                         });
                     }
-                    if let Some(session_id) = session_id {
-                        pending_event_queue.lock().await.push_back((
-                            call_id,
-                            session_id.to_string(),
-                            tool.clone(),
-                            tokio::time::Instant::now(),
-                        ));
+                    if voice_confirmation_enabled {
+                        if let Some(session_id) = session_id {
+                            let mut queue = pending_event_queue.lock().await;
+                            queue.retain(|(_, _, _, created_at)| {
+                                created_at.elapsed() < std::time::Duration::from_secs(15)
+                            });
+                            if queue.len() < 64 {
+                                queue.push_back((
+                                    call_id,
+                                    session_id.to_string(),
+                                    tool.clone(),
+                                    tokio::time::Instant::now(),
+                                ));
+                            } else {
+                                println!("{} Voice confirmation queue is full; use the companion UI.", "[WARN]".yellow());
+                            }
+                        }
                     }
-                    println!(
-                        "\n{} Dangerous operation: {}\nReason: {}\nPlease confirm verbally: say 'confirm' to proceed, or 'cancel' to abort.",
-                        "[CONFIRMATION REQUIRED]".magenta().bold(),
-                        tool.bold(),
-                        reason
-                    );
+                    if voice_confirmation_enabled {
+                        println!(
+                            "\n{} Dangerous operation: {}\nReason: {}\nSay 'confirm' to proceed, or 'cancel' to abort.",
+                            "[CONFIRMATION REQUIRED]".magenta().bold(),
+                            tool.bold(),
+                            reason
+                        );
+                    } else if has_ipc_confirmation_ui {
+                        println!(
+                            "\n{} Dangerous operation: {}\nReason: {}\nApprove or decline this request in the companion UI.",
+                            "[CONFIRMATION REQUIRED]".magenta().bold(),
+                            tool.bold(),
+                            reason
+                        );
+                    } else {
+                        println!(
+                            "\n{} Dangerous operation: {}\nReason: {}\nNo confirmation interface is available; the action will time out and be denied.",
+                            "[CONFIRMATION REQUIRED]".magenta().bold(),
+                            tool.bold(),
+                            reason
+                        );
+                    }
                 }
                 _ => {}
             }
@@ -749,7 +777,7 @@ async fn run_voice_loop(
                 take_pending_confirmation_for_session(&mut lock, &active_session_id)
             };
 
-            if let Some((req_id, session_id, tool_name, created_at)) = pending_tx {
+            if let Some((req_id, session_id, tool_name, _created_at)) = pending_tx {
                 match pico_security::VoiceAuthorizer::evaluate_utterance(clean_speech, &tool_name) {
                     pico_security::VoiceAuthDecision::Approved => {
                         match rt.respond_confirmation(&req_id, &session_id, true).await {
@@ -805,7 +833,7 @@ async fn run_voice_loop(
                         );
                         let _ = rt.voice().speak(&prompt).await;
                         let mut lock = pending_clone.lock().await;
-                        lock.push_front((req_id, session_id, tool_name, created_at));
+                        lock.push_front((req_id, session_id, tool_name, tokio::time::Instant::now()));
                         continue;
                     }
                 }
