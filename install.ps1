@@ -4,13 +4,62 @@ param(
 )
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
+
 if ($env:OS -ne "Windows_NT") { throw "This installer supports Windows only." }
 $repoRoot = $PSScriptRoot
 if (-not (Test-Path -LiteralPath (Join-Path $repoRoot "Cargo.toml") -PathType Leaf)) { throw "Run this installer from the Pico source checkout." }
-if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) { throw "Rust/Cargo is required. Install the stable Rust toolchain first: https://rustup.rs/" }
-if (-not (Get-Command rustc -ErrorAction SilentlyContinue)) { throw "rustc was not found on PATH. Restart the terminal after installing Rust." }
-$rustVersionText = (& rustc --version).Split()[1]
+
+function Refresh-UserPath {
+    $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
+    $machinePath = [Environment]::GetEnvironmentVariable("Path", "Machine")
+    $env:Path = @($machinePath, $userPath, (Join-Path $env:USERPROFILE ".cargo\bin")) -join ";"
+}
+function Invoke-WingetInstall([string]$Id, [string[]]$ExtraArgs = @()) {
+    if (-not (Get-Command winget.exe -ErrorAction SilentlyContinue)) {
+        throw "Windows Package Manager (winget) is required to bootstrap dependencies. Install/update 'App Installer' from Microsoft Store, then rerun this installer."
+    }
+    Write-Host "Installing prerequisite: $Id" -ForegroundColor Cyan
+    & winget.exe install --id $Id --exact --silent --accept-package-agreements --accept-source-agreements @ExtraArgs
+    if ($LASTEXITCODE -ne 0) { throw "winget failed to install $Id (exit code $LASTEXITCODE)." }
+}
+function Test-MsvcBuildTools {
+    $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
+    if (-not (Test-Path -LiteralPath $vswhere)) { return $false }
+    $installation = & $vswhere -latest -products "*" -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+    return [bool]($installation -and $installation.Trim())
+}
+
+# Install Rust automatically when it is absent. The rustup package is installed
+# per-user; Visual Studio's native C++ workload is installed by Microsoft's
+# supported Build Tools bootstrapper and may request Windows elevation.
+if (-not (Get-Command rustup.exe -ErrorAction SilentlyContinue) -and -not (Test-Path (Join-Path $env:USERPROFILE ".cargo\bin\rustup.exe"))) {
+    Invoke-WingetInstall "Rustlang.Rustup"
+    Refresh-UserPath
+}
+if (-not (Test-MsvcBuildTools)) {
+    Invoke-WingetInstall "Microsoft.VisualStudio.2022.BuildTools" @("--override", "--wait --quiet --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended")
+    Refresh-UserPath
+    if (-not (Test-MsvcBuildTools)) {
+        throw "Visual Studio C++ Build Tools installation could not be verified. Reboot if the installer requested it, then rerun install.ps1."
+    }
+}
+
+Refresh-UserPath
+$rustup = Join-Path $env:USERPROFILE ".cargo\bin\rustup.exe"
+if (Test-Path -LiteralPath $rustup) { $env:Path = (Join-Path $env:USERPROFILE ".cargo\bin") + ";" + $env:Path }
+if (-not (Get-Command rustup.exe -ErrorAction SilentlyContinue)) { throw "rustup is still unavailable after installation. Open a new PowerShell window and rerun install.ps1." }
+& rustup.exe toolchain install stable --profile minimal --component rustfmt --component clippy
+if ($LASTEXITCODE -ne 0) { throw "rustup could not install the stable toolchain (exit code $LASTEXITCODE)." }
+& rustup.exe default stable
+if ($LASTEXITCODE -ne 0) { throw "rustup could not select the stable toolchain." }
+& rustup.exe component add rustfmt clippy --toolchain stable
+if ($LASTEXITCODE -ne 0) { throw "rustup could not install rustfmt and clippy." }
+Refresh-UserPath
+if (-not (Get-Command cargo.exe -ErrorAction SilentlyContinue)) { throw "Cargo is unavailable after installing Rust. Restart PowerShell and rerun the installer." }
+
+$rustVersionText = (& rustc.exe --version).Split()[1]
 if ([version]$rustVersionText -lt [version]"1.88.0") { throw "Pico requires Rust 1.88 or newer. Found $rustVersionText." }
+
 $stage = Join-Path $env:TEMP ("pico-install-" + [guid]::NewGuid().ToString("N"))
 $backup = Join-Path $stage "backup"
 $binNames = @("pico-cli.exe", "pico-desktop.exe")
@@ -18,12 +67,13 @@ $installed = @()
 try {
     New-Item -ItemType Directory -Path $stage -Force | Out-Null
     New-Item -ItemType Directory -Path $backup -Force | Out-Null
-    Write-Host "Building Pico (locked release dependencies)..."
+    Write-Host "Building Pico with locked release dependencies..." -ForegroundColor Cyan
     Push-Location $repoRoot
     try {
-        & cargo build --locked --release --manifest-path (Join-Path $repoRoot "Cargo.toml") -p pico-cli -p pico-desktop
+        & cargo.exe build --locked --release --manifest-path (Join-Path $repoRoot "Cargo.toml") -p pico-cli -p pico-desktop
         if ($LASTEXITCODE -ne 0) { throw "Cargo build failed with exit code $LASTEXITCODE." }
     } finally { Pop-Location }
+
     foreach ($name in $binNames) {
         $source = Join-Path $repoRoot ("target\release\" + $name)
         if (-not (Test-Path -LiteralPath $source -PathType Leaf)) { throw "Build did not produce required executable: $source" }
@@ -36,6 +86,7 @@ try {
     New-Item -ItemType Directory -Path $configDir -Force | Out-Null
     $installedConfig = Join-Path $configDir "pico.toml"
     if (-not (Test-Path -LiteralPath $installedConfig -PathType Leaf)) { Copy-Item -LiteralPath $configSource -Destination $installedConfig }
+
     foreach ($name in $binNames) {
         $target = Join-Path $InstallDir $name
         if (Test-Path -LiteralPath $target -PathType Leaf) { Copy-Item -LiteralPath $target -Destination (Join-Path $backup $name) }
@@ -54,11 +105,12 @@ try {
         }
         throw
     }
+
     $launcher = @'
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
 $config = Join-Path $PSScriptRoot "configs\pico.toml"
-$daemon = Start-Process -FilePath (Join-Path $PSScriptRoot "pico-cli.exe") -ArgumentList @("--config", ('"{0}"' -f $config), "daemon") -WorkingDirectory $PSScriptRoot -WindowStyle Hidden -PassThru
+$daemon = Start-Process -FilePath (Join-Path $PSScriptRoot "pico-cli.exe") -ArgumentList @("--config", $config, "daemon") -WorkingDirectory $PSScriptRoot -WindowStyle Hidden -PassThru
 try {
     Start-Sleep -Milliseconds 1200
     if ($daemon.HasExited) { throw "Pico daemon exited during startup. Run pico-cli.exe doctor for diagnostics." }
@@ -73,8 +125,6 @@ try {
     $cmd = @("@echo off", "setlocal", 'powershell.exe -NoLogo -NoProfile -File "%~dp0Pico.ps1"') -join [Environment]::NewLine
     Set-Content -LiteralPath (Join-Path $InstallDir "Pico.cmd") -Value $cmd -Encoding ASCII
 
-    # Start in the interactive user's logon session so microphone permissions
-    # and the desktop audio stack are available. Never install a SYSTEM service.
     $taskName = "Pico Assistant (User)"
     $userId = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
     $taskAction = New-ScheduledTaskAction -Execute "powershell.exe" -Argument ('-NoLogo -NoProfile -WindowStyle Hidden -ExecutionPolicy RemoteSigned -File "' + $launcherPath + '"')
@@ -82,11 +132,8 @@ try {
     $taskPrincipal = New-ScheduledTaskPrincipal -UserId $userId -LogonType Interactive -RunLevel Limited
     $taskSettings = New-ScheduledTaskSettingsSet -StartWhenAvailable -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Seconds 0) -RestartCount 3 -RestartInterval (New-TimeSpan -Seconds 10) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
     Register-ScheduledTask -TaskName $taskName -Action $taskAction -Trigger $taskTrigger -Principal $taskPrincipal -Settings $taskSettings -Description "Starts the Pico assistant in the signed-in user session." -Force | Out-Null
-    try {
-        Start-ScheduledTask -TaskName $taskName
-    } catch {
-        Write-Warning "Pico is installed for automatic startup, but could not be started immediately: $_"
-    }
+    try { Start-ScheduledTask -TaskName $taskName }
+    catch { Write-Warning "Pico is installed for automatic startup, but could not be started immediately: $_" }
 
     $uninstaller = Join-Path $repoRoot "uninstall.ps1"
     if (Test-Path -LiteralPath $uninstaller -PathType Leaf) {
@@ -94,10 +141,11 @@ try {
     }
     Write-Host ""
     Write-Host "Pico installed to: $InstallDir" -ForegroundColor Green
+    Write-Host "Rust toolchain: $(& rustc.exe --version)"
     Write-Host "Launch with: $(Join-Path $InstallDir 'Pico.cmd')"
     Write-Host "Your existing configuration was preserved."
-    Write-Host "Pico will start automatically when this user signs in (no administrator service)."
-    Write-Host "For security, file access remains restricted to configured allowed_directories."
+    Write-Host "Pico starts automatically when this user signs in (no SYSTEM service)."
+    Write-Host "File access remains restricted to configured allowed_directories."
 } finally {
     if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue }
 }
