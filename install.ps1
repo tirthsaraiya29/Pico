@@ -160,8 +160,12 @@ exit /b %errorlevel%
     $runtimePython = Join-Path $runtimeTarget "Scripts\python.exe"
     $runtimeStaged = $false
     if (Test-Path -LiteralPath $runtimeTarget) {
-        if (-not (Test-Path -LiteralPath $runtimePython -PathType Leaf)) {
-            throw "Existing .runtime is not a Pico Python environment; it was left untouched: $runtimeTarget"
+        $runtimeMarker = Join-Path $runtimeTarget ".pico-runtime-manifest"
+        if (-not (Test-Path -LiteralPath $runtimePython -PathType Leaf) -or -not (Test-Path -LiteralPath $runtimeMarker -PathType Leaf)) {
+            throw "Existing .runtime is not a verified Pico Python environment; it was left untouched: $runtimeTarget"
+        }
+        if ((Get-Content -LiteralPath $runtimeMarker -Raw).Trim() -ne "pico-wake-runtime-v1") {
+            throw "Existing .runtime has an unrecognized ownership marker; it was left untouched: $runtimeTarget"
         }
         & $runtimePython -c "import importlib.metadata as m, numpy, sherpa_onnx; assert m.version('sherpa-onnx') == '2.0.3' and m.version('sentencepiece') == '0.2.0'"
         if ($LASTEXITCODE -ne 0) { throw "Existing wake runtime is incomplete or incompatible; it was left untouched: $runtimeTarget" }
@@ -172,6 +176,7 @@ exit /b %errorlevel%
         $stagedPython = Join-Path $stagedRuntime "Scripts\python.exe"
         & $stagedPython -m pip install --no-input --disable-pip-version-check -r $wakeRequirements
         if ($LASTEXITCODE -ne 0) { throw "Could not install the pinned offline wake-word runtime." }
+        Set-Content -LiteralPath (Join-Path $stagedRuntime ".pico-runtime-manifest") -Value "pico-wake-runtime-v1" -NoNewline -Encoding ASCII
         & $stagedPython $wakeWorkerSource --self-test --model-dir (Join-Path $InstallDir "data\wakeword\sherpa-kws") --phrase "Pico"
         if ($LASTEXITCODE -ne 0) { throw "Neural wake-word runtime validation failed." }
         $runtimeStaged = $true
