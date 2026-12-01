@@ -14,7 +14,7 @@ UNIT_FILE="$UNIT_DIR/pico-assistant.service"
 AUTOSTART_FILE="$AUTOSTART_DIR/pico.desktop"
 PATH_LAUNCHER="$BIN_ROOT/pico-assistant"
 MANIFEST=".pico-install-manifest"
-VERSION="pico-installer-v2"
+VERSION="pico-installer-v1"
 stage=""
 rust_tmp=""
 transaction_started=false
@@ -205,7 +205,7 @@ cat > "$stage/pico-assistant" <<EOF
 #!/usr/bin/env bash
 # $VERSION
 set -Eeuo pipefail
-exec "$INSTALL_ROOT/pico-desktop" "$@"
+exec "$INSTALL_ROOT/pico-desktop" "\$@"
 EOF
 cat > "$stage/pico.desktop" <<EOF
 [Desktop Entry]
