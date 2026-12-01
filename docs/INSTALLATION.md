@@ -29,7 +29,7 @@ To choose another install directory:
 From a logged-in desktop session:
 
 ```bash
-chmod +x install.sh && ./install.sh
+bash install.sh
 ```
 
 The installer detects apt, dnf, pacman or zypper and installs the required C/C++ compiler, `pkg-config`, ALSA development headers, curl and CA certificates. It asks for sudo only for operating-system package installation. It bootstraps the official Rustup binary over HTTPS, installs stable Rust with `rustfmt` and `clippy`, and builds with `cargo build --locked --release`.
