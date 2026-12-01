@@ -7,7 +7,7 @@ Instead of shipping a heavy multi-gigabyte large language model or an Electron b
 ## Key Capabilities
 
 - **Non-Generative Action Pipeline (`pico-decision`, `pico-inference`, `pico-orchestrator`)**: Classifies intents locally, retrieves relevant platform tools via BM25, ranks candidates with calibrated softmax + Platt joint executability probabilities (`95.2%` Top-1, `100.0%` Top-3 across the 21-case benchmark suite), maintains persistent session-scoped `ClarificationState`, and verifies outcomes via `ObjectiveVerifier` before reporting success.
-- **Voice & Audio Pipeline (`pico-audio`, `pico-voice`)**: Uses cache-aligned lock-free SPSC ring buffers, Lanczos-3 sinc sample-rate conversion tuned to the actual audio endpoint rate, explicit RIFF WAV container decoding, sample-counted VAD with 160ms pre-roll, local reference-based wake phrase matching (3-8 personal WAV examples), activation-window STT gating, multi-tier TTS and local ASR. Wake accuracy is not claimed until it has been measured against a labelled microphone/noise test set.
+- **Voice & Audio Pipeline (`pico-audio`, `pico-voice`)**: Uses cache-aligned lock-free SPSC ring buffers, Lanczos-3 sinc sample-rate conversion tuned to the actual audio endpoint rate, explicit RIFF WAV container decoding, sample-counted VAD with 160ms pre-roll, pretrained streaming neural keyword spotting (no personal recording or enrollment), activation-window STT gating, multi-tier TTS and local ASR. Wake accuracy is not claimed until it has been measured against a labelled microphone/noise test set.
 - **Verified Cross-Platform Tooling (`pico-tools`, `pico-platform`)**: Registers 11 core workspace/system tools plus curated, non-duplicated host-OS catalog tools across Windows and Linux using native OS APIs (WASAPI, DXVA2/WMI, Win32 Clipboard, `CreateToolhelp32Snapshot`, and parameterized PowerShell / Linux `sysfs`/`wpctl`/`pactl` execution).
 - **Zero-Trust Security Enforcement (`pico-security`, `pico-memory`)**: Enforces fail-closed `PathSandbox` boundaries (UNC, ADS, DOS device names, sensitive dotfiles/credentials, symlink chains, traversal segments), SSRF DNS pinning via `resolve_to_addrs` and private/tunnel IPv4+IPv6 blocking, context-bound single-use confirmations (`request_id`, session, tool, SHA-256 argument digest, expiry), escaped SQLite `LIKE` queries, and regex-redacted audit logs.
 - **Lightweight Desktop Companion & Local IPC (`pico-desktop`, `pico-cli daemon`)**: Separates the headless assistant runtime (`pico-cli daemon`) from the thin CPU-rendered companion window (`pico-desktop`, `winit` + `softbuffer` + `ab_glyph`). Measured on Windows 11 release builds: **41.04 MB** steady-state Working Set RSS, **11.19 MB** private commit, **0.47%** single-core (`0.03%` system-wide) idle CPU, and **2.08 MB** executable size.
@@ -21,7 +21,7 @@ apps/
 crates/
   pico-core/          Config, errors, session/clarification state, traits, and IPC wire framing
   pico-audio/         CPAL capture/playback, lock-free SPSC ring buffer, WAV decoder, Lanczos-3 DSP
-  pico-voice/         Sample-counted VAD, SpeechPreprocessor, multi-backend TTS, STT + SpeechNormalizer
+  pico-voice/         Sample-counted VAD, streaming Zipformer KWS sidecar, SpeechPreprocessor, multi-backend TTS, STT + SpeechNormalizer
   pico-inference/     FNV-1a hashed embeddings, MultiFeatureRanker, Platt calibration
   pico-decision/      Intent classification, BM25 ToolIndex, argument extraction, ClarificationState
   pico-learning/      SQLite experience store, held-out evaluator, checkpoint trainer + poisoning guard
