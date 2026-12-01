@@ -17,13 +17,13 @@ trap cleanup EXIT
 
 [[ "$(uname -s)" == "Linux" ]] || fail "This installer supports Linux only."
 [[ -f "$ROOT/Cargo.toml" ]] || fail "Run this installer from the Pico source checkout."
-command -v curl >/dev/null 2>&1 || fail "curl is required to bootstrap Rust. Install curl and rerun."
 command -v systemctl >/dev/null 2>&1 || fail "systemd is required for the per-user startup service."
 
 # Install native build prerequisites automatically. Privilege is requested only
 # for the OS package manager; Pico itself remains a per-user installation.
 need_packages=0
 command -v pkg-config >/dev/null 2>&1 || need_packages=1
+command -v curl >/dev/null 2>&1 || need_packages=1
 command -v cc >/dev/null 2>&1 || need_packages=1
 if command -v pkg-config >/dev/null 2>&1; then
     pkg-config --exists alsa || need_packages=1
