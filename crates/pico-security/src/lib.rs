@@ -26,7 +26,7 @@ mod tests {
         let prompt_captured = std::sync::Arc::new(std::sync::Mutex::new(None));
         let prompt_clone = prompt_captured.clone();
 
-        mgr.set_prompt_callback(Arc::new(move |req_id, tool, _| {
+        mgr.set_prompt_callback(Arc::new(move |_, req_id, tool, _| {
             *prompt_clone.lock().unwrap() = Some((req_id.to_string(), tool.to_string()));
         }));
 
@@ -66,7 +66,7 @@ mod tests {
         let prompt_captured = std::sync::Arc::new(std::sync::Mutex::new(None));
         let prompt_clone = prompt_captured.clone();
 
-        mgr.set_prompt_callback(Arc::new(move |req_id, _, _| {
+        mgr.set_prompt_callback(Arc::new(move |_, req_id, _, _| {
             *prompt_clone.lock().unwrap() = Some(req_id.to_string());
         }));
 
@@ -144,7 +144,7 @@ mod tests {
         let prompt_captured = std::sync::Arc::new(std::sync::Mutex::new(None));
         let prompt_clone = prompt_captured.clone();
 
-        mgr.set_prompt_callback(Arc::new(move |req_id, _tool, _| {
+        mgr.set_prompt_callback(Arc::new(move |_, req_id, _tool, _| {
             *prompt_clone.lock().unwrap() = Some(req_id.to_string());
         }));
 
