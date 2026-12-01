@@ -1,3 +1,4 @@
+# Keep Cargo formatting and dependency verification synchronized with CI.
 [workspace]
 members = [
     "crates/pico-core",
