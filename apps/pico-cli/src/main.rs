@@ -2,7 +2,6 @@ use clap::{Parser, Subcommand};
 use colored::*;
 use pico_audio::AudioDeviceManager;
 use pico_core::config::PicoConfig;
-use pico_core::error::PicoError;
 use pico_core::events::PicoEvent;
 use pico_core::traits::SpeechSynthesizer;
 use pico_orchestrator::PicoRuntime;
@@ -107,42 +106,6 @@ fn take_pending_confirmation_for_session(
         .iter()
         .position(|(_, pending_session, _, _)| pending_session == session_id)?;
     queue.remove(index)
-}
-
-#[cfg(test)]
-mod voice_confirmation_session_tests {
-    use super::*;
-
-    #[test]
-    fn spoken_confirmation_only_consumes_matching_session() {
-        let mut queue = VecDeque::new();
-        queue.push_back((
-            "request-1".to_string(),
-            "session-a".to_string(),
-            "delete_file".to_string(),
-            tokio::time::Instant::now(),
-        ));
-
-        assert!(take_pending_confirmation_for_session(&mut queue, "session-b").is_none());
-        assert_eq!(queue.len(), 1);
-        let matched = take_pending_confirmation_for_session(&mut queue, "session-a")
-            .expect("matching session should retrieve its own pending approval");
-        assert_eq!(matched.1, "session-a");
-        assert_eq!(matched.2, "delete_file");
-    }
-
-    #[test]
-    fn expired_spoken_confirmations_are_pruned() {
-        let mut queue = VecDeque::new();
-        queue.push_back((
-            "request-expired".to_string(),
-            "session-a".to_string(),
-            "delete_file".to_string(),
-            tokio::time::Instant::now() - std::time::Duration::from_secs(16),
-        ));
-        assert!(take_pending_confirmation_for_session(&mut queue, "session-a").is_none());
-        assert!(queue.is_empty());
-    }
 }
 
 #[tokio::main]
@@ -901,3 +864,40 @@ fn load_or_default_config(path: &PathBuf) -> PicoConfig {
         PicoConfig::default()
     }
 }
+
+#[cfg(test)]
+mod voice_confirmation_session_tests {
+    use super::*;
+
+    #[test]
+    fn spoken_confirmation_only_consumes_matching_session() {
+        let mut queue = VecDeque::new();
+        queue.push_back((
+            "request-1".to_string(),
+            "session-a".to_string(),
+            "delete_file".to_string(),
+            tokio::time::Instant::now(),
+        ));
+
+        assert!(take_pending_confirmation_for_session(&mut queue, "session-b").is_none());
+        assert_eq!(queue.len(), 1);
+        let matched = take_pending_confirmation_for_session(&mut queue, "session-a")
+            .expect("matching session should retrieve its own pending approval");
+        assert_eq!(matched.1, "session-a");
+        assert_eq!(matched.2, "delete_file");
+    }
+
+    #[test]
+    fn expired_spoken_confirmations_are_pruned() {
+        let mut queue = VecDeque::new();
+        queue.push_back((
+            "request-expired".to_string(),
+            "session-a".to_string(),
+            "delete_file".to_string(),
+            tokio::time::Instant::now() - std::time::Duration::from_secs(16),
+        ));
+        assert!(take_pending_confirmation_for_session(&mut queue, "session-a").is_none());
+        assert!(queue.is_empty());
+    }
+}
+
