@@ -37,19 +37,20 @@ need_packages=0
 command -v pkg-config >/dev/null 2>&1 || need_packages=1
 command -v curl >/dev/null 2>&1 || need_packages=1
 command -v cc >/dev/null 2>&1 || need_packages=1
+command -v espeak-ng >/dev/null 2>&1 || need_packages=1
 if command -v pkg-config >/dev/null 2>&1; then pkg-config --exists alsa || need_packages=1; else need_packages=1; fi
 
 if (( need_packages )); then
     if [[ $EUID -eq 0 ]]; then SUDO=(); elif command -v sudo >/dev/null 2>&1; then SUDO=(sudo); else fail "Missing native build dependencies and sudo is unavailable."; fi
     if command -v apt-get >/dev/null 2>&1; then
         "${SUDO[@]}" apt-get update
-        DEBIAN_FRONTEND=noninteractive "${SUDO[@]}" apt-get install -y --no-install-recommends build-essential pkg-config libasound2-dev curl ca-certificates
+        DEBIAN_FRONTEND=noninteractive "${SUDO[@]}" apt-get install -y --no-install-recommends build-essential pkg-config libasound2-dev espeak-ng curl ca-certificates
     elif command -v dnf >/dev/null 2>&1; then
-        "${SUDO[@]}" dnf install -y gcc gcc-c++ make pkgconf-pkg-config alsa-lib-devel curl ca-certificates
+        "${SUDO[@]}" dnf install -y gcc gcc-c++ make pkgconf-pkg-config alsa-lib-devel espeak-ng curl ca-certificates
     elif command -v pacman >/dev/null 2>&1; then
-        "${SUDO[@]}" pacman -Sy --needed --noconfirm base-devel pkgconf alsa curl ca-certificates
+        "${SUDO[@]}" pacman -Sy --needed --noconfirm base-devel pkgconf alsa espeak-ng curl ca-certificates
     elif command -v zypper >/dev/null 2>&1; then
-        "${SUDO[@]}" zypper --non-interactive install gcc gcc-c++ make pkg-config alsa-devel curl ca-certificates
+        "${SUDO[@]}" zypper --non-interactive install gcc gcc-c++ make pkg-config alsa-devel espeak-ng curl ca-certificates
     else
         fail "Unsupported package manager. Supported: apt, dnf, pacman and zypper."
     fi
@@ -239,7 +240,7 @@ atomic_install "$ROOT/uninstall.sh" "$INSTALL_ROOT/uninstall.sh" 0755
 printf '%s\n' "$MANIFEST_VALUE" > "$stage/manifest"
 atomic_install "$stage/manifest" "$INSTALL_ROOT/$MANIFEST_NAME" 0600
 
-if ! systemctl --user daemon-reload || ! systemctl --user enable --now pico-assistant.service; then
+if ! systemctl --user daemon-reload || ! systemctl --user enable --now pico-assistant.service || ! systemctl --user is-active --quiet pico-assistant.service; then
     fail "Could not activate the per-user service. The installer is rolling back; inspect systemd --user status for details."
 fi
 committed=true
