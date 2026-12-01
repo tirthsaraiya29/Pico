@@ -1,4 +1,3 @@
-# Runtime reliability validation: run the canonical workspace formatter and dependency check.
 [workspace]
 members = [
     "crates/pico-core",
@@ -77,8 +76,5 @@ codegen-units = 1
 panic = "abort"
 strip = true
 
-# Phase 1 verification pass: run workspace rustfmt and cargo check.
 
-# Phase 1 verification pass 3.
 
-# Phase 1 verification pass 4.
