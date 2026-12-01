@@ -32,7 +32,7 @@ From a logged-in desktop session:
 bash install.sh
 ```
 
-The installer detects apt, dnf, pacman or zypper and installs the required C/C++ compiler, `pkg-config`, ALSA development headers, CMake, Wayland and XKB development headers, the `espeak-ng` local speech-synthesis fallback, curl and CA certificates. It asks for sudo only for operating-system package installation. It bootstraps the official Rustup binary over HTTPS, installs stable Rust with `rustfmt` and `clippy`, and builds with `cargo build --locked --release`.
+The installer detects apt, dnf, pacman or zypper and installs the required C/C++ compiler, `pkg-config`, ALSA development headers, CMake, Wayland and XKB development headers, the `espeak-ng` local speech-synthesis fallback, curl and CA certificates. It asks for sudo only for operating-system package installation. On Arch, it uses `pacman -Syu` to avoid unsafe partial upgrades, so the normal full system update may run. It bootstraps the official Rustup binary over HTTPS, installs stable Rust with `rustfmt` and `clippy`, and builds with `cargo build --locked --release`.
 
 The default paths are:
 
