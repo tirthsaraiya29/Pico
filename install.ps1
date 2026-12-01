@@ -128,7 +128,10 @@ try {
     }
     try {
         foreach ($name in $binNames) {
-            Copy-Item -LiteralPath (Join-Path $stage $name) -Destination (Join-Path $InstallDir $name) -Force
+            $target = Join-Path $InstallDir $name
+            $temporary = "$target.pico-new"
+            Copy-Item -LiteralPath (Join-Path $stage $name) -Destination $temporary -Force
+            Move-Item -LiteralPath $temporary -Destination $target -Force
             $installed += $name
         }
     } catch {
@@ -156,9 +159,16 @@ try {
 }
 '@
     $launcherPath = Join-Path $InstallDir "Pico.ps1"
-    Set-Content -LiteralPath $launcherPath -Value $launcher -Encoding UTF8
-    $cmd = @("@echo off", "setlocal", 'powershell.exe -NoLogo -NoProfile -File "%~dp0Pico.ps1"') -join [Environment]::NewLine
-    Set-Content -LiteralPath (Join-Path $InstallDir "Pico.cmd") -Value $cmd -Encoding ASCII
+    $launcherTemporary = "$launcherPath.pico-new"
+    Set-Content -LiteralPath $launcherTemporary -Value $launcher -Encoding UTF8
+    Move-Item -LiteralPath $launcherTemporary -Destination $launcherPath -Force
+    $cmd = @("@echo off", "setlocal", 'powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%~dp0Pico.ps1"') -join [Environment]::NewLine
+    $cmdPath = Join-Path $InstallDir "Pico.cmd"
+    $cmdTemporary = "$cmdPath.pico-new"
+    Set-Content -LiteralPath $cmdTemporary -Value $cmd -Encoding ASCII
+    Move-Item -LiteralPath $cmdTemporary -Destination $cmdPath -Force
+    Set-Content -LiteralPath "$manifestPath.pico-new" -Value "pico-installer-v1" -Encoding ASCII
+    Move-Item -LiteralPath "$manifestPath.pico-new" -Destination $manifestPath -Force
 
     $taskName = "Pico Assistant (User)"
     $userId = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
@@ -174,7 +184,6 @@ try {
     if (Test-Path -LiteralPath $uninstaller -PathType Leaf) {
         Copy-Item -LiteralPath $uninstaller -Destination (Join-Path $InstallDir "Uninstall-Pico.ps1") -Force
     }
-    Set-Content -LiteralPath $manifestPath -Value "pico-installer-v1" -Encoding ASCII
     Write-Host ""
     Write-Host "Pico installed to: $InstallDir" -ForegroundColor Green
     Write-Host "Rust toolchain: $(& rustc.exe --version)"
