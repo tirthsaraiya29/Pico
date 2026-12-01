@@ -44,6 +44,22 @@ where
     Ok(CapturedOutput { bytes, truncated })
 }
 
+async fn finish_reader(
+    mut task: tokio::task::JoinHandle<io::Result<CapturedOutput>>,
+) -> io::Result<CapturedOutput> {
+    match tokio::time::timeout(Duration::from_secs(1), &mut task).await {
+        Ok(Ok(result)) => result,
+        Ok(Err(error)) => Err(io::Error::new(
+            io::ErrorKind::Other,
+            format!("output reader task failed: {}", error),
+        )),
+        Err(_) => {
+            task.abort();
+            Ok(CapturedOutput { bytes: Vec::new(), truncated: true })
+        }
+    }
+}
+
 /// Waits for a child with a hard deadline and bounded stdout/stderr capture.
 /// On timeout the child is killed and reader tasks are aborted.
 pub async fn wait_with_bounded_output(
@@ -76,12 +92,8 @@ pub async fn wait_with_bounded_output(
         }
     };
 
-    let stdout = stdout_task
-        .await
-        .map_err(|error| io::Error::new(io::ErrorKind::Other, format!("stdout reader task failed: {}", error)))??;
-    let stderr = stderr_task
-        .await
-        .map_err(|error| io::Error::new(io::ErrorKind::Other, format!("stderr reader task failed: {}", error)))??;
+    let stdout = finish_reader(stdout_task).await?;
+    let stderr = finish_reader(stderr_task).await?;
 
     Ok(Some(ProcessOutput { status, stdout, stderr }))
 }
