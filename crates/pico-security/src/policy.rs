@@ -90,7 +90,7 @@ impl ChannelConfirmationManager {
             let mut map = self.pending.lock().await;
             // Prune any already-expired entries first.
             let now = Instant::now();
-            map.retain(|_, v| v.expires_at > now);
+            map.retain(|_, v| v.expires_at > now && !v.sender.is_closed());
             if map.contains_key(request_id) {
                 return Err(PicoError::Security(format!(
                     "Duplicate pending confirmation request ID '{}'",
@@ -153,6 +153,10 @@ impl ChannelConfirmationManager {
                 "Confirmation session mismatch for request '{}'", request_id
             )));
         }
+        if entry.sender.is_closed() {
+            map.remove(request_id);
+            return Err(PicoError::Cancelled("Confirmation requester was cancelled".into()));
+        }
         let consumed = map.remove(request_id).unwrap();
         drop(map);
         let _ = consumed.sender.send(approved);
@@ -185,6 +189,10 @@ impl ChannelConfirmationManager {
             });
         }
 
+        if entry.sender.is_closed() {
+            map.remove(request_id);
+            return Err(PicoError::Cancelled("Confirmation requester was cancelled".into()));
+        }
         if entry.session_id.as_deref() != session_id
             || entry.tool_name != expected_tool
             || entry.args_digest != Self::arguments_digest(expected_arguments)
@@ -211,9 +219,10 @@ impl ChannelConfirmationManager {
 
     /// Returns count of currently pending (unexpired) confirmations.
     pub async fn pending_count(&self) -> usize {
-        let map = self.pending.lock().await;
+        let mut map = self.pending.lock().await;
         let now = Instant::now();
-        map.values().filter(|v| v.expires_at > now).count()
+        map.retain(|_, entry| entry.expires_at > now && !entry.sender.is_closed());
+        map.len()
     }
 }
 
@@ -450,6 +459,23 @@ mod tests {
             )
             .await;
         assert!(res.is_err());
+    }
+
+    #[tokio::test]
+    async fn cancelled_confirmation_waiters_are_pruned() {
+        let manager = Arc::new(ChannelConfirmationManager::new(Duration::from_secs(5)));
+        let waiter_manager = manager.clone();
+        let waiter = tokio::spawn(async move {
+            waiter_manager.request_confirmation_for_session(
+                Some("cancel-session"), "cancel-request", "write_file",
+                &serde_json::json!({"path":"file.txt"})
+            ).await
+        });
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        assert_eq!(manager.pending_count().await, 1);
+        waiter.abort();
+        let _ = waiter.await;
+        assert_eq!(manager.pending_count().await, 0);
     }
 
     struct SessionCaptureProvider(Arc<Mutex<Option<String>>>);
