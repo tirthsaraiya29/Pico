@@ -81,3 +81,5 @@ strip = true
 
 
 # Run rustfmt and all-target compilation after session-scoped IPC updates.
+
+# Phase 1 verification pass 5.
