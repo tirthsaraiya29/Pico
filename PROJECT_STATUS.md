@@ -6,7 +6,7 @@ Status reflects verified repository state and observed test/benchmark runs on br
 
 | Subsystem | Status | Key Verification & Engineering Notes |
 |---|---|---|
-| Core & IPC (`pico-core`) | Verified | `PicoErrorCode` machine-readable error codes, `session_id` attribution across `PicoEvent` variants, `ClarificationState`, bounded `ToolResult` history truncation, `SynthesizedAudio` format metadata, IPC v1 envelope + 64 KB frame cap (`6/6` unit tests). |
+| Core & IPC (`pico-core`) | Verified | `PicoErrorCode` machine-readable error codes, `session_id` attribution across `PicoEvent` variants, `ClarificationState`, bounded `ToolResult` history truncation, `SynthesizedAudio` format metadata, IPC v2 envelope + 64 KB frame cap (`6/6` unit tests). |
 | Security (`pico-security`) | Verified | Fail-closed `PathSandbox`, traversal/symlink/ADS/credential guards, context-bound single-use confirmations, redacting `AuditLogger` (`25/25` unit tests). |
 | Decision (`pico-decision`) | Verified | Persistent session-scoped clarification (ordinals, tool names, rephrasing, missing args, timeout, cancellation), separator/camelCase BM25 `ToolIndex` (`16/16` unit tests). |
 | Inference (`pico-inference`) | Verified | FNV-1a hashed embeddings, `MultiFeatureRanker`, softmax + Platt calibration (`8/8` unit tests, `ECE = 0.0962` on held-out cases). |
