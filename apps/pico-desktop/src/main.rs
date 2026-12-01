@@ -2777,12 +2777,7 @@ impl CompanionApp {
                 let flow = Rect::new(10, 342, log_w - 20, 98);
                 cv.fill_rounded_rect(flow, 12.0, C_CARD, 1.0);
                 cv.draw_text_clipped(fonts, "LIVE SIGNAL PATH", 22, 353, 150, 10.5, true, C_MUTED);
-                let stages = [
-                    ("MIC", 16),
-                    ("WAKE", 96),
-                    ("SPEECH", 176),
-                    ("ACTION", 256),
-                ];
+                let stages = [("MIC", 16), ("WAKE", 96), ("SPEECH", 176), ("ACTION", 256)];
                 for (label, x) in stages {
                     let stage = Rect::new(x, 374, 70, 28);
                     cv.fill_rounded_rect(stage, 7.0, C_CARD_ALT, 1.0);
@@ -2794,7 +2789,11 @@ impl CompanionApp {
                         58,
                         10.0,
                         true,
-                        if label == "WAKE" && ready { C_GREEN } else { C_FG },
+                        if label == "WAKE" && ready {
+                            C_GREEN
+                        } else {
+                            C_FG
+                        },
                     );
                 }
                 cv.draw_text_clipped(
