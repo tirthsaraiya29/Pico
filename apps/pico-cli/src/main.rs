@@ -482,7 +482,7 @@ async fn run_voice_loop(
         {
             "  [Wake Phrase Ready] Say 'Pico' to activate..."
         } else if enable_voice && runtime.voice().wake_word_enabled() {
-            "  [Wake Phrase Not Enrolled] Run 'pico-cli wakeword enroll'..."
+            "  [Wake Phrase Setup Required] Run 'pico-cli wakeword setup'..."
         } else if enable_voice {
             "  [Voice Active] Listening for speech..."
         } else {
