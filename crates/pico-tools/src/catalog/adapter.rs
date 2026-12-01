@@ -4,6 +4,7 @@
 //! enforces PathSandbox on path parameters, and caps output sizes cleanly.
 
 use crate::catalog::types::{LatencyClass, TargetOs, ToolMetadata};
+use crate::process_output::{wait_with_bounded_output, CapturedOutput};
 use pico_core::error::{PicoError, Result};
 use pico_security::PathSandbox;
 use std::time::Duration;
@@ -113,14 +114,12 @@ pub async fn execute_tool_adapter(
     }
 }
 
-fn truncate_utf8(bytes: &[u8], limit: usize) -> String {
-    if bytes.len() <= limit {
-        String::from_utf8_lossy(bytes).trim().to_string()
-    } else {
-        let mut s = String::from_utf8_lossy(&bytes[..limit]).trim().to_string();
-        s.push_str("\n...[output truncated]");
-        s
+fn render_bounded_output(output: &CapturedOutput) -> String {
+    let mut text = String::from_utf8_lossy(&output.bytes).trim().to_string();
+    if output.truncated {
+        text.push_str("\n...[output truncated]");
     }
+    text
 }
 
 #[cfg(target_os = "windows")]
@@ -190,7 +189,7 @@ async fn execute_windows_command(
         cmd.env(ek, ev);
     }
 
-    let child = cmd
+    let mut child = cmd
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
@@ -200,28 +199,19 @@ async fn execute_windows_command(
             message: format!("Failed to spawn process: {}", e),
         })?;
 
-    let child_id = child.id();
-
-    let output = match tokio::time::timeout(timeout, child.wait_with_output()).await {
-        Ok(res) => res.map_err(|e| PicoError::ToolExecution {
+    let output = wait_with_bounded_output(&mut child, timeout, MAX_OUTPUT_BYTES)
+        .await
+        .map_err(|e| PicoError::ToolExecution {
             tool: meta.canonical_id.clone(),
-            message: format!("Failed to wait for process: {}", e),
-        })?,
-        Err(_) => {
-            if let Some(pid) = child_id {
-                let _ = std::process::Command::new("taskkill")
-                    .args(["/F", "/T", "/PID", &pid.to_string()])
-                    .output();
-            }
-            return Err(PicoError::ToolExecution {
-                tool: meta.canonical_id.clone(),
-                message: format!("Execution timed out after {:?}", timeout),
-            });
-        }
-    };
+            message: format!("Failed to collect process output: {}", e),
+        })?
+        .ok_or_else(|| PicoError::ToolExecution {
+            tool: meta.canonical_id.clone(),
+            message: format!("Execution timed out after {:?}", timeout),
+        })?;
 
-    let stdout = truncate_utf8(&output.stdout, MAX_OUTPUT_BYTES);
-    let stderr = truncate_utf8(&output.stderr, MAX_OUTPUT_BYTES);
+    let stdout = render_bounded_output(&output.stdout);
+    let stderr = render_bounded_output(&output.stderr);
 
     let exit_code = output.status.code().unwrap_or(-1);
     if !output.status.success() {
@@ -355,7 +345,7 @@ async fn execute_linux_command(
     args.retain(|arg| !arg.contains('$'));
     cmd.args(&args);
 
-    let child = cmd
+    let mut child = cmd
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
@@ -377,28 +367,19 @@ async fn execute_linux_command(
             }
         })?;
 
-    let child_id = child.id();
-
-    let output = match tokio::time::timeout(timeout, child.wait_with_output()).await {
-        Ok(res) => res.map_err(|e| PicoError::ToolExecution {
+    let output = wait_with_bounded_output(&mut child, timeout, MAX_OUTPUT_BYTES)
+        .await
+        .map_err(|e| PicoError::ToolExecution {
             tool: meta.canonical_id.clone(),
-            message: format!("Failed to wait for process '{}': {}", binary, e),
-        })?,
-        Err(_) => {
-            if let Some(pid) = child_id {
-                let _ = std::process::Command::new("kill")
-                    .args(["-9", &pid.to_string()])
-                    .output();
-            }
-            return Err(PicoError::ToolExecution {
-                tool: meta.canonical_id.clone(),
-                message: format!("Execution timed out after {:?}", timeout),
-            });
-        }
-    };
+            message: format!("Failed to collect process output '{}': {}", binary, e),
+        })?
+        .ok_or_else(|| PicoError::ToolExecution {
+            tool: meta.canonical_id.clone(),
+            message: format!("Execution timed out after {:?}", timeout),
+        })?;
 
-    let stdout = truncate_utf8(&output.stdout, MAX_OUTPUT_BYTES);
-    let stderr = truncate_utf8(&output.stderr, MAX_OUTPUT_BYTES);
+    let stdout = render_bounded_output(&output.stdout);
+    let stderr = render_bounded_output(&output.stderr);
 
     let exit_code = output.status.code().unwrap_or(-1);
     if !output.status.success() {
