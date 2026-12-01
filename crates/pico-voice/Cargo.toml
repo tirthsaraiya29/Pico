@@ -17,4 +17,3 @@ hound = { workspace = true }
 chrono = { workspace = true }
 uuid = { workspace = true }
 regex = { workspace = true }
-# stable local wake-reference detector
