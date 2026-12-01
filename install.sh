@@ -152,7 +152,7 @@ desktop_quote() {
     printf '"%s"' "$value"
 }
 atomic_install() {
-    local source="$1" destination="$2" mode="$3" temporary="${2}.pico-new.$"
+    local source="$1" destination="$2" mode="$3" temporary="${2}.pico-new.${BASHPID}"
     install -m "$mode" -- "$source" "$temporary"
     mv -f -- "$temporary" "$destination"
 }
@@ -163,10 +163,10 @@ rollback_installation() {
     fi
     for path in "$INSTALL_ROOT/pico-cli" "$INSTALL_ROOT/pico-desktop" "$INSTALL_ROOT/bin/pico-assistant" "$INSTALL_ROOT/uninstall.sh" "$INSTALL_ROOT/$MANIFEST_NAME" "$UNIT_FILE" "$AUTOSTART_FILE"; do
         key="$(printf '%s' "$path" | sha256sum | awk '{print $1}')"
-        rm -f -- "$path.pico-new.$" "$path.pico-restore.$"
+        rm -f -- "$path.pico-new.${BASHPID}" "$path.pico-restore.${BASHPID}"
         if [[ -f "$stage/backup/$key" ]]; then
-            install -m "$(stat -c '%a' "$stage/backup/$key")" -- "$stage/backup/$key" "$path.pico-restore.$"
-            mv -f -- "$path.pico-restore.$" "$path"
+            install -m "$(stat -c '%a' "$stage/backup/$key")" -- "$stage/backup/$key" "$path.pico-restore.${BASHPID}"
+            mv -f -- "$path.pico-restore.${BASHPID}" "$path"
         elif ! grep -Fxq "$key" "$stage/backup/existing" 2>/dev/null; then
             rm -f -- "$path"
         fi
