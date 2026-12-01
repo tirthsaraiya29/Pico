@@ -673,7 +673,9 @@ impl CompanionApp {
             UiAction::ConfirmTool(req_id, session_id, approved) => {
                 if self
                     .daemon_tx
-                    .send(DaemonCommand::RespondConfirmation(req_id, session_id, approved))
+                    .send(DaemonCommand::RespondConfirmation(
+                        req_id, session_id, approved,
+                    ))
                     .is_err()
                 {
                     self.set_toast("Daemon worker unavailable");
@@ -2453,7 +2455,9 @@ impl CompanionApp {
                             rect: ok_b,
                             action: UiAction::ConfirmTool(
                                 conf.request_id.clone(),
-                                conf.session_id.clone().unwrap_or_else(|| snap.active_session_id.clone()),
+                                conf.session_id
+                                    .clone()
+                                    .unwrap_or_else(|| snap.active_session_id.clone()),
                                 true,
                             ),
                             is_slider: false,
@@ -2462,7 +2466,9 @@ impl CompanionApp {
                             rect: no_b,
                             action: UiAction::ConfirmTool(
                                 conf.request_id.clone(),
-                                conf.session_id.clone().unwrap_or_else(|| snap.active_session_id.clone()),
+                                conf.session_id
+                                    .clone()
+                                    .unwrap_or_else(|| snap.active_session_id.clone()),
                                 false,
                             ),
                             is_slider: false,

@@ -55,7 +55,9 @@ impl IpcServerHandle {
         self.task.abort();
         let _ = std::fs::remove_file(&self.token_path);
         #[cfg(unix)]
-        { let _ = std::fs::remove_file(&self.endpoint); }
+        {
+            let _ = std::fs::remove_file(&self.endpoint);
+        }
     }
 }
 
@@ -141,22 +143,38 @@ pub async fn start_ipc_server(
 
     #[cfg(target_os = "windows")]
     let task = match spawn_windows_pipe_loop(
-        runtime, endpoint.clone(), auth_token.clone(), shutdown.clone(), shared.clone(),
+        runtime,
+        endpoint.clone(),
+        auth_token.clone(),
+        shutdown.clone(),
+        shared.clone(),
     ) {
         Ok(task) => task,
-        Err(error) => { let _ = std::fs::remove_file(&token_path); return Err(error); }
+        Err(error) => {
+            let _ = std::fs::remove_file(&token_path);
+            return Err(error);
+        }
     };
 
     #[cfg(unix)]
     let task = match spawn_unix_socket_loop(
-        runtime, endpoint.clone(), auth_token.clone(), shutdown.clone(), shared.clone(),
+        runtime,
+        endpoint.clone(),
+        auth_token.clone(),
+        shutdown.clone(),
+        shared.clone(),
     ) {
         Ok(task) => task,
-        Err(error) => { let _ = std::fs::remove_file(&token_path); return Err(error); }
+        Err(error) => {
+            let _ = std::fs::remove_file(&token_path);
+            return Err(error);
+        }
     };
 
     #[cfg(not(any(target_os = "windows", unix)))]
-    return Err(PicoError::Platform("Pico IPC supports Windows and Unix platforms only".into()));
+    return Err(PicoError::Platform(
+        "Pico IPC supports Windows and Unix platforms only".into(),
+    ));
 
     info!(endpoint = %endpoint, "Authenticated local IPC server listening");
 
@@ -286,7 +304,10 @@ async fn dispatch_request(
             request_id,
             session_id,
             approved,
-        } => match runtime.respond_confirmation(&request_id, &session_id, approved).await {
+        } => match runtime
+            .respond_confirmation(&request_id, &session_id, approved)
+            .await
+        {
             Ok(()) => {
                 let mut lock = shared.pending_confirmation.lock().await;
                 if lock.as_ref().is_some_and(|c| c.request_id == request_id) {
@@ -462,7 +483,11 @@ fn spawn_windows_pipe_loop(
                 let (rx, mut tx) = tokio::io::split(conn);
                 let mut reader = BufReader::new(rx.take((MAX_IPC_FRAME_BYTES as u64) + 1));
                 let mut line = String::new();
-                let read = tokio::time::timeout(std::time::Duration::from_secs(5), reader.read_line(&mut line)).await;
+                let read = tokio::time::timeout(
+                    std::time::Duration::from_secs(5),
+                    reader.read_line(&mut line),
+                )
+                .await;
                 if let Ok(Ok(n)) = read {
                     if n > 0 && n <= MAX_IPC_FRAME_BYTES {
                         let reply_bytes = handle_request_line(&line, &rt, &tok, &st).await;
@@ -494,14 +519,19 @@ fn spawn_unix_socket_loop(
     if let Ok(metadata) = std::fs::symlink_metadata(&sock_path) {
         if !metadata.file_type().is_socket() {
             return Err(PicoError::Security(format!(
-                "Refusing to replace non-socket IPC path '{}'", endpoint
+                "Refusing to replace non-socket IPC path '{}'",
+                endpoint
             )));
         }
         let owner_uid = current_effective_uid().ok_or_else(|| {
-            PicoError::Security("Unable to determine effective UID for stale IPC socket cleanup".into())
+            PicoError::Security(
+                "Unable to determine effective UID for stale IPC socket cleanup".into(),
+            )
         })?;
         if metadata.uid() != owner_uid {
-            return Err(PicoError::Security("Refusing to remove an IPC socket owned by another user".into()));
+            return Err(PicoError::Security(
+                "Refusing to remove an IPC socket owned by another user".into(),
+            ));
         }
         std::fs::remove_file(&sock_path)?;
     }
@@ -517,7 +547,8 @@ fn spawn_unix_socket_loop(
             endpoint, e
         ))
     })?;
-    if let Err(error) = std::fs::set_permissions(&sock_path, std::fs::Permissions::from_mode(0o600)) {
+    if let Err(error) = std::fs::set_permissions(&sock_path, std::fs::Permissions::from_mode(0o600))
+    {
         let _ = std::fs::remove_file(&sock_path);
         return Err(error.into());
     }
@@ -547,7 +578,11 @@ fn spawn_unix_socket_loop(
                 }
             };
             if peer_uid != host_uid {
-                warn!(peer_uid, expected_uid = host_uid, "Rejected IPC peer with mismatched UID");
+                warn!(
+                    peer_uid,
+                    expected_uid = host_uid,
+                    "Rejected IPC peer with mismatched UID"
+                );
                 continue;
             }
 
@@ -563,7 +598,11 @@ fn spawn_unix_socket_loop(
                 let (rx, mut tx) = tokio::io::split(stream);
                 let mut reader = BufReader::new(rx.take((MAX_IPC_FRAME_BYTES as u64) + 1));
                 let mut line = String::new();
-                let read = tokio::time::timeout(std::time::Duration::from_secs(5), reader.read_line(&mut line)).await;
+                let read = tokio::time::timeout(
+                    std::time::Duration::from_secs(5),
+                    reader.read_line(&mut line),
+                )
+                .await;
                 if let Ok(Ok(n)) = read {
                     if n > 0 && n <= MAX_IPC_FRAME_BYTES {
                         let reply_bytes = handle_request_line(&line, &rt, &tok, &st).await;

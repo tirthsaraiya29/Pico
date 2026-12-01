@@ -29,7 +29,8 @@ pub trait ConfirmationProvider: Send + Sync {
         tool_name: &str,
         arguments: &serde_json::Value,
     ) -> Result<bool> {
-        self.request_confirmation(request_id, tool_name, arguments).await
+        self.request_confirmation(request_id, tool_name, arguments)
+            .await
     }
 }
 
@@ -137,7 +138,8 @@ impl ChannelConfirmationManager {
         let mut map = self.pending.lock().await;
         let Some(entry) = map.get(request_id) else {
             return Err(PicoError::NotFound(format!(
-                "No pending confirmation request found for ID '{}'", request_id
+                "No pending confirmation request found for ID '{}'",
+                request_id
             )));
         };
         if Instant::now() >= entry.expires_at {
@@ -150,12 +152,15 @@ impl ChannelConfirmationManager {
         }
         if entry.session_id.as_deref() != session_id {
             return Err(PicoError::Security(format!(
-                "Confirmation session mismatch for request '{}'", request_id
+                "Confirmation session mismatch for request '{}'",
+                request_id
             )));
         }
         if entry.sender.is_closed() {
             map.remove(request_id);
-            return Err(PicoError::Cancelled("Confirmation requester was cancelled".into()));
+            return Err(PicoError::Cancelled(
+                "Confirmation requester was cancelled".into(),
+            ));
         }
         let consumed = map.remove(request_id).unwrap();
         drop(map);
@@ -191,7 +196,9 @@ impl ChannelConfirmationManager {
 
         if entry.sender.is_closed() {
             map.remove(request_id);
-            return Err(PicoError::Cancelled("Confirmation requester was cancelled".into()));
+            return Err(PicoError::Cancelled(
+                "Confirmation requester was cancelled".into(),
+            ));
         }
         if entry.session_id.as_deref() != session_id
             || entry.tool_name != expected_tool
@@ -234,7 +241,8 @@ impl ConfirmationProvider for ChannelConfirmationManager {
         tool_name: &str,
         arguments: &serde_json::Value,
     ) -> Result<bool> {
-        self.request_confirmation_for_session(None, request_id, tool_name, arguments).await
+        self.request_confirmation_for_session(None, request_id, tool_name, arguments)
+            .await
     }
 
     async fn request_confirmation_for_session(
@@ -245,8 +253,9 @@ impl ConfirmationProvider for ChannelConfirmationManager {
         arguments: &serde_json::Value,
     ) -> Result<bool> {
         ChannelConfirmationManager::request_confirmation_for_session(
-            self, session_id, request_id, tool_name, arguments
-        ).await
+            self, session_id, request_id, tool_name, arguments,
+        )
+        .await
     }
 }
 
@@ -286,7 +295,8 @@ impl SecurityPolicy {
         tier: PermissionTier,
         arguments: &serde_json::Value,
     ) -> Result<()> {
-        self.verify_permission_for_session(None, tool_name, tier, arguments).await
+        self.verify_permission_for_session(None, tool_name, tier, arguments)
+            .await
     }
 
     /// Checks permission while preserving the session that initiated the tool action.
@@ -299,7 +309,8 @@ impl SecurityPolicy {
     ) -> Result<()> {
         match tier {
             PermissionTier::Restricted => {
-                self.verify_with_confirmation(session_id, tool_name, arguments, true).await
+                self.verify_with_confirmation(session_id, tool_name, arguments, true)
+                    .await
             }
             PermissionTier::ConfirmationRequired => {
                 if self.confirmation_provider.is_some()
@@ -307,7 +318,8 @@ impl SecurityPolicy {
                     || self.strict_mode
                     || (tool_name == "execute_shell_command" && self.require_confirmation_for_shell)
                 {
-                    self.verify_with_confirmation(session_id, tool_name, arguments, false).await
+                    self.verify_with_confirmation(session_id, tool_name, arguments, false)
+                        .await
                 } else {
                     Ok(())
                 }
@@ -466,10 +478,14 @@ mod tests {
         let manager = Arc::new(ChannelConfirmationManager::new(Duration::from_secs(5)));
         let waiter_manager = manager.clone();
         let waiter = tokio::spawn(async move {
-            waiter_manager.request_confirmation_for_session(
-                Some("cancel-session"), "cancel-request", "write_file",
-                &serde_json::json!({"path":"file.txt"})
-            ).await
+            waiter_manager
+                .request_confirmation_for_session(
+                    Some("cancel-session"),
+                    "cancel-request",
+                    "write_file",
+                    &serde_json::json!({"path":"file.txt"}),
+                )
+                .await
         });
         tokio::time::sleep(Duration::from_millis(20)).await;
         assert_eq!(manager.pending_count().await, 1);
@@ -487,7 +503,9 @@ mod tests {
             _request_id: &str,
             _tool_name: &str,
             _arguments: &serde_json::Value,
-        ) -> Result<bool> { Ok(true) }
+        ) -> Result<bool> {
+            Ok(true)
+        }
 
         async fn request_confirmation_for_session(
             &self,
@@ -506,12 +524,15 @@ mod tests {
         let captured = Arc::new(Mutex::new(None));
         let mut policy = SecurityPolicy::new(false, false);
         policy.set_confirmation_provider(Arc::new(SessionCaptureProvider(captured.clone())));
-        policy.verify_permission_for_session(
-            Some("conversation-a"),
-            "dangerous_action",
-            PermissionTier::ConfirmationRequired,
-            &serde_json::json!({})
-        ).await.expect("provider approved the request");
+        policy
+            .verify_permission_for_session(
+                Some("conversation-a"),
+                "dangerous_action",
+                PermissionTier::ConfirmationRequired,
+                &serde_json::json!({}),
+            )
+            .await
+            .expect("provider approved the request");
         assert_eq!(captured.lock().await.as_deref(), Some("conversation-a"));
     }
 
@@ -520,21 +541,32 @@ mod tests {
         let mgr = Arc::new(ChannelConfirmationManager::new(Duration::from_secs(2)));
         let mgr_waiter = mgr.clone();
         let request = tokio::spawn(async move {
-            mgr_waiter.request_confirmation_for_session(
-                Some("session-a"), "session-request", "write_file",
-                &serde_json::json!({"path":"safe.txt"})
-            ).await
+            mgr_waiter
+                .request_confirmation_for_session(
+                    Some("session-a"),
+                    "session-request",
+                    "write_file",
+                    &serde_json::json!({"path":"safe.txt"}),
+                )
+                .await
         });
 
         tokio::time::sleep(Duration::from_millis(20)).await;
         assert!(mgr.respond("session-request", true).await.is_err());
-        assert!(mgr.respond_for_session("session-request", Some("session-b"), true).await.is_err());
+        assert!(mgr
+            .respond_for_session("session-request", Some("session-b"), true)
+            .await
+            .is_err());
         assert_eq!(mgr.pending_count().await, 1);
 
         mgr.respond_for_session("session-request", Some("session-a"), true)
-            .await.expect("matching session should approve");
+            .await
+            .expect("matching session should approve");
         assert!(request.await.unwrap().unwrap());
-        assert!(mgr.respond_for_session("session-request", Some("session-a"), true).await.is_err());
+        assert!(mgr
+            .respond_for_session("session-request", Some("session-a"), true)
+            .await
+            .is_err());
     }
 
     #[tokio::test]
