@@ -1,42 +1,82 @@
 # Installing Pico
 
-Pico provides one-command source installers for Windows and common Linux distributions. Start from a fresh checkout; the installer bootstraps the supported toolchain and native build prerequisites, compiles the locked Rust workspace, and installs Pico for the current user.
+Pico's source installers bootstrap the supported compiler toolchain and native dependencies, build the locked Rust workspace, and install the application for the current user. They are designed to be safe on machines that already have commands, application directories, service files, or user configuration with similar names.
 
 ## One-command installation
 
-### Windows 10/11 (PowerShell)
+### Windows 10/11
 
-Open PowerShell in the Pico checkout and run:
+From a fresh Pico checkout, open PowerShell and run:
 
 ```powershell
-.\install.ps1
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
 ```
 
-The installer uses Windows Package Manager (`winget`) to install Rustup and Visual Studio 2022 Build Tools with the C++ workload when they are missing. Visual Studio's machine-level installer may request UAC elevation. It then installs the stable Rust toolchain plus `rustfmt` and `clippy`, builds `pico-cli.exe` and `pico-desktop.exe` with `--locked`, and installs them under `%LOCALAPPDATA%\Programs\Pico`.
+Or double-click `Run-Pico.bat`.
 
-It creates `Pico.cmd` and registers a least-privilege Scheduled Task named `Pico Assistant (User)` for the current user's logon. The task runs in the interactive user session (never as LocalSystem), preserving microphone permissions and access to the user's audio stack. Windows Package Manager (`App Installer`) must be available. If it is not, install/update App Installer from Microsoft Store and rerun.
+The installer uses Windows Package Manager (`winget`) to install Rustup and Visual Studio 2022 Build Tools with the C++ workload when missing. It installs stable Rust plus `rustfmt` and `clippy`, validates the minimum supported compiler version, initializes the Visual Studio developer environment so `cl.exe` and `link.exe` are available to Cargo, and builds `pico-cli.exe` and `pico-desktop.exe` using the committed lockfile.
+
+The default application directory is `%LOCALAPPDATA%\Programs\Pico`. A least-privilege Scheduled Task named `Pico Assistant (User)` starts Pico in the signed-in user's interactive session. It does not run as LocalSystem. Visual Studio Build Tools may request UAC elevation. `winget` / Microsoft App Installer must be available.
+
+To choose another install directory:
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -InstallDir "$env:LOCALAPPDATA\Programs\Pico-Dev"
+```
 
 ### Linux (Debian/Ubuntu, Fedora, Arch, openSUSE)
 
-From a logged-in desktop session, run:
+From a logged-in desktop session:
 
 ```bash
-chmod +x install.sh && ./install.sh
+bash install.sh
 ```
 
-The installer detects the package manager and installs the compiler toolchain, `pkg-config`, curl/CA certificates and ALSA development headers using apt, dnf, pacman or zypper. It asks for sudo only when system packages are missing. It then bootstraps the official Rustup binary for supported Linux architectures, installs stable Rust with `rustfmt` and `clippy`, and builds Pico using the committed `Cargo.lock`.
+The installer detects apt, dnf, pacman or zypper and installs the required C/C++ compiler, `pkg-config`, ALSA development headers, CMake, Wayland and XKB development headers, the `espeak-ng` local speech-synthesis fallback, curl and CA certificates. It asks for sudo only for operating-system package installation. On Arch, it uses `pacman -Syu` to avoid unsafe partial upgrades, so the normal full system update may run. It bootstraps the official Rustup binary over HTTPS, installs stable Rust with `rustfmt` and `clippy`, and builds with `cargo build --locked --release`.
 
-Pico is installed under `~/.local/lib/pico`, configuration under `~/.config/pico/pico.toml`, and launch links under `~/.local/bin`. It enables a `systemd --user` service named `pico-assistant.service` and creates a desktop-session autostart entry for the companion. The daemon starts at user login, not before the login screen; this is intentional because microphone and desktop audio access belong to the logged-in user. A working systemd user manager and graphical session are required.
+The default paths are:
 
-## What the installer changes
+| Purpose | Location |
+|---|---|
+| Application binaries | `~/.local/lib/pico/` |
+| Dedicated launcher | `~/.local/lib/pico/bin/pico-assistant` |
+| Configuration | `~/.config/pico/pico.toml` |
+| User service | `~/.config/systemd/user/pico-assistant.service` |
+| Desktop autostart | `~/.config/autostart/pico.desktop` |
 
-- Installs missing operating-system build prerequisites through the host's native package manager.
-- Installs/updates the stable Rust toolchain and the `rustfmt` and `clippy` components.
-- Builds `pico-cli` and `pico-desktop` from source with `cargo build --locked --release`.
-- Installs binaries and per-user startup integration without granting Pico elevated runtime privileges.
-- Preserves existing user configuration during upgrades.
+Launch the desktop companion directly:
 
-The installer does not download prebuilt Pico binaries, fetch speech models, or silently grant Pico additional filesystem permissions. Local speech models and wake-reference enrollment remain optional user-managed setup steps.
+```bash
+~/.local/lib/pico/bin/pico-assistant
+```
+
+**Pico deliberately does not create or overwrite `~/.local/bin/pico`, `pico-cli`, or `pico-desktop`.** This avoids collisions with an existing command or a directory already in your PATH. The launcher lives inside Pico's dedicated application directory, and the desktop entry uses its absolute path. Your existing commands are left untouched.
+
+Choose a different installation directory if the default already contains unrelated files:
+
+```bash
+PICO_INSTALL_DIR="$HOME/.local/opt/pico" bash install.sh
+```
+
+The installer enables a `systemd --user` service and a desktop-session autostart entry. The daemon starts after user login, not before the login screen; microphone and desktop audio access belong to the logged-in user. A working systemd user manager and graphical session are required.
+
+## Upgrade and collision handling
+
+- A Pico-owned installation is identified by its installer manifest. The installer also recognises the previous complete Pico layout so existing installs can be upgraded.
+- Existing configuration is preserved; the default configuration is copied only when no user configuration exists.
+- Existing unrelated files in the install directory are never silently overwritten. If Pico cannot verify ownership, installation stops with the exact conflicting path and tells you how to select a separate directory.
+- Existing user services and desktop autostart entries are checked before replacement. Unrelated entries are not taken over.
+- Linux application binaries, launcher and integration files are staged and atomically replaced. If systemd activation fails, the previous files are restored.
+- Existing commands in `~/.local/bin` are not used as Pico installation targets. The installer does not change your shell PATH.
+
+## What gets installed
+
+- Stable Rust toolchain, `rustfmt`, and `clippy`.
+- Native build dependencies from the distribution's package manager or Microsoft's Visual Studio Build Tools package. Linux also installs `espeak-ng` as the local speech-synthesis fallback.
+- `pico-cli` headless runtime and `pico-desktop` companion.
+- Per-user startup integration; Pico itself is not installed as a privileged root or SYSTEM service.
+
+The installer does not download prebuilt Pico binaries, optional speech models, or wake-reference recordings. It does not silently broaden filesystem permissions. Review `security.allowed_directories` and `security.blocked_directories` before granting additional file access.
 
 ## Uninstall
 
@@ -52,13 +92,25 @@ Linux:
 ~/.local/lib/pico/uninstall.sh
 ```
 
-Use `-PurgeData` (Windows) or `--purge-data` (Linux) only when you intentionally want to delete local configuration, wake references, logs and other stored data.
+The uninstallers verify Pico's install marker or recognised legacy layout before deleting anything. They remove only Pico-owned startup integration and executables. Existing unrelated commands are preserved. If you selected a custom Windows install directory, run the `Uninstall-Pico.ps1` copied into that directory; it resolves its own install path from the marker.
+
+Use `-PurgeData` (Windows) or `--purge-data` (Linux) only when you intentionally want to delete local configuration, wake references, logs and other stored data. For a custom `PICO_INSTALL_DIR`, set the same variable when running the Linux uninstaller, for example: `PICO_INSTALL_DIR="$HOME/.local/opt/pico" "$HOME/.local/opt/pico/uninstall.sh"`.
+
+## Troubleshooting
+
+- **A path already exists:** do not delete it blindly. Choose a separate path using `-InstallDir` on Windows or `PICO_INSTALL_DIR` on Linux.
+- **Linux service manager unavailable:** run the installer from a logged-in desktop session where `systemctl --user show-environment` works.
+- **Package installation denied:** approve the normal OS package-manager or UAC prompt, then rerun the installer.
+- **Rust/C++ prerequisites were just installed:** if Windows reports that a compiler is still unavailable, reboot or open a fresh PowerShell window and rerun.
+- **Pico does not start:** inspect `systemctl --user status pico-assistant.service` and `journalctl --user -u pico-assistant.service` on Linux, or Task Scheduler and the Pico install directory on Windows.
 
 ## Security and limitations
 
-- Rust is installed from the official Rust distribution via Rustup. Windows native build tools are installed through Microsoft's Visual Studio Build Tools package; Linux dependencies are installed from the configured distribution repositories.
-- Windows C++ Build Tools may require administrator approval and can take several minutes to install. Linux package installation may request the user's sudo password.
-- Existing `configs/pico.toml` is preserved. Review `security.allowed_directories` and `security.blocked_directories` before granting access to additional locations.
+- Rust is installed from the official Rust distribution through Rustup. Windows native build tools come from Microsoft's Visual Studio Build Tools package; Linux dependencies come from configured distribution repositories.
+- Package installation may require administrator approval. Pico's runtime itself remains least-privilege and per-user.
 - Shell execution and other sensitive operations remain governed by Pico's security policy and confirmation requirements.
-- Startup is per-user after sign-in, not a privileged pre-login system service.
 - This is a source installer, not yet a signed release-package installer. Signed, checksum-verified release artifacts should be introduced with official Pico release binaries.
+
+## Project website
+
+[https://tirthsaraiya29.github.io/Pico/](https://tirthsaraiya29.github.io/Pico/)

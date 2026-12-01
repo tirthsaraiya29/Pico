@@ -37,7 +37,7 @@ crates/
 ### Prerequisites
 
 - **Windows 10/11**: PowerShell, Windows Package Manager (`winget` / App Installer); the installer bootstraps Rust and Visual Studio C++ Build Tools when missing.
-- **Linux**: Debian/Ubuntu, Fedora, Arch or openSUSE with a working package manager, sudo access when native dependencies are missing, and a logged-in systemd desktop session. The installer bootstraps Rust and ALSA/build dependencies.
+- **Linux**: Debian/Ubuntu, Fedora, Arch or openSUSE with a working package manager, sudo access when native dependencies are missing, and a logged-in systemd desktop session. The installer bootstraps Rust, ALSA, Wayland/XKB, CMake build dependencies and the eSpeak NG local TTS fallback.
 - Optional: Python 3.10+ with `sherpa-onnx` / `faster-whisper` and local models under `models/` for offline neural ASR.
 
 ### Build and Run
@@ -59,10 +59,10 @@ cargo build --workspace --release
 On Windows, double-click `Run-Pico.bat` or run the installer directly from PowerShell:
 
 ```powershell
-.\install.ps1
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
 ```
 
-Both paths automatically bootstrap missing Rust/MSVC prerequisites, build the release binaries, and register Pico for the current user. Linux uses `chmod +x install.sh && ./install.sh`.
+Both paths automatically bootstrap missing Rust/MSVC prerequisites, build the release binaries, and register Pico for the current user. Linux uses `bash install.sh`. The Linux installer installs a dedicated launcher at `~/.local/lib/pico/bin/pico-assistant` and deliberately leaves existing `~/.local/bin/pico`, `pico-cli`, and `pico-desktop` commands untouched. See the [installation guide](docs/INSTALLATION.md) for collision handling, custom paths, upgrades and safe uninstall.
 
 ### CLI Commands
 
@@ -105,4 +105,4 @@ Pico is open-source software licensed under the GNU General Public License v3.0 
 
 ## Website
 
-[Visit my website](https://tirthsaraiya.vercel.app)
+[Visit the Pico website](https://tirthsaraiya29.github.io/Pico/)
