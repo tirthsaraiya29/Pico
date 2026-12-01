@@ -14,11 +14,17 @@ MANIFEST_VALUE="pico-installer-v1"
 stage=""
 rust_tmp=""
 committed=false
+transaction_started=false
 
 fail() { printf 'Pico installer: %s\n' "$*" >&2; exit 1; }
 cleanup() {
+    local exit_code=$?
+    if [[ "$transaction_started" == true && "$committed" != true ]]; then
+        rollback_installation || true
+    fi
     [[ -z "$rust_tmp" ]] || rm -f -- "$rust_tmp"
     [[ -z "$stage" ]] || rm -rf -- "$stage"
+    return "$exit_code"
 }
 trap cleanup EXIT
 
@@ -146,9 +152,29 @@ desktop_quote() {
     printf '"%s"' "$value"
 }
 atomic_install() {
-    local source="$1" destination="$2" mode="$3" temporary="${2}.pico-new.$$"
+    local source="$1" destination="$2" mode="$3" temporary="${2}.pico-new.$"
     install -m "$mode" -- "$source" "$temporary"
     mv -f -- "$temporary" "$destination"
+}
+rollback_installation() {
+    local path key
+    systemctl --user disable --now pico-assistant.service >/dev/null 2>&1 || true
+    for path in "$INSTALL_ROOT/pico-cli" "$INSTALL_ROOT/pico-desktop" "$INSTALL_ROOT/bin/pico-assistant" "$INSTALL_ROOT/uninstall.sh" "$INSTALL_ROOT/$MANIFEST_NAME" "$UNIT_FILE" "$AUTOSTART_FILE"; do
+        key="$(printf '%s' "$path" | sha256sum | awk '{print $1}')"
+        rm -f -- "$path.pico-new.$" "$path.pico-restore.$"
+        if [[ -f "$stage/backup/$key" ]]; then
+            install -m "$(stat -c '%a' "$stage/backup/$key")" -- "$stage/backup/$key" "$path.pico-restore.$"
+            mv -f -- "$path.pico-restore.$" "$path"
+        elif ! grep -Fxq "$key" "$stage/backup/existing" 2>/dev/null; then
+            rm -f -- "$path"
+        fi
+    done
+    systemctl --user daemon-reload >/dev/null 2>&1 || true
+    if [[ "$old_unit_enabled" == true ]]; then
+        systemctl --user enable --now pico-assistant.service >/dev/null 2>&1 || true
+    elif [[ "$old_unit_active" == true ]]; then
+        systemctl --user start pico-assistant.service >/dev/null 2>&1 || true
+    fi
 }
 
 cat > "$stage/pico-assistant.service" <<EOF
@@ -200,6 +226,7 @@ EOF
 
 # Install only inside Pico's dedicated directory. Never claim, replace, or
 # create ~/.local/bin/pico, pico-cli, or pico-desktop command names.
+transaction_started=true
 atomic_install "$stage/pico-cli" "$INSTALL_ROOT/pico-cli" 0755
 atomic_install "$stage/pico-desktop" "$INSTALL_ROOT/pico-desktop" 0755
 atomic_install "$stage/pico-assistant" "$INSTALL_ROOT/bin/pico-assistant" 0755
@@ -210,25 +237,9 @@ printf '%s\n' "$MANIFEST_VALUE" > "$stage/manifest"
 atomic_install "$stage/manifest" "$INSTALL_ROOT/$MANIFEST_NAME" 0600
 
 if ! systemctl --user daemon-reload || ! systemctl --user enable --now pico-assistant.service; then
-    printf 'Pico startup integration failed; restoring the previous installation...\n' >&2
-    systemctl --user disable --now pico-assistant.service >/dev/null 2>&1 || true
-    for path in "$INSTALL_ROOT/pico-cli" "$INSTALL_ROOT/pico-desktop" "$INSTALL_ROOT/bin/pico-assistant" "$INSTALL_ROOT/uninstall.sh" "$INSTALL_ROOT/$MANIFEST_NAME" "$UNIT_FILE" "$AUTOSTART_FILE"; do
-        key="$(printf '%s' "$path" | sha256sum | awk '{print $1}')"
-        if [[ -f "$stage/backup/$key" ]]; then
-            install -m "$(stat -c '%a' "$stage/backup/$key")" -- "$stage/backup/$key" "$path.pico-restore.$$"
-            mv -f -- "$path.pico-restore.$$" "$path"
-        elif ! grep -Fxq "$key" "$stage/backup/existing" 2>/dev/null; then
-            rm -f -- "$path"
-        fi
-    done
-    systemctl --user daemon-reload >/dev/null 2>&1 || true
-    if [[ "$old_unit_enabled" == true ]]; then
-        systemctl --user enable --now pico-assistant.service >/dev/null 2>&1 || true
-    elif [[ "$old_unit_active" == true ]]; then
-        systemctl --user start pico-assistant.service >/dev/null 2>&1 || true
-    fi
-    fail "Could not activate the per-user service. Previous files were restored; inspect systemd --user status for details."
+    fail "Could not activate the per-user service. The installer is rolling back; inspect systemd --user status for details."
 fi
+committed=true
 
 printf '\nPico installed successfully.\n'
 printf 'Application directory: %s\n' "$INSTALL_ROOT"
