@@ -205,7 +205,7 @@ impl WakeWordConfig {
                 "wake_word.phrase must contain 1-64 characters".into(),
             ));
         }
-        if !(0.05..=0.99).contains(&self.threshold) {
+        if !(0.05..=0.95).contains(&self.threshold) {
             return Err(PicoError::Config(
                 "wake_word.threshold must be between 0.05 and 0.95".into(),
             ));
