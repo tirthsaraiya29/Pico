@@ -524,15 +524,13 @@ async fn run_voice_loop(
             match event {
                 PicoEvent::WakeWordDetected {
                     phrase,
-                    score,
                     sequence,
                     ..
                 } => {
                     println!(
-                        "\n{} Wake phrase '{}' matched ({:.0}%, event {}).",
+                        "\n{} Wake phrase '{}' matched (event {}).",
                         "[WAKE]".green().bold(),
                         phrase,
-                        score * 100.0,
                         sequence
                     );
                 }
