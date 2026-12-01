@@ -78,7 +78,7 @@ The installer provisions CPython 3 and pip/venv support, installs pinned Sherpa-
 - `pico-cli` headless runtime and `pico-desktop` companion.
 - Per-user startup integration; Pico itself is not installed as a privileged root or SYSTEM service.
 
-The installer does not download prebuilt Pico binaries or optional speech-to-text models. The pretrained wake model is downloaded lazily on first use; personal wake-reference recordings are not required. It does not silently broaden filesystem permissions. Review `security.allowed_directories` and `security.blocked_directories` before granting additional file access.
+The installer does not download prebuilt Pico binaries or optional speech-to-text models. The pretrained wake model is downloaded and validated during installation; personal wake-reference recordings are not required. It does not silently broaden filesystem permissions. Review `security.allowed_directories` and `security.blocked_directories` before granting additional file access.
 
 ## Uninstall
 
