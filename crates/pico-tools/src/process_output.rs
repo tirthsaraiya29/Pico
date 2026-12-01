@@ -113,6 +113,18 @@ mod tests {
     use tokio::io::AsyncWriteExt;
 
     #[tokio::test]
+    async fn zero_limit_discards_all_bytes_and_marks_truncation() {
+        let (mut writer, reader) = tokio::io::duplex(16);
+        let write_task = tokio::spawn(async move {
+            writer.write_all(b"payload").await.unwrap();
+        });
+        let captured = read_bounded(reader, 0).await.unwrap();
+        write_task.await.unwrap();
+        assert!(captured.bytes.is_empty());
+        assert!(captured.truncated);
+    }
+
+    #[tokio::test]
     async fn bounded_reader_drains_but_never_retains_more_than_limit() {
         let (mut writer, reader) = tokio::io::duplex(1024);
         let payload = vec![b'x'; 64 * 1024];
