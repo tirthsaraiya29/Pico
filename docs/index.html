@@ -6,6 +6,8 @@
   <meta name="theme-color" content="#000000">
   <title>Pico — A quieter kind of intelligence</title>
   <meta name="description" content="A local-first desktop assistant engineered in Rust. Deterministic tool routing, a private voice pipeline, platform-native actions and a lightweight companion for Windows and Linux.">
+  <link rel="canonical" href="https://tirthsaraiya29.github.io/Pico/">
+  <meta property="og:url" content="https://tirthsaraiya29.github.io/Pico/">
   
   <style>
     /* 
@@ -719,7 +721,7 @@
       <div class="b-grid">
         <div class="b-card">
           <h3>WINDOWS [MSVC]</h3>
-          <p style="font-size:0.9rem;">Install Rust and Visual Studio C++ Build Tools, then run PowerShell from the source checkout.</p>
+          <p style="font-size:0.9rem;">Run the installer from the source checkout. It bootstraps Rust and Visual Studio C++ Build Tools when missing, then builds and installs Pico for your user.</p>
           <div class="code-block">
 Set-ExecutionPolicy -Scope Process RemoteSigned<br>
 .\install.ps1
@@ -727,11 +729,11 @@ Set-ExecutionPolicy -Scope Process RemoteSigned<br>
         </div>
         <div class="b-card">
           <h3>LINUX [SYSTEMD USER]</h3>
-          <p style="font-size:0.9rem;">Install Rust, pkg-config and ALSA development headers, then run from your logged-in desktop session.</p>
+          <p style="font-size:0.9rem;">The installer bootstraps Rust, the compiler, pkg-config and ALSA headers. It preserves existing commands and installs a dedicated launcher inside Pico's own directory.</p>
           <div class="code-block">
 chmod +x install.sh<br>
-./install.sh<br>
-pico
+./install.sh<br><br>
+~/.local/lib/pico/bin/pico-assistant
           </div>
         </div>
       </div>
