@@ -4,9 +4,9 @@
 //! enforces PathSandbox on path parameters, and caps output sizes cleanly.
 
 use crate::catalog::types::{LatencyClass, TargetOs, ToolMetadata};
-use crate::process_output::{wait_with_bounded_output, CapturedOutput};
 #[cfg(target_os = "linux")]
 use crate::process_output::read_bounded;
+use crate::process_output::{wait_with_bounded_output, CapturedOutput};
 use pico_core::error::{PicoError, Result};
 use pico_security::PathSandbox;
 use std::time::Duration;
