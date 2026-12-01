@@ -36,9 +36,9 @@ crates/
 
 ### Prerequisites
 
-- Rust stable toolchain (`1.88+` with `clippy` and `rustfmt`)
-- **Linux**: `libasound2-dev` (plus `espeak-ng` or `piper`, and optionally `playerctl` / `notify-send`)
-- **Windows 11**: MSVC build tools (`cargo build --release`), optional Python 3.10+ with `sherpa-onnx` / `faster-whisper` and local models under `models/` for offline neural ASR
+- **Windows 10/11**: PowerShell, Windows Package Manager (`winget` / App Installer); the installer bootstraps Rust and Visual Studio C++ Build Tools when missing.
+- **Linux**: Debian/Ubuntu, Fedora, Arch or openSUSE with a working package manager, sudo access when native dependencies are missing, and a logged-in systemd desktop session. The installer bootstraps Rust and ALSA/build dependencies.
+- Optional: Python 3.10+ with `sherpa-onnx` / `faster-whisper` and local models under `models/` for offline neural ASR/
 
 ### Build and Run
 
@@ -56,12 +56,13 @@ cargo build --workspace --release
 ./target/release/pico-desktop
 ```
 
-On Windows, double-click `Run-Pico.bat` or run:
+On Windows, double-click `Run-Pico.bat` or run the installer directly from PowerShell:
 
 ```powershell
-cargo build --release -p pico-cli -p pico-desktop
-.\Run-Pico.bat
+.\install.ps1
 ```
+
+Both paths automatically bootstrap missing Rust/MSVC prerequisites, build the release binaries, and register Pico for the current user. Linux uses `chmod +x install.sh && ./install.sh`.
 
 ### CLI Commands
 
