@@ -70,5 +70,6 @@ foreach ($name in @("pico-cli.exe", "pico-desktop.exe", "Pico.ps1", "Pico.cmd"))
 }
 
 Write-Host "Pico startup task and executables removed."
-Write-Host "User configuration, models, logs and data were preserved in: $InstallDir"\nWrite-Host "The ownership marker and uninstaller remain so this operation can be safely repeated or fully purged later."
+Write-Host "User configuration, models, logs and data were preserved in: $InstallDir"
+Write-Host "The ownership marker and uninstaller remain so this operation can be safely repeated or fully purged later."
 Write-Host "Use -PurgeData only when you explicitly want to erase that data."
