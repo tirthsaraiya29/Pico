@@ -521,7 +521,16 @@ fn spawn_unix_socket_loop(
         let _ = std::fs::remove_file(&sock_path);
         return Err(error.into());
     }
-    let host_uid = current_effective_uid();
+    let host_uid = match current_effective_uid() {
+        Some(uid) => uid,
+        None => {
+            drop(listener);
+            let _ = std::fs::remove_file(&sock_path);
+            return Err(PicoError::Security(
+                "Unable to determine effective UID; refusing to start an IPC socket without peer authentication".into(),
+            ));
+        }
+    };
 
     Ok(tokio::spawn(async move {
         let mut connections = tokio::task::JoinSet::new();
@@ -530,14 +539,16 @@ fn spawn_unix_socket_loop(
             let Ok((stream, _)) = listener.accept().await else {
                 break;
             };
-            if let (Some(expected_uid), Ok(cred)) = (host_uid, stream.peer_cred()) {
-                if cred.uid() != expected_uid {
-                    warn!(
-                        peer_uid = cred.uid(),
-                        expected_uid, "Rejected unauthorized IPC peer UID"
-                    );
+            let peer_uid = match stream.peer_cred() {
+                Ok(cred) => cred.uid(),
+                Err(error) => {
+                    warn!(error = %error, "Rejected IPC peer because credentials could not be verified");
                     continue;
                 }
+            };
+            if peer_uid != host_uid {
+                warn!(peer_uid, expected_uid = host_uid, "Rejected IPC peer with mismatched UID");
+                continue;
             }
 
             if connections.len() >= 32 {
