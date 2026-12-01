@@ -208,9 +208,14 @@ rollback_installation() {
     done
     systemctl --user daemon-reload >/dev/null 2>&1 || true
     if [[ "$old_unit_enabled" == true ]]; then
-        systemctl --user enable --now pico-assistant.service >/dev/null 2>&1 || true
-    elif [[ "$old_unit_active" == true ]]; then
+        systemctl --user enable pico-assistant.service >/dev/null 2>&1 || true
+    else
+        systemctl --user disable pico-assistant.service >/dev/null 2>&1 || true
+    fi
+    if [[ "$old_unit_active" == true ]]; then
         systemctl --user start pico-assistant.service >/dev/null 2>&1 || true
+    else
+        systemctl --user stop pico-assistant.service >/dev/null 2>&1 || true
     fi
 }
 
