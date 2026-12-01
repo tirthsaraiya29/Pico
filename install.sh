@@ -65,7 +65,7 @@ if (( need_packages )); then
     elif command -v dnf >/dev/null 2>&1; then
         "${SUDO[@]}" dnf install -y gcc gcc-c++ make cmake pkgconf-pkg-config alsa-lib-devel wayland-devel libxkbcommon-devel espeak-ng curl ca-certificates
     elif command -v pacman >/dev/null 2>&1; then
-        "${SUDO[@]}" pacman -Sy --needed --noconfirm base-devel cmake pkgconf alsa wayland libxkbcommon espeak-ng curl ca-certificates
+        "${SUDO[@]}" pacman -Syu --needed --noconfirm base-devel cmake pkgconf alsa wayland libxkbcommon espeak-ng curl ca-certificates
     elif command -v zypper >/dev/null 2>&1; then
         "${SUDO[@]}" zypper --non-interactive install gcc gcc-c++ make cmake pkg-config alsa-devel wayland-devel libxkbcommon-devel espeak-ng curl ca-certificates
     else
