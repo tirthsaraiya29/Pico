@@ -1,3 +1,4 @@
+# Phase 1 release gate: validate source, tests, and optimized builds on both supported hosts.
 name: CI
 
 on:
