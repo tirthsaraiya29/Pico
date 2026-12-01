@@ -541,8 +541,16 @@ impl VoicePipeline {
                 .unwrap_or(false)
     }
 
-    pub fn wake_word_model_error(&self) -> Option<&str> {
-        self.wake_word_model_error.as_deref()
+    pub fn wake_word_model_error(&self) -> Option<String> {
+        if let Some(error) = &self.wake_word_model_error {
+            return Some(error.clone());
+        }
+        if self.wake_word_ready && !self.wake_word_ready() {
+            return Some(
+                "The local wake-word worker exited. Restart Pico to reinitialise it.".into(),
+            );
+        }
+        None
     }
 
     pub fn wake_word_phrase(&self) -> &str {
