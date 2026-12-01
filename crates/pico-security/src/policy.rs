@@ -497,6 +497,22 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn cancelling_a_session_releases_its_pending_confirmation() {
+        let manager = Arc::new(ChannelConfirmationManager::new(Duration::from_secs(2)));
+        let waiter_manager = manager.clone();
+        let waiter = tokio::spawn(async move {
+            waiter_manager.request_confirmation_for_session(
+                Some("session-cancel"), "cancel-request", "delete_file",
+                &serde_json::json!({"path":"cancel.txt"})
+            ).await
+        });
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        manager.cancel_session("session-cancel").await;
+        assert!(!waiter.await.unwrap().unwrap());
+        assert_eq!(manager.pending_count().await, 0);
+    }
+
+    #[tokio::test]
     async fn only_one_cross_session_confirmation_can_be_pending() {
         let manager = Arc::new(ChannelConfirmationManager::new(Duration::from_secs(2)));
         let first_manager = manager.clone();
