@@ -50,7 +50,11 @@ impl WakeWordSpotter {
         config.validate()?;
         validate_phrase(&config.phrase)?;
 
-        let phrase = config.phrase.split_whitespace().collect::<Vec<_>>().join(" ");
+        let phrase = config
+            .phrase
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
         let model_path = resolve_model_path(&config.model_path);
         let script_path = resolve_worker_script()?;
         let python = resolve_python();
@@ -105,7 +109,9 @@ impl WakeWordSpotter {
         thread::Builder::new()
             .name("pico-wake-events".into())
             .spawn(move || read_worker_events(stdout, event_tx, reader_alive))
-            .map_err(|error| PicoError::Audio(format!("Could not start wake event reader: {error}")))?;
+            .map_err(|error| {
+                PicoError::Audio(format!("Could not start wake event reader: {error}"))
+            })?;
 
         match event_rx.recv_timeout(STARTUP_TIMEOUT) {
             Ok(WorkerEvent::Ready) => Ok(Self {
@@ -118,7 +124,9 @@ impl WakeWordSpotter {
             Ok(WorkerEvent::Error(message)) => {
                 let _ = child.kill();
                 let _ = child.wait();
-                Err(PicoError::Audio(format!("Local wake-word runtime failed: {message}")))
+                Err(PicoError::Audio(format!(
+                    "Local wake-word runtime failed: {message}"
+                )))
             }
             Ok(WorkerEvent::Match(_)) => {
                 let _ = child.kill();
@@ -208,8 +216,13 @@ fn validate_phrase(phrase: &str) -> Result<()> {
     if value.is_empty()
         || value.len() > 64
         || !value.is_ascii()
-        || !value.chars().next().is_some_and(|c| c.is_ascii_alphanumeric())
-        || value.chars().any(|c| !(c.is_ascii_alphanumeric() || " '-".contains(c)))
+        || !value
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphanumeric())
+        || value
+            .chars()
+            .any(|c| !(c.is_ascii_alphanumeric() || " '-".contains(c)))
         || value.split_whitespace().count() > 5
     {
         return Err(PicoError::Config(
@@ -225,7 +238,10 @@ fn write_pcm_frames(mut stdin: std::process::ChildStdin, rx: Receiver<Vec<i16>>)
         if samples.is_empty() || samples.len() > MAX_PCM_SAMPLES {
             continue;
         }
-        if stdin.write_all(&(samples.len() as u32).to_le_bytes()).is_err() {
+        if stdin
+            .write_all(&(samples.len() as u32).to_le_bytes())
+            .is_err()
+        {
             break;
         }
         let mut pcm = Vec::with_capacity(samples.len() * 2);
@@ -258,13 +274,16 @@ fn read_worker_events(
                 }
             }
             Some("wake") => {
-                if tx.try_send(WorkerEvent::Match(
-                    value
-                        .get("keyword")
-                        .and_then(Value::as_str)
-                        .unwrap_or_default()
-                        .to_string(),
-                )).is_err() {
+                if tx
+                    .try_send(WorkerEvent::Match(
+                        value
+                            .get("keyword")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_string(),
+                    ))
+                    .is_err()
+                {
                     tracing::warn!("Wake-word event queue is full; dropping duplicate event");
                 }
             }
@@ -319,23 +338,26 @@ fn resolve_worker_script() -> Result<PathBuf> {
     if let Ok(current) = std::env::current_dir() {
         candidates.push(current.join("scripts").join("wakeword_service.py"));
     }
-    candidates.push(
-        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../scripts/wakeword_service.py"),
-    );
+    candidates
+        .push(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../scripts/wakeword_service.py"));
     candidates
         .into_iter()
         .find(|path| path.is_file())
-        .ok_or_else(|| PicoError::NotFound(
-            "pico-wakeword.py is missing. Reinstall Pico or run from a complete source checkout."
-                .into(),
-        ))
+        .ok_or_else(|| {
+            PicoError::NotFound(
+                "pico-wakeword.py is missing. Reinstall Pico or run from a complete source checkout."
+                    .into(),
+            )
+        })
 }
 
 fn resolve_model_path(path: &Path) -> PathBuf {
     // Migrate legacy config paths such as data/wakeword/pico.rpw without touching
     // the user's old personal-reference file.
-    if path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("rpw")) {
+    if path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("rpw"))
+    {
         let parent = path.parent().unwrap_or_else(|| Path::new("data/wakeword"));
         let model_dir = parent.join("sherpa-kws");
         return if model_dir.is_absolute() {
