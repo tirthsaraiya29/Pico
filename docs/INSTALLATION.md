@@ -9,7 +9,7 @@ Pico's source installers bootstrap the supported compiler toolchain and native d
 From a fresh Pico checkout, open PowerShell and run:
 
 ```powershell
-.\install.ps1
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
 ```
 
 Or double-click `Run-Pico.bat`.
@@ -21,7 +21,7 @@ The default application directory is `%LOCALAPPDATA%\Programs\Pico`. A least-pri
 To choose another install directory:
 
 ```powershell
-.\install.ps1 -InstallDir "$env:LOCALAPPDATA\Programs\Pico-Dev"
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -InstallDir "$env:LOCALAPPDATA\Programs\Pico-Dev"
 ```
 
 ### Linux (Debian/Ubuntu, Fedora, Arch, openSUSE)
@@ -55,7 +55,7 @@ Launch the desktop companion directly:
 Choose a different installation directory if the default already contains unrelated files:
 
 ```bash
-PICO_INSTALL_DIR="$HOME/.local/opt/pico" ./install.sh
+PICO_INSTALL_DIR="$HOME/.local/opt/pico" bash install.sh
 ```
 
 The installer enables a `systemd --user` service and a desktop-session autostart entry. The daemon starts after user login, not before the login screen; microphone and desktop audio access belong to the logged-in user. A working systemd user manager and graphical session are required.
@@ -94,7 +94,7 @@ Linux:
 
 The uninstallers verify Pico's install marker or recognised legacy layout before deleting anything. They remove only Pico-owned startup integration and executables. Existing unrelated commands are preserved.
 
-Use `-PurgeData` (Windows) or `--purge-data` (Linux) only when you intentionally want to delete local configuration, wake references, logs and other stored data. For a custom `PICO_INSTALL_DIR`, set the same variable when running the Linux uninstaller.
+Use `-PurgeData` (Windows) or `--purge-data` (Linux) only when you intentionally want to delete local configuration, wake references, logs and other stored data. For a custom `PICO_INSTALL_DIR`, set the same variable when running the Linux uninstaller, for example: `PICO_INSTALL_DIR="$HOME/.local/opt/pico" "$HOME/.local/opt/pico/uninstall.sh"`.
 
 ## Troubleshooting
 
