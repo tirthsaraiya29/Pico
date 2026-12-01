@@ -177,7 +177,7 @@ exit /b %errorlevel%
         & $stagedPython -m pip install --no-input --disable-pip-version-check -r $wakeRequirements
         if ($LASTEXITCODE -ne 0) { throw "Could not install the pinned offline wake-word runtime." }
         Set-Content -LiteralPath (Join-Path $stagedRuntime ".pico-runtime-manifest") -Value "pico-wake-runtime-v1" -NoNewline -Encoding ASCII
-        & $stagedPython $wakeWorkerSource --self-test --model-dir (Join-Path $InstallDir "data\wakeword\sherpa-kws") --phrase "Pico"
+        & $stagedPython $wakeWorkerSource --self-test --verify-model --model-dir (Join-Path $InstallDir "data\wakeword\sherpa-kws") --phrase "Pico"
         if ($LASTEXITCODE -ne 0) { throw "Neural wake-word runtime validation failed." }
         $runtimeStaged = $true
     }
