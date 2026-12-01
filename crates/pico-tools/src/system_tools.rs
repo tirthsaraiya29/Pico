@@ -102,7 +102,7 @@ impl Tool for KillProcessTool {
                 "pid": {
                     "type": "integer",
                     "minimum": 1,
-                    "maximum": 4294967295,
+                    "maximum": 4294967295u64,
                     "description": "Process ID to terminate"
                 },
                 "name": {
