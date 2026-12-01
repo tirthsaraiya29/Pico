@@ -140,7 +140,7 @@ enum UiAction {
     DeleteStash(String),
     SendPrompt,
     SelectClarification(usize),
-    ConfirmTool(String, bool),
+    ConfirmTool(String, String, bool),
     ToggleDaemonMute,
     InterruptDaemonSpeech,
     ClearAskHistory,
@@ -178,7 +178,7 @@ enum PlatformCommand {
 enum DaemonCommand {
     Refresh,
     SubmitPrompt(String),
-    RespondConfirmation(String, bool),
+    RespondConfirmation(String, String, bool),
     SetVoicePaused(bool),
     InterruptSpeech,
 }
@@ -670,10 +670,10 @@ impl CompanionApp {
                     .send(DaemonCommand::SubmitPrompt(choice.into()));
                 self.request_redraw();
             }
-            UiAction::ConfirmTool(req_id, approved) => {
+            UiAction::ConfirmTool(req_id, session_id, approved) => {
                 if self
                     .daemon_tx
-                    .send(DaemonCommand::RespondConfirmation(req_id, approved))
+                    .send(DaemonCommand::RespondConfirmation(req_id, session_id, approved))
                     .is_err()
                 {
                     self.set_toast("Daemon worker unavailable");
@@ -2451,12 +2451,20 @@ impl CompanionApp {
                         );
                         self.hit_boxes.push(HitBox {
                             rect: ok_b,
-                            action: UiAction::ConfirmTool(conf.request_id.clone(), true),
+                            action: UiAction::ConfirmTool(
+                                conf.request_id.clone(),
+                                conf.session_id.clone().unwrap_or_else(|| snap.active_session_id.clone()),
+                                true,
+                            ),
                             is_slider: false,
                         });
                         self.hit_boxes.push(HitBox {
                             rect: no_b,
-                            action: UiAction::ConfirmTool(conf.request_id.clone(), false),
+                            action: UiAction::ConfirmTool(
+                                conf.request_id.clone(),
+                                conf.session_id.clone().unwrap_or_else(|| snap.active_session_id.clone()),
+                                false,
+                            ),
                             is_slider: false,
                         });
                         chat_top += 68;
@@ -3281,13 +3289,14 @@ fn spawn_background_workers(
                             };
                             let _ = proxy.send_event(ev);
                         }
-                        Ok(DaemonCommand::RespondConfirmation(req_id, approved)) => {
+                        Ok(DaemonCommand::RespondConfirmation(req_id, session_id, approved)) => {
                             let tok = read_ipc_token(&token_path);
                             if let Err(e) = send_ipc_request_sync(
                                 &endpoint,
                                 tok.as_deref(),
                                 IpcRequest::RespondConfirmation {
                                     request_id: req_id,
+                                    session_id,
                                     approved,
                                 },
                             ) {

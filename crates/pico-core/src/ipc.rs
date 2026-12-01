@@ -43,6 +43,8 @@ pub struct DaemonSnapshot {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PendingConfirmationView {
     pub request_id: String,
+    #[serde(default)]
+    pub session_id: Option<String>,
     pub tool_name: String,
     pub arguments_preview: String,
 }
@@ -65,6 +67,7 @@ pub enum IpcRequest {
     },
     RespondConfirmation {
         request_id: String,
+        session_id: String,
         approved: bool,
     },
     SetVoicePaused {
