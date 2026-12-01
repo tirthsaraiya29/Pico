@@ -597,7 +597,7 @@
       <div class="label">02 // VOICE SURFACE</div>
       <h2>SPEAK ONCE. STAY IN FLOW.</h2>
       <p>A local wake phrase opens a short command window. The same audio worker feeds the detector and VAD; speech is withheld from STT until a match. The companion can answer with a small top nudge or a quiet circular listening treatment.</p>
-      <p>Wake matching uses a personal reference enrolled from your own recordings. It is on-device and has no cloud audio hop. Accuracy is being measured against real microphone and noise samples; the threshold defaults are not presented as a certified false-trigger rate.</p>
+      <p>Pico uses a pretrained streaming Zipformer keyword spotter. No voice samples or personal training are required; the configured English wake phrase is tokenized locally. Audio stays on-device, and the model is downloaded over HTTPS on first use. The threshold is a tuning control, not a 100% accuracy guarantee.</p>
       
       <div style="margin: 2rem 0; padding: 1rem; border: 1px solid var(--accent); border-left: 10px solid var(--accent); background: rgba(204,255,0,0.05);">
         <div class="label">WARNING: PRIVATE / LOCAL</div>
