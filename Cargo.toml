@@ -1,3 +1,4 @@
+# Runtime reliability validation: run the canonical workspace formatter and dependency check.
 [workspace]
 members = [
     "crates/pico-core",
