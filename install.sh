@@ -94,10 +94,10 @@ if [[ -e "$INSTALL_ROOT" ]]; then
         fail "Install directory already contains files that Pico cannot identify as its own: $INSTALL_ROOT. Nothing there was changed. Choose a new path with PICO_INSTALL_DIR=/path/to/pico."
     fi
 fi
-if [[ -e "$UNIT_FILE" ]] && ! grep -Fq "$MANIFEST_VALUE" "$UNIT_FILE" && { ! grep -Fq "Description=Pico Local Assistant Runtime" "$UNIT_FILE" || ! grep -Fq "$INSTALL_ROOT/pico-cli" "$UNIT_FILE"; }; then
+if [[ -e "$UNIT_FILE" ]] && ! { { grep -Fq "$MANIFEST_VALUE" "$UNIT_FILE" || grep -Fq "Description=Pico Local Assistant Runtime" "$UNIT_FILE"; } && grep -Fq "$INSTALL_ROOT/pico-cli" "$UNIT_FILE"; }; then
     fail "A different user service already occupies $UNIT_FILE. It was left untouched."
 fi
-if [[ -e "$AUTOSTART_FILE" ]] && ! grep -Fq "$MANIFEST_VALUE" "$AUTOSTART_FILE" && { ! grep -Fq "Name=Pico Companion" "$AUTOSTART_FILE" || ! grep -Fq "$BIN_ROOT/pico" "$AUTOSTART_FILE"; }; then
+if [[ -e "$AUTOSTART_FILE" ]] && ! { { grep -Fq "$MANIFEST_VALUE" "$AUTOSTART_FILE" && grep -Fq "$INSTALL_ROOT/bin/pico-assistant" "$AUTOSTART_FILE"; } || { grep -Fq "Name=Pico Companion" "$AUTOSTART_FILE" && grep -Fq "$BIN_ROOT/pico" "$AUTOSTART_FILE"; }; }; then
     fail "A different desktop autostart entry already occupies $AUTOSTART_FILE. It was left untouched."
 fi
 
@@ -181,6 +181,7 @@ EOF
 
 cat > "$stage/pico.desktop" <<EOF
 [Desktop Entry]
+# $MANIFEST_VALUE
 Type=Application
 Name=Pico Companion
 Comment=Local voice and desktop companion
