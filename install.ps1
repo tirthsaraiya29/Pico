@@ -60,6 +60,41 @@ if (-not (Get-Command cargo.exe -ErrorAction SilentlyContinue)) { throw "Cargo i
 $rustVersionText = (& rustc.exe --version).Split()[1]
 if ([version]$rustVersionText -lt [version]"1.88.0") { throw "Pico requires Rust 1.88 or newer. Found $rustVersionText." }
 
+# Do not adopt an arbitrary directory or overwrite unrelated files. A manifest
+# marks new installs; the previous complete Pico layout is accepted for upgrades.
+$manifestPath = Join-Path $InstallDir ".pico-install-manifest"
+$legacyInstall = (
+    (Test-Path -LiteralPath (Join-Path $InstallDir "Pico.ps1") -PathType Leaf) -and
+    (Test-Path -LiteralPath (Join-Path $InstallDir "Pico.cmd") -PathType Leaf) -and
+    (Test-Path -LiteralPath (Join-Path $InstallDir "pico-cli.exe") -PathType Leaf) -and
+    (Test-Path -LiteralPath (Join-Path $InstallDir "pico-desktop.exe") -PathType Leaf)
+)
+$markedInstall = $false
+if (Test-Path -LiteralPath $manifestPath -PathType Leaf) {
+    $marker = (Get-Content -LiteralPath $manifestPath -Raw).Trim()
+    if ($marker -ne "pico-installer-v1") { throw "Install directory has an unrecognized Pico manifest. No files were changed: $InstallDir" }
+    $markedInstall = $true
+}
+$ownedLayout = $markedInstall -or $legacyInstall
+foreach ($name in @("pico-cli.exe", "pico-desktop.exe", "Pico.ps1", "Pico.cmd", "Uninstall-Pico.ps1")) {
+    $candidate = Join-Path $InstallDir $name
+    if ((Test-Path -LiteralPath $candidate) -and -not $ownedLayout) {
+        throw "Refusing to overwrite an existing file not owned by Pico: $candidate. Choose another InstallDir with -InstallDir."
+    }
+}
+
+$taskName = "Pico Assistant (User)"
+$existingTask = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+if ($existingTask) {
+    $expectedLauncher = Join-Path $InstallDir "Pico.ps1"
+    $taskOwned = @($existingTask.Actions | Where-Object {
+        $_.Arguments -and $_.Arguments.IndexOf($expectedLauncher, [System.StringComparison]::OrdinalIgnoreCase) -ge 0
+    }).Count -gt 0
+    if (-not $taskOwned) {
+        throw "A different Windows Scheduled Task already uses the name '$taskName'. It was left untouched. Remove or rename that task, or choose a different task name."
+    }
+}
+
 $stage = Join-Path $env:TEMP ("pico-install-" + [guid]::NewGuid().ToString("N"))
 $backup = Join-Path $stage "backup"
 $binNames = @("pico-cli.exe", "pico-desktop.exe")
@@ -139,6 +174,7 @@ try {
     if (Test-Path -LiteralPath $uninstaller -PathType Leaf) {
         Copy-Item -LiteralPath $uninstaller -Destination (Join-Path $InstallDir "Uninstall-Pico.ps1") -Force
     }
+    Set-Content -LiteralPath $manifestPath -Value "pico-installer-v1" -Encoding ASCII
     Write-Host ""
     Write-Host "Pico installed to: $InstallDir" -ForegroundColor Green
     Write-Host "Rust toolchain: $(& rustc.exe --version)"
