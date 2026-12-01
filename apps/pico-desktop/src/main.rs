@@ -708,7 +708,11 @@ impl CompanionApp {
                     self.request_redraw();
                     return;
                 }
-                if self.daemon_tx.send(DaemonCommand::InterruptSpeech(session_id)).is_err() {
+                if self
+                    .daemon_tx
+                    .send(DaemonCommand::InterruptSpeech(session_id))
+                    .is_err()
+                {
                     self.set_toast("Daemon worker unavailable");
                     self.request_redraw();
                 }
@@ -2407,7 +2411,10 @@ impl CompanionApp {
                 self.hit_boxes.push(HitBox {
                     rect: stop_b,
                     action: UiAction::InterruptDaemonSpeech(
-                        self.daemon_snapshot.as_ref().map(|snapshot| snapshot.active_session_id.clone()).unwrap_or_default(),
+                        self.daemon_snapshot
+                            .as_ref()
+                            .map(|snapshot| snapshot.active_session_id.clone())
+                            .unwrap_or_default(),
                     ),
                     is_slider: false,
                 });

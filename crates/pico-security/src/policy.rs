@@ -501,10 +501,14 @@ mod tests {
         let manager = Arc::new(ChannelConfirmationManager::new(Duration::from_secs(2)));
         let waiter_manager = manager.clone();
         let waiter = tokio::spawn(async move {
-            waiter_manager.request_confirmation_for_session(
-                Some("session-cancel"), "cancel-request", "delete_file",
-                &serde_json::json!({"path":"cancel.txt"})
-            ).await
+            waiter_manager
+                .request_confirmation_for_session(
+                    Some("session-cancel"),
+                    "cancel-request",
+                    "delete_file",
+                    &serde_json::json!({"path":"cancel.txt"}),
+                )
+                .await
         });
         tokio::time::sleep(Duration::from_millis(20)).await;
         manager.cancel_session("session-cancel").await;
