@@ -91,7 +91,11 @@ if [[ "$PURGE_DATA" == true ]]; then
     rm -rf -- "$INSTALL_ROOT" "$CONFIG_ROOT"
     echo "Pico binaries and user data removed."
 else
-    rm -f -- "$INSTALL_ROOT/pico-cli" "$INSTALL_ROOT/pico-desktop" "$INSTALL_ROOT/bin/pico-assistant"
+    rm -f -- "$INSTALL_ROOT/pico-cli" "$INSTALL_ROOT/pico-desktop" "$INSTALL_ROOT/pico-wakeword.py" "$INSTALL_ROOT/bin/pico-assistant"
+    runtime_marker="$INSTALL_ROOT/.runtime/.pico-runtime-manifest"
+    if [[ -f "$runtime_marker" ]] && [[ "$(cat -- "$runtime_marker")" == "pico-wake-runtime-v1" ]]; then
+        rm -rf -- "$INSTALL_ROOT/.runtime"
+    fi
     rmdir -- "$INSTALL_ROOT/bin" 2>/dev/null || true
     echo "Pico startup integration and executables removed."
     echo "Configuration and data preserved in $CONFIG_ROOT and $INSTALL_ROOT."
