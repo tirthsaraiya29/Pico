@@ -176,6 +176,21 @@ impl ChannelConfirmationManager {
         Ok(())
     }
 
+    /// Cancels and consumes all pending approvals belonging to one conversation session.
+    pub async fn cancel_session(&self, session_id: &str) {
+        let mut map = self.pending.lock().await;
+        let request_ids: Vec<String> = map
+            .iter()
+            .filter(|(_, entry)| entry.session_id.as_deref() == Some(session_id))
+            .map(|(request_id, _)| request_id.clone())
+            .collect();
+        for request_id in request_ids {
+            if let Some(entry) = map.remove(&request_id) {
+                let _ = entry.sender.send(false);
+            }
+        }
+    }
+
     /// Strict response check validating session binding, tool identity, argument digest, single-use, and expiry.
     pub async fn respond_verified(
         &self,

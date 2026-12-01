@@ -142,7 +142,7 @@ enum UiAction {
     SelectClarification(usize),
     ConfirmTool(String, String, bool),
     ToggleDaemonMute,
-    InterruptDaemonSpeech,
+    InterruptDaemonSpeech(String),
     ClearAskHistory,
     CycleWakeUiMode,
     DismissWakeUi,
@@ -180,7 +180,7 @@ enum DaemonCommand {
     SubmitPrompt(String),
     RespondConfirmation(String, String, bool),
     SetVoicePaused(bool),
-    InterruptSpeech,
+    InterruptSpeech(String),
 }
 
 #[derive(Clone, Copy)]
@@ -702,13 +702,13 @@ impl CompanionApp {
                     self.request_redraw();
                 }
             }
-            UiAction::InterruptDaemonSpeech => {
+            UiAction::InterruptDaemonSpeech(session_id) => {
                 if self.daemon_snapshot.is_none() {
                     self.set_toast("Daemon offline: run 'pico daemon'");
                     self.request_redraw();
                     return;
                 }
-                if self.daemon_tx.send(DaemonCommand::InterruptSpeech).is_err() {
+                if self.daemon_tx.send(DaemonCommand::InterruptSpeech(session_id)).is_err() {
                     self.set_toast("Daemon worker unavailable");
                     self.request_redraw();
                 }
@@ -2406,7 +2406,9 @@ impl CompanionApp {
                 });
                 self.hit_boxes.push(HitBox {
                     rect: stop_b,
-                    action: UiAction::InterruptDaemonSpeech,
+                    action: UiAction::InterruptDaemonSpeech(
+                        self.daemon_snapshot.as_ref().map(|snapshot| snapshot.active_session_id.clone()).unwrap_or_default(),
+                    ),
                     is_slider: false,
                 });
 
@@ -3337,12 +3339,12 @@ fn spawn_background_workers(
                             let _ = proxy
                                 .send_event(CompanionEvent::DaemonSnapshotUpdated(poll_refresh()));
                         }
-                        Ok(DaemonCommand::InterruptSpeech) => {
+                        Ok(DaemonCommand::InterruptSpeech(session_id)) => {
                             let tok = read_ipc_token(&token_path);
                             if let Err(e) = send_ipc_request_sync(
                                 &endpoint,
                                 tok.as_deref(),
-                                IpcRequest::InterruptSpeech,
+                                IpcRequest::InterruptSpeech { session_id },
                             ) {
                                 let _ = proxy.send_event(CompanionEvent::PlatformActionResult {
                                     message: None,
