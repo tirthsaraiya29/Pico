@@ -51,6 +51,14 @@ def emit(kind: str, **fields: object) -> None:
     sys.stdout.flush()
 
 
+def sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as source:
+        for chunk in iter(lambda: source.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
 def safe_phrase(value: str) -> str:
     phrase = " ".join(value.split())
     if not phrase or len(phrase) > 64:
@@ -98,11 +106,15 @@ def prepare_model(model_dir: Path) -> dict[str, Path]:
         except (OSError, UnicodeError):
             raise RuntimeError("Cached wake model is missing its integrity marker.") from None
         if (
-            len(marker_lines) != 2
+            len(marker_lines) != 2 + len(REQUIRED_FILES)
             or marker_lines[0] != MODEL_ID
             or not re.fullmatch(r"[0-9a-f]{64}", marker_lines[1])
         ):
-            raise RuntimeError("Cached wake model failed its integrity marker check.")
+            raise RuntimeError("Cached wake model failed its integrity manifest check.")
+        for index, name in enumerate(sorted(REQUIRED_FILES), start=2):
+            expected = f"{name} {sha256_file(existing[name])}"
+            if marker_lines[index] != expected:
+                raise RuntimeError(f"Cached wake model file failed its SHA-256 check: {name}")
         return existing
 
     if model_dir.exists():
@@ -166,8 +178,14 @@ def prepare_model(model_dir: Path) -> dict[str, Path]:
         missing = set(REQUIRED_FILES) - found
         if missing:
             raise RuntimeError("Model archive is missing required files: " + ", ".join(sorted(missing)))
+        manifest_lines = [
+            MODEL_ID,
+            hashlib.sha256(archive).hexdigest(),
+        ]
+        for name in sorted(REQUIRED_FILES):
+            manifest_lines.append(f"{name} {sha256_file(staging / name)}")
         (staging / ".pico-model").write_text(
-            MODEL_ID + "\n" + hashlib.sha256(archive).hexdigest() + "\n",
+            "\n".join(manifest_lines) + "\n",
             encoding="ascii",
         )
         try:
