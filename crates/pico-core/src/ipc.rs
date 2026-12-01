@@ -4,7 +4,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 
 /// Current wire protocol version for Pico local IPC daemon communications.
-pub const IPC_PROTOCOL_VERSION: u32 = 1;
+pub const IPC_PROTOCOL_VERSION: u32 = 2;
 
 /// Maximum bounded JSON line size accepted over local IPC (64 KB).
 pub const MAX_IPC_FRAME_BYTES: usize = 65_536;
@@ -103,14 +103,14 @@ pub fn default_ipc_endpoint() -> String {
             .chars()
             .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
             .collect();
-        format!(r"\\.\pipe\pico-assistant-v1-{}", clean)
+        format!(r"\\.\pipe\pico-assistant-v2-{}", clean)
     }
     #[cfg(not(target_os = "windows"))]
     {
         if let Ok(xdg) = std::env::var("XDG_RUNTIME_DIR") {
             let trimmed = xdg.trim();
             if !trimmed.is_empty() {
-                return format!("{}/pico-assistant-v1.sock", trimmed.trim_end_matches('/'));
+                return format!("{}/pico-assistant-v2.sock", trimmed.trim_end_matches('/'));
             }
         }
         let user = std::env::var("USER").unwrap_or_else(|_| "user".into());
@@ -118,7 +118,7 @@ pub fn default_ipc_endpoint() -> String {
             .chars()
             .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
             .collect();
-        format!("/tmp/pico-assistant-v1-{}.sock", clean)
+        format!("/tmp/pico-assistant-v2-{}.sock", clean)
     }
 }
 
@@ -129,19 +129,19 @@ pub fn default_ipc_token_path() -> PathBuf {
         if let Ok(local_app_data) = std::env::var("LOCALAPPDATA") {
             return PathBuf::from(local_app_data)
                 .join("Pico")
-                .join("pico-assistant-v1.token");
+                .join("pico-assistant-v2.token");
         }
-        PathBuf::from("data/pico-assistant-v1.token")
+        PathBuf::from("data/pico-assistant-v2.token")
     }
     #[cfg(not(target_os = "windows"))]
     {
         if let Ok(xdg) = std::env::var("XDG_RUNTIME_DIR") {
             let trimmed = xdg.trim();
             if !trimmed.is_empty() {
-                return Path::new(trimmed).join("pico-assistant-v1.token");
+                return Path::new(trimmed).join("pico-assistant-v2.token");
             }
         }
-        PathBuf::from("data/pico-assistant-v1.token")
+        PathBuf::from("data/pico-assistant-v2.token")
     }
 }
 
