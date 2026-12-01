@@ -29,6 +29,15 @@ function Test-MsvcBuildTools {
     $installation = & $vswhere -latest -products "*" -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
     return [bool]($installation -and $installation.Trim())
 }
+function Get-MsvcDevCmd {
+    $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
+    if (-not (Test-Path -LiteralPath $vswhere)) { throw "Visual Studio vswhere.exe was not found after installing Build Tools." }
+    $installation = (& $vswhere -latest -products "*" -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath | Select-Object -First 1).Trim()
+    if (-not $installation) { throw "The Visual Studio C++ installation path could not be resolved." }
+    $devCmd = Join-Path $installation "Common7\Tools\VsDevCmd.bat"
+    if (-not (Test-Path -LiteralPath $devCmd -PathType Leaf)) { throw "Visual Studio developer environment script is missing: $devCmd" }
+    return $devCmd
+}
 
 # Install Rust automatically when it is absent. The rustup package is installed
 # per-user; Visual Studio's native C++ workload is installed by Microsoft's
@@ -104,11 +113,19 @@ try {
     New-Item -ItemType Directory -Path $stage -Force | Out-Null
     New-Item -ItemType Directory -Path $backup -Force | Out-Null
     Write-Host "Building Pico with locked release dependencies..." -ForegroundColor Cyan
-    Push-Location $repoRoot
-    try {
-        & cargo.exe build --locked --release --manifest-path (Join-Path $repoRoot "Cargo.toml") -p pico-cli -p pico-desktop
-        if ($LASTEXITCODE -ne 0) { throw "Cargo build failed with exit code $LASTEXITCODE." }
-    } finally { Pop-Location }
+    $vsDevCmd = Get-MsvcDevCmd
+    $buildScriptPath = Join-Path $stage "build-pico.cmd"
+    $buildScript = @"
+@echo off
+call "$vsDevCmd" -no_logo -arch=x64 -host_arch=x64
+if errorlevel 1 exit /b %errorlevel%
+cd /d "$repoRoot"
+cargo.exe build --locked --release --manifest-path "$repoRoot\Cargo.toml" -p pico-cli -p pico-desktop
+exit /b %errorlevel%
+"@
+    Set-Content -LiteralPath $buildScriptPath -Value $buildScript -Encoding ASCII
+    & $env:ComSpec /d /c "`"$buildScriptPath`""
+    if ($LASTEXITCODE -ne 0) { throw "Cargo build failed in the Visual Studio developer environment (exit code $LASTEXITCODE)." }
 
     foreach ($name in $binNames) {
         $source = Join-Path $repoRoot ("target\release\" + $name)
