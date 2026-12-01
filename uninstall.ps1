@@ -7,6 +7,10 @@ param(
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
 $taskName = "Pico Assistant (User)"
+if (-not (Test-Path -LiteralPath $InstallDir -PathType Container)) {
+    Write-Host "Pico install directory is already absent."
+    exit 0
+}
 $manifestPath = Join-Path $InstallDir ".pico-install-manifest"
 $markerOwned = $false
 if (Test-Path -LiteralPath $manifestPath -PathType Leaf) {
