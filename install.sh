@@ -19,6 +19,8 @@ stage=""
 rust_tmp=""
 transaction_started=false
 committed=false
+backup_dir=""
+conflict_paths=()
 config_created=false
 old_enabled=false
 old_active=false
@@ -142,7 +144,13 @@ fi
 # ownership is established by our marker or the recognised legacy service.
 if [[ "$owned" != true && "$legacy" != true ]]; then
     for managed in "$INSTALL_ROOT/pico-cli" "$INSTALL_ROOT/pico-desktop" "$INSTALL_ROOT/bin/pico-assistant" "$INSTALL_ROOT/uninstall.sh" "$INSTALL_ROOT/$MANIFEST"; do
-        has_path "$managed" && fail "Existing file blocks Pico's managed destination but cannot be verified as Pico-owned: $managed. It has been left untouched. Back it up or move it manually only after inspecting it."
+        if has_path "$managed"; then
+            # Never execute or blindly discard an unverified occupant. Regular
+            # files and symlinks are preserved in a durable backup before the
+            # managed destination is atomically replaced.
+            [[ -f "$managed" || -L "$managed" ]] || fail "Unverified managed destination is not a regular file or symlink; left untouched: $managed"
+            conflict_paths+=("$managed")
+        fi
     done
 fi
 
@@ -178,6 +186,18 @@ for binary in pico-cli pico-desktop; do
     install -m 0755 "$source" "$stage/$binary"
 done
 [[ -f "$ROOT/configs/pico.toml" ]] || fail "Default configuration missing."
+
+# Preserve unverified occupants of managed paths in a durable backup.
+if (("${#conflict_paths[@]}")); then
+    backup_dir="$(mktemp -d "$INSTALL_ROOT/.pico-backup.XXXXXX")"
+    : > "$backup_dir/README.txt"
+    for i in "${!conflict_paths[@]}"; do
+        managed="${conflict_paths[$i]}"
+        cp -a -- "$managed" "$backup_dir/$i"
+        printf '%s\t%s\n' "$i" "$managed" >> "$backup_dir/README.txt"
+    done
+    printf 'Preserved unverified existing files in: %s\n' "$backup_dir"
+fi
 
 atomic_install() {
     local src="$1" dst="$2" mode="$3" tmp
