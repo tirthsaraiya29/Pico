@@ -14,7 +14,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
 
 Or double-click `Run-Pico.bat`.
 
-The installer uses Windows Package Manager (`winget`) to install Rustup and Visual Studio 2022 Build Tools with the C++ workload when missing. It installs stable Rust plus `rustfmt` and `clippy`, validates the minimum supported compiler version, and builds `pico-cli.exe` and `pico-desktop.exe` using the committed lockfile.
+The installer uses Windows Package Manager (`winget`) to install Rustup and Visual Studio 2022 Build Tools with the C++ workload when missing. It installs stable Rust plus `rustfmt` and `clippy`, validates the minimum supported compiler version, initializes the Visual Studio developer environment so `cl.exe` and `link.exe` are available to Cargo, and builds `pico-cli.exe` and `pico-desktop.exe` using the committed lockfile.
 
 The default application directory is `%LOCALAPPDATA%\Programs\Pico`. A least-privilege Scheduled Task named `Pico Assistant (User)` starts Pico in the signed-in user's interactive session. It does not run as LocalSystem. Visual Studio Build Tools may request UAC elevation. `winget` / Microsoft App Installer must be available.
 
