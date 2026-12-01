@@ -706,6 +706,7 @@ async fn run_voice_loop(
                             arguments_preview: arguments.to_string(),
                         });
                     }
+                    let mut voice_confirmation_queued = false;
                     if voice_confirmation_enabled {
                         if let Some(session_id) = session_id {
                             let mut queue = pending_event_queue.lock().await;
@@ -719,12 +720,13 @@ async fn run_voice_loop(
                                     tool.clone(),
                                     tokio::time::Instant::now(),
                                 ));
+                                voice_confirmation_queued = true;
                             } else {
-                                println!("{} Voice confirmation queue is full; use the companion UI.", "[WARN]".yellow());
+                                println!("{} Voice confirmation queue is full.", "[WARN]".yellow());
                             }
                         }
                     }
-                    if voice_confirmation_enabled {
+                    if voice_confirmation_queued {
                         println!(
                             "\n{} Dangerous operation: {}\nReason: {}\nSay 'confirm' to proceed, or 'cancel' to abort.",
                             "[CONFIRMATION REQUIRED]".magenta().bold(),
