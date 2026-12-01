@@ -228,12 +228,11 @@ fn write_pcm_frames(mut stdin: std::process::ChildStdin, rx: Receiver<Vec<i16>>)
         if stdin.write_all(&(samples.len() as u32).to_le_bytes()).is_err() {
             break;
         }
+        let mut pcm = Vec::with_capacity(samples.len() * 2);
         for sample in &samples {
-            if stdin.write_all(&sample.to_le_bytes()).is_err() {
-                return;
-            }
+            pcm.extend_from_slice(&sample.to_le_bytes());
         }
-        if stdin.flush().is_err() {
+        if stdin.write_all(&pcm).is_err() {
             break;
         }
     }
