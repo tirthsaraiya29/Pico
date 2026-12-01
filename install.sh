@@ -197,11 +197,15 @@ done
 runtime_staged=false
 if has_path "$INSTALL_ROOT/.runtime"; then
     runtime_python="$INSTALL_ROOT/.runtime/bin/python"
-    [[ -x "$runtime_python" ]] || fail "Existing .runtime is not a Pico Python environment; left untouched: $INSTALL_ROOT/.runtime"
+    runtime_marker="$INSTALL_ROOT/.runtime/.pico-runtime-manifest"
+    [[ -x "$runtime_python" && -f "$runtime_marker" ]] || fail "Existing .runtime is not a verified Pico Python environment; left untouched: $INSTALL_ROOT/.runtime"
+    [[ "$(cat -- "$runtime_marker")" == "pico-wake-runtime-v1" ]] || fail "Existing .runtime has an unrecognized ownership marker; left untouched: $INSTALL_ROOT/.runtime"
     "$runtime_python" -c "import importlib.metadata as m, numpy, sherpa_onnx; assert m.version('sherpa-onnx') == '2.0.3' and m.version('sentencepiece') == '0.2.0'" || fail "Existing wake runtime is incomplete or has incompatible pinned packages; left untouched: $INSTALL_ROOT/.runtime"
 else
     python3 -m venv "$stage/.runtime"
     "$stage/.runtime/bin/python" -m pip install --no-input --disable-pip-version-check -r "$ROOT/scripts/wakeword-requirements.txt"
+    printf '%s\\n' 'pico-wake-runtime-v1' > "$stage/.runtime/.pico-runtime-manifest"
+    chmod 0600 "$stage/.runtime/.pico-runtime-manifest"
     "$stage/.runtime/bin/python" "$ROOT/scripts/wakeword_service.py" --self-test --model-dir "$INSTALL_ROOT/data/wakeword/sherpa-kws" --phrase Pico || fail "Neural wake-word runtime validation failed."
     runtime_staged=true
 fi
