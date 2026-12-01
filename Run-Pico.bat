@@ -2,21 +2,14 @@
 setlocal
 cd /d "%~dp0"
 
-if not exist "target\release\pico-desktop.exe" (
-    echo Building Pico release binaries...
-    cargo build --release -p pico-cli -p pico-desktop
-    if errorlevel 1 exit /b 1
+echo Installing Pico and checking all prerequisites...
+powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%~dp0install.ps1"
+if errorlevel 1 (
+    echo.
+    echo Pico installation failed. Review the error above and rerun this installer.
+    exit /b 1
 )
 
-if not exist "target\release\pico-cli.exe" (
-    echo Building pico-cli release binary...
-    cargo build --release -p pico-cli
-    if errorlevel 1 exit /b 1
-)
-
-echo Starting Pico local assistant daemon...
-start "Pico Assistant Daemon" /min "%~dp0target\release\pico-cli.exe" --config "%~dp0configs\pico.toml" daemon
-
-timeout /t 1 /nobreak >nul
-echo Starting Pico Desktop Companion...
-start "" "%~dp0target\release\pico-desktop.exe"
+echo.
+echo Pico installation completed. The per-user startup task has been registered and started.
+echo Launch Pico from: "%LOCALAPPDATA%\Programs\Pico\Pico.cmd"
