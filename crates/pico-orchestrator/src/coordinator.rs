@@ -919,6 +919,42 @@ fn split_compound_queries(input: &str) -> Vec<String> {
 }
 
 #[cfg(test)]
+mod session_turn_state_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn learning_observations_are_isolated_by_session() {
+        let store = Arc::new(Mutex::new(HashMap::new()));
+        let session_a = SessionId::new();
+        let session_b = SessionId::new();
+
+        remember_session_observation(&store, session_a, "observation-a".into()).await;
+        remember_session_observation(&store, session_b, "observation-b".into()).await;
+
+        let guard = store.lock().await;
+        assert_eq!(guard.get(&session_a).map(String::as_str), Some("observation-a"));
+        assert_eq!(guard.get(&session_b).map(String::as_str), Some("observation-b"));
+    }
+
+    #[tokio::test]
+    async fn cancellation_waiter_observes_only_its_own_token() {
+        let token_a = Arc::new(AtomicBool::new(false));
+        let token_b = Arc::new(AtomicBool::new(false));
+        let waiter_a = tokio::spawn(wait_until_cancelled(token_a.clone()));
+        let waiter_b = tokio::spawn(wait_until_cancelled(token_b.clone()));
+
+        token_a.store(true, Ordering::Release);
+        tokio::time::timeout(std::time::Duration::from_secs(1), waiter_a)
+            .await.expect("session A cancellation timed out").unwrap();
+        assert!(!token_b.load(Ordering::Acquire));
+
+        token_b.store(true, Ordering::Release);
+        tokio::time::timeout(std::time::Duration::from_secs(1), waiter_b)
+            .await.expect("session B cancellation timed out").unwrap();
+    }
+}
+
+#[cfg(test)]
 mod host_platform_ingestion_tests {
     use super::*;
 
