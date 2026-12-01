@@ -37,6 +37,8 @@ need_packages=0
 command -v pkg-config >/dev/null 2>&1 || need_packages=1
 command -v curl >/dev/null 2>&1 || need_packages=1
 command -v cc >/dev/null 2>&1 || need_packages=1
+command -v c++ >/dev/null 2>&1 || need_packages=1
+command -v make >/dev/null 2>&1 || need_packages=1
 command -v espeak-ng >/dev/null 2>&1 || need_packages=1
 command -v cmake >/dev/null 2>&1 || need_packages=1
 if command -v pkg-config >/dev/null 2>&1; then
