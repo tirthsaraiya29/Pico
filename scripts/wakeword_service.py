@@ -55,7 +55,7 @@ def safe_phrase(value: str) -> str:
     phrase = " ".join(value.split())
     if not phrase or len(phrase) > 64:
         raise ValueError("Wake phrase must contain 1–64 characters.")
-    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 '’-]{0,63}", phrase):
+    if not phrase.isascii() or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 '-]{0,63}", phrase):
         raise ValueError("The bundled wake model supports English letters, digits, spaces and apostrophes.")
     if len(phrase.split()) > 5:
         raise ValueError("Use a wake phrase of at most five words.")
