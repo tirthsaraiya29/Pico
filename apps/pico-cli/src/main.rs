@@ -523,9 +523,7 @@ async fn run_voice_loop(
         while let Ok(event) = event_rx.recv().await {
             match event {
                 PicoEvent::WakeWordDetected {
-                    phrase,
-                    sequence,
-                    ..
+                    phrase, sequence, ..
                 } => {
                     println!(
                         "\n{} Wake phrase '{}' matched (event {}).",
