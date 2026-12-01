@@ -69,9 +69,8 @@ pub struct PicoRuntime {
     memory: Arc<MemoryManager>,
     voice: Arc<VoicePipeline>,
     event_tx: broadcast::Sender<PicoEvent>,
-    is_cancelled: Arc<AtomicBool>,
-    active_turn_cancel: Arc<Mutex<Option<Arc<AtomicBool>>>>,
-    last_observation_id: Arc<Mutex<Option<String>>>,
+    active_turn_cancels: std::sync::Mutex<HashMap<SessionId, Arc<AtomicBool>>>,
+    last_observation_by_session: Arc<Mutex<HashMap<SessionId, String>>>,
     clarifications: ClarificationStore,
 }
 
@@ -105,9 +104,10 @@ impl PicoRuntime {
         let sid_ref = Arc::new(Mutex::new(SessionId::new()));
         let mut confirmation_mgr = ChannelConfirmationManager::new(confirmation_timeout);
         let ev_sender = event_tx.clone();
-        let prompt_sid_ref = sid_ref.clone();
-        confirmation_mgr.set_prompt_callback(Arc::new(move |req_id, tool, args| {
-            let sid = prompt_sid_ref.try_lock().ok().map(|g| *g);
+        confirmation_mgr.set_prompt_callback(Arc::new(move |session_id, req_id, tool, args| {
+            let sid = session_id
+                .and_then(|raw| uuid::Uuid::parse_str(raw).ok())
+                .map(SessionId);
             let _ = ev_sender.send(PicoEvent::ToolPermissionPrompt {
                 session_id: sid,
                 call_id: req_id.to_string(),
@@ -189,15 +189,21 @@ impl PicoRuntime {
             memory,
             voice,
             event_tx,
-            is_cancelled: Arc::new(AtomicBool::new(false)),
-            active_turn_cancel: Arc::new(Mutex::new(None)),
-            last_observation_id: Arc::new(Mutex::new(None)),
+            active_turn_cancels: std::sync::Mutex::new(HashMap::new()),
+            last_observation_by_session: Arc::new(Mutex::new(HashMap::new())),
             clarifications: Arc::new(Mutex::new(HashMap::new())),
         })
     }
 
-    pub async fn respond_confirmation(&self, request_id: &str, approved: bool) -> Result<()> {
-        self.confirmation_mgr.respond(request_id, approved).await
+    pub async fn respond_confirmation(
+        &self,
+        request_id: &str,
+        session_id: &str,
+        approved: bool,
+    ) -> Result<()> {
+        self.confirmation_mgr
+            .respond_for_session(request_id, Some(session_id), approved)
+            .await
     }
 
     pub async fn set_confirmation_provider(&self, provider: Arc<dyn ConfirmationProvider>) {
@@ -276,10 +282,39 @@ impl PicoRuntime {
     ) -> Result<String> {
         let turn_cancel = Arc::new(AtomicBool::new(false));
         {
-            let mut lock = self.active_turn_cancel.lock().await;
-            *lock = Some(turn_cancel.clone());
+            let mut active = self.active_turn_cancels.lock().map_err(|_| {
+                PicoError::Internal("Active-turn registry lock was poisoned".into())
+            })?;
+            if active.contains_key(&sid) {
+                return Err(PicoError::Internal(format!(
+                    "A turn is already active for session {}",
+                    sid
+                )));
+            }
+            active.insert(sid, turn_cancel.clone());
         }
-        self.is_cancelled.store(false, Ordering::Relaxed);
+
+        let result = self
+            .process_turn_inner(sid, user_input, speak_response, turn_cancel.clone())
+            .await;
+        if let Ok(mut active) = self.active_turn_cancels.lock() {
+            if active
+                .get(&sid)
+                .is_some_and(|current| Arc::ptr_eq(current, &turn_cancel))
+            {
+                active.remove(&sid);
+            }
+        }
+        result
+    }
+
+    async fn process_turn_inner(
+        &self,
+        sid: SessionId,
+        user_input: &str,
+        speak_response: bool,
+        turn_cancel: Arc<AtomicBool>,
+    ) -> Result<String> {
         let t_start = Instant::now();
 
         info!(session = %sid, text = %user_input, "Processing turn with Decision Engine");
@@ -314,8 +349,19 @@ impl PicoRuntime {
                     });
 
                     // Record correction against the selected tool when disambiguated
-                    if let Some(obs_id) = self.last_observation_id.lock().await.as_ref() {
-                        let _ = self.learning.record_correction(obs_id, &action_name);
+                    if let Some(obs_id) = self
+                        .last_observation_by_session
+                        .lock()
+                        .await
+                        .get(&sid)
+                        .cloned()
+                    {
+                        let learning = self.learning.clone();
+                        let action = action_name.clone();
+                        let _ = tokio::task::spawn_blocking(move || {
+                            learning.record_correction(&obs_id, &action)
+                        })
+                        .await;
                     }
 
                     let ranked_scores: Vec<CandidateScore> = pending_state
@@ -421,7 +467,7 @@ impl PicoRuntime {
         let clarify_ttl = self.config.decision.clarification_timeout_seconds;
 
         for (q_idx, query) in sub_queries.iter().enumerate() {
-            if turn_cancel.load(Ordering::Relaxed) || self.is_cancelled.load(Ordering::Relaxed) {
+            if turn_cancel.load(Ordering::Acquire) {
                 return Err(PicoError::Cancelled("Turn was cancelled by user".into()));
             }
 
@@ -490,8 +536,11 @@ impl PicoRuntime {
                         corrected_action: None,
                         quality: LabelQuality::Inferred,
                     };
-                    let _ = self.learning.record_observation(obs);
-                    *self.last_observation_id.lock().await = Some(obs_id);
+                    let learning = self.learning.clone();
+                    let _ =
+                        tokio::task::spawn_blocking(move || learning.record_observation(obs)).await;
+                    remember_session_observation(&self.last_observation_by_session, sid, obs_id)
+                        .await;
 
                     let cstate =
                         ClarificationState::new(sid, query.to_string(), kind, options, clarify_ttl);
@@ -601,7 +650,7 @@ impl PicoRuntime {
             latency_ms: t_start.elapsed().as_millis() as u64,
         });
 
-        if turn_cancel.load(Ordering::Relaxed) || self.is_cancelled.load(Ordering::Relaxed) {
+        if turn_cancel.load(Ordering::Acquire) {
             return Err(PicoError::Cancelled("Turn was cancelled by user".into()));
         }
 
@@ -623,10 +672,13 @@ impl PicoRuntime {
             tool: action_name.to_string(),
         });
 
-        let result = self
-            .registry
-            .execute_call(&call_id, action_name, arguments.clone())
-            .await;
+        let session_key = sid.to_string();
+        let result = tokio::select! {
+            result = self.registry.execute_call_in_session(Some(&session_key), &call_id, action_name, arguments.clone()) => result,
+            _ = wait_until_cancelled(turn_cancel.clone()) => {
+                return Err(PicoError::Cancelled("Tool execution was cancelled by user".into()));
+            }
+        };
 
         let _ = self.event_tx.send(PicoEvent::ToolExecutionFinished {
             session_id: Some(sid),
@@ -701,8 +753,9 @@ impl PicoRuntime {
                 LabelQuality::Inferred
             },
         };
-        let _ = self.learning.record_observation(obs);
-        *self.last_observation_id.lock().await = Some(obs_id.clone());
+        let learning = self.learning.clone();
+        let _ = tokio::task::spawn_blocking(move || learning.record_observation(obs)).await;
+        remember_session_observation(&self.last_observation_by_session, sid, obs_id.clone()).await;
 
         let _ = self.event_tx.send(PicoEvent::ExperienceObserved {
             session_id: Some(sid),
@@ -733,41 +786,72 @@ impl PicoRuntime {
     }
 
     pub async fn provide_feedback(&self, feedback: i32) -> Result<()> {
-        let lock = self.last_observation_id.lock().await;
-        if let Some(ref obs_id) = *lock {
-            self.learning.record_feedback(obs_id, feedback)?;
-            info!(obs_id = %obs_id, feedback, "Recorded feedback for turn");
+        let sid = self.current_session_id().await;
+        let obs_id = self
+            .last_observation_by_session
+            .lock()
+            .await
+            .get(&sid)
+            .cloned();
+        if let Some(obs_id) = obs_id {
+            let learning = self.learning.clone();
+            tokio::task::spawn_blocking(move || learning.record_feedback(&obs_id, feedback))
+                .await
+                .map_err(|e| PicoError::Internal(format!("Feedback worker failed: {}", e)))??;
+            info!(feedback, session = %sid, "Recorded feedback for turn");
             Ok(())
         } else {
             Err(PicoError::NotFound(
-                "No recent observation found for feedback".into(),
+                "No recent observation found for the active session".into(),
             ))
         }
     }
 
     pub async fn provide_correction(&self, target_action: &str) -> Result<()> {
-        let lock = self.last_observation_id.lock().await;
-        if let Some(ref obs_id) = *lock {
-            self.learning.record_correction(obs_id, target_action)?;
-            info!(obs_id = %obs_id, target_action, "Recorded user correction");
+        let sid = self.current_session_id().await;
+        let obs_id = self
+            .last_observation_by_session
+            .lock()
+            .await
+            .get(&sid)
+            .cloned();
+        if let Some(obs_id) = obs_id {
+            let learning = self.learning.clone();
+            let target_action = target_action.to_string();
+            let target_action_log = target_action.clone();
+            tokio::task::spawn_blocking(move || {
+                learning.record_correction(&obs_id, &target_action)
+            })
+            .await
+            .map_err(|e| PicoError::Internal(format!("Correction worker failed: {}", e)))??;
+            info!(target_action = %target_action_log, session = %sid, "Recorded user correction");
             Ok(())
         } else {
             Err(PicoError::NotFound(
-                "No recent observation found for correction".into(),
+                "No recent observation found for the active session".into(),
             ))
         }
     }
 
     pub async fn trigger_training(&self) -> Result<Option<(String, EvaluationMetrics)>> {
         let curr_weights = self.decision.current_weights();
-        let obs_count = self.learning.store().count_observations().unwrap_or(0);
+        let learning = self.learning.clone();
+        let obs_count =
+            tokio::task::spawn_blocking(move || learning.store().count_observations().unwrap_or(0))
+                .await
+                .map_err(|e| {
+                    PicoError::Internal(format!("Training observation-count worker failed: {}", e))
+                })?;
 
         let _ = self.event_tx.send(PicoEvent::ModelTrainingStarted {
             version: "candidate".to_string(),
             eligible_observations: obs_count,
         });
 
-        let res = self.learning.train_and_evaluate(&curr_weights)?;
+        let learning = self.learning.clone();
+        let res = tokio::task::spawn_blocking(move || learning.train_and_evaluate(&curr_weights))
+            .await
+            .map_err(|e| PicoError::Internal(format!("Training worker failed: {}", e)))??;
         if let Some((new_weights, version, metrics)) = res {
             self.decision.update_weights(new_weights, version.clone());
             let _ = self.event_tx.send(PicoEvent::ModelTrainingCompleted {
@@ -783,7 +867,11 @@ impl PicoRuntime {
     }
 
     pub async fn rollback_model(&self, target_version: Option<&str>) -> Result<ModelCheckpoint> {
-        let cp = self.learning.rollback(target_version)?;
+        let learning = self.learning.clone();
+        let target_version = target_version.map(str::to_string);
+        let cp = tokio::task::spawn_blocking(move || learning.rollback(target_version.as_deref()))
+            .await
+            .map_err(|e| PicoError::Internal(format!("Model rollback worker failed: {}", e)))??;
         self.decision
             .update_weights(cp.weights.clone(), cp.version.clone());
         let _ = self.event_tx.send(PicoEvent::ModelRollbackOccurred {
@@ -792,15 +880,32 @@ impl PicoRuntime {
         Ok(cp)
     }
 
+    /// Cancels every currently active session turn. Each turn owns an independent token,
+    /// so starting a new session cannot clear or replace another session's cancellation state.
     pub fn cancel(&self) {
-        self.is_cancelled.store(true, Ordering::SeqCst);
-        if let Ok(lock) = self.active_turn_cancel.try_lock() {
-            if let Some(ref turn_cancel) = *lock {
-                turn_cancel.store(true, Ordering::SeqCst);
+        if let Ok(active) = self.active_turn_cancels.lock() {
+            for token in active.values() {
+                token.store(true, Ordering::Release);
             }
         }
         self.voice.interrupt_playback();
-        info!("PicoRuntime turn cancelled");
+        info!("PicoRuntime active turns cancelled");
+    }
+
+    /// Cancels only the specified session's active turn and pending confirmation.
+    pub async fn cancel_session(&self, session_id: &str) -> Result<()> {
+        let parsed = uuid::Uuid::parse_str(session_id)
+            .map(SessionId)
+            .map_err(|_| PicoError::Security("Invalid session identifier".into()))?;
+        if let Ok(active) = self.active_turn_cancels.lock() {
+            if let Some(token) = active.get(&parsed) {
+                token.store(true, Ordering::Release);
+            }
+        }
+        self.confirmation_mgr.cancel_session(session_id).await;
+        self.voice.interrupt_playback();
+        info!(session_id, "PicoRuntime session turn cancelled");
+        Ok(())
     }
 
     /// Gracefully shuts down active turns, voice listener workers, playback, and pending session
@@ -841,6 +946,29 @@ impl PicoRuntime {
     }
 }
 
+/// Remembers the latest learning observation independently for each conversation session.
+/// The bounded map prevents abandoned session IDs from growing without limit.
+async fn remember_session_observation(
+    observations: &Arc<Mutex<HashMap<SessionId, String>>>,
+    sid: SessionId,
+    observation_id: String,
+) {
+    const MAX_TRACKED_SESSIONS: usize = 256;
+    let mut map = observations.lock().await;
+    if map.len() >= MAX_TRACKED_SESSIONS && !map.contains_key(&sid) {
+        if let Some(oldest_key) = map.keys().next().copied() {
+            map.remove(&oldest_key);
+        }
+    }
+    map.insert(sid, observation_id);
+}
+
+async fn wait_until_cancelled(token: Arc<AtomicBool>) {
+    while !token.load(Ordering::Acquire) {
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+}
+
 /// Splits compound multi-step commands into sequenced independent queries.
 fn split_compound_queries(input: &str) -> Vec<String> {
     let delimiters = [" and then ", " then ", "; ", " && "];
@@ -870,6 +998,52 @@ fn split_compound_queries(input: &str) -> Vec<String> {
         parts
     } else {
         vec![input.trim().to_string()]
+    }
+}
+
+#[cfg(test)]
+mod session_turn_state_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn learning_observations_are_isolated_by_session() {
+        let store = Arc::new(Mutex::new(HashMap::new()));
+        let session_a = SessionId::new();
+        let session_b = SessionId::new();
+
+        remember_session_observation(&store, session_a, "observation-a".into()).await;
+        remember_session_observation(&store, session_b, "observation-b".into()).await;
+
+        let guard = store.lock().await;
+        assert_eq!(
+            guard.get(&session_a).map(String::as_str),
+            Some("observation-a")
+        );
+        assert_eq!(
+            guard.get(&session_b).map(String::as_str),
+            Some("observation-b")
+        );
+    }
+
+    #[tokio::test]
+    async fn cancellation_waiter_observes_only_its_own_token() {
+        let token_a = Arc::new(AtomicBool::new(false));
+        let token_b = Arc::new(AtomicBool::new(false));
+        let waiter_a = tokio::spawn(wait_until_cancelled(token_a.clone()));
+        let waiter_b = tokio::spawn(wait_until_cancelled(token_b.clone()));
+
+        token_a.store(true, Ordering::Release);
+        tokio::time::timeout(std::time::Duration::from_secs(1), waiter_a)
+            .await
+            .expect("session A cancellation timed out")
+            .unwrap();
+        assert!(!token_b.load(Ordering::Acquire));
+
+        token_b.store(true, Ordering::Release);
+        tokio::time::timeout(std::time::Duration::from_secs(1), waiter_b)
+            .await
+            .expect("session B cancellation timed out")
+            .unwrap();
     }
 }
 

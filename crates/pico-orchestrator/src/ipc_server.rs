@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::Mutex;
+use tokio::task::JoinHandle;
 use tracing::{info, warn};
 
 /// Shared daemon state visible to local desktop & CLI IPC clients.
@@ -29,6 +30,7 @@ pub struct IpcServerHandle {
     auth_token: String,
     shutdown: Arc<AtomicBool>,
     shared: Arc<DaemonSharedState>,
+    task: JoinHandle<()>,
 }
 
 impl IpcServerHandle {
@@ -50,12 +52,19 @@ impl IpcServerHandle {
 
     pub fn stop(&self) {
         self.shutdown.store(true, Ordering::SeqCst);
+        self.task.abort();
+        let _ = std::fs::remove_file(&self.token_path);
+        #[cfg(unix)]
+        {
+            let _ = std::fs::remove_file(&self.endpoint);
+        }
     }
 }
 
 impl Drop for IpcServerHandle {
     fn drop(&mut self) {
         self.shutdown.store(true, Ordering::SeqCst);
+        self.task.abort();
         let _ = std::fs::remove_file(&self.token_path);
         #[cfg(unix)]
         {
@@ -133,22 +142,39 @@ pub async fn start_ipc_server(
     });
 
     #[cfg(target_os = "windows")]
-    spawn_windows_pipe_loop(
+    let task = match spawn_windows_pipe_loop(
         runtime,
         endpoint.clone(),
         auth_token.clone(),
         shutdown.clone(),
         shared.clone(),
-    )?;
+    ) {
+        Ok(task) => task,
+        Err(error) => {
+            let _ = std::fs::remove_file(&token_path);
+            return Err(error);
+        }
+    };
 
     #[cfg(unix)]
-    spawn_unix_socket_loop(
+    let task = match spawn_unix_socket_loop(
         runtime,
         endpoint.clone(),
         auth_token.clone(),
         shutdown.clone(),
         shared.clone(),
-    )?;
+    ) {
+        Ok(task) => task,
+        Err(error) => {
+            let _ = std::fs::remove_file(&token_path);
+            return Err(error);
+        }
+    };
+
+    #[cfg(not(any(target_os = "windows", unix)))]
+    return Err(PicoError::Platform(
+        "Pico IPC supports Windows and Unix platforms only".into(),
+    ));
 
     info!(endpoint = %endpoint, "Authenticated local IPC server listening");
 
@@ -158,6 +184,7 @@ pub async fn start_ipc_server(
         auth_token,
         shutdown,
         shared,
+        task,
     })
 }
 
@@ -275,8 +302,12 @@ async fn dispatch_request(
         }
         IpcRequest::RespondConfirmation {
             request_id,
+            session_id,
             approved,
-        } => match runtime.respond_confirmation(&request_id, approved).await {
+        } => match runtime
+            .respond_confirmation(&request_id, &session_id, approved)
+            .await
+        {
             Ok(()) => {
                 let mut lock = shared.pending_confirmation.lock().await;
                 if lock.as_ref().is_some_and(|c| c.request_id == request_id) {
@@ -296,9 +327,23 @@ async fn dispatch_request(
             }
             IpcResponse::Ack { ok: true }
         }
-        IpcRequest::InterruptSpeech => {
-            runtime.cancel();
-            IpcResponse::Ack { ok: true }
+        IpcRequest::InterruptSpeech { session_id } => {
+            match runtime.cancel_session(&session_id).await {
+                Ok(()) => {
+                    let mut pending = shared.pending_confirmation.lock().await;
+                    if pending
+                        .as_ref()
+                        .is_some_and(|item| item.session_id.as_deref() == Some(session_id.as_str()))
+                    {
+                        *pending = None;
+                    }
+                    IpcResponse::Ack { ok: true }
+                }
+                Err(error) => IpcResponse::Error {
+                    code: "cancel_error".into(),
+                    message: error.to_string(),
+                },
+            }
         }
     }
 }
@@ -400,7 +445,10 @@ fn create_owner_only_pipe_instance(
         }
         res
     } else {
-        opts.create(endpoint)
+        Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "Failed to construct the restrictive named-pipe security descriptor; refusing an unprotected pipe",
+        ))
     }
 }
 
@@ -411,7 +459,7 @@ fn spawn_windows_pipe_loop(
     expected_token: String,
     shutdown: Arc<AtomicBool>,
     shared: Arc<DaemonSharedState>,
-) -> Result<()> {
+) -> Result<JoinHandle<()>> {
     let mut server = create_owner_only_pipe_instance(&endpoint, true).map_err(|e| {
         PicoError::Platform(format!(
             "Failed creating owner-restricted named pipe '{}': {}",
@@ -419,8 +467,10 @@ fn spawn_windows_pipe_loop(
         ))
     })?;
 
-    tokio::spawn(async move {
+    Ok(tokio::spawn(async move {
+        let mut connections = tokio::task::JoinSet::new();
         while !shutdown.load(Ordering::Relaxed) {
+            while connections.try_join_next().is_some() {}
             if let Err(e) = server.connect().await {
                 warn!(error = %e, "Named pipe connect error");
                 break;
@@ -433,16 +483,27 @@ fn spawn_windows_pipe_loop(
                     break;
                 }
             };
+            if connections.len() >= 32 {
+                warn!("Rejected IPC connection: per-user connection limit reached");
+                drop(conn);
+                continue;
+            }
 
             let rt = Arc::clone(&runtime);
             let tok = expected_token.clone();
             let st = Arc::clone(&shared);
-            tokio::spawn(async move {
+            connections.spawn(async move {
+                use tokio::io::AsyncReadExt;
                 let (rx, mut tx) = tokio::io::split(conn);
-                let mut reader = BufReader::new(rx);
+                let mut reader = BufReader::new(rx.take((MAX_IPC_FRAME_BYTES as u64) + 1));
                 let mut line = String::new();
-                if let Ok(n) = reader.read_line(&mut line).await {
-                    if n > 0 {
+                let read = tokio::time::timeout(
+                    std::time::Duration::from_secs(5),
+                    reader.read_line(&mut line),
+                )
+                .await;
+                if let Ok(Ok(n)) = read {
+                    if n > 0 && n <= MAX_IPC_FRAME_BYTES {
                         let reply_bytes = handle_request_line(&line, &rt, &tok, &st).await;
                         let _ = tx.write_all(&reply_bytes).await;
                         let _ = tx.flush().await;
@@ -450,9 +511,7 @@ fn spawn_windows_pipe_loop(
                 }
             });
         }
-    });
-
-    Ok(())
+    }))
 }
 
 #[cfg(unix)]
@@ -468,15 +527,31 @@ fn spawn_unix_socket_loop(
     expected_token: String,
     shutdown: Arc<AtomicBool>,
     shared: Arc<DaemonSharedState>,
-) -> Result<()> {
-    use std::os::unix::fs::PermissionsExt;
+) -> Result<JoinHandle<()>> {
+    use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
     let sock_path = std::path::PathBuf::from(&endpoint);
-    if sock_path.exists() {
-        let _ = std::fs::remove_file(&sock_path);
+    if let Ok(metadata) = std::fs::symlink_metadata(&sock_path) {
+        if !metadata.file_type().is_socket() {
+            return Err(PicoError::Security(format!(
+                "Refusing to replace non-socket IPC path '{}'",
+                endpoint
+            )));
+        }
+        let owner_uid = current_effective_uid().ok_or_else(|| {
+            PicoError::Security(
+                "Unable to determine effective UID for stale IPC socket cleanup".into(),
+            )
+        })?;
+        if metadata.uid() != owner_uid {
+            return Err(PicoError::Security(
+                "Refusing to remove an IPC socket owned by another user".into(),
+            ));
+        }
+        std::fs::remove_file(&sock_path)?;
     }
     if let Some(parent) = sock_path.parent() {
         if !parent.as_os_str().is_empty() {
-            let _ = std::fs::create_dir_all(parent);
+            std::fs::create_dir_all(parent)?;
         }
     }
 
@@ -486,34 +561,61 @@ fn spawn_unix_socket_loop(
             endpoint, e
         ))
     })?;
-    std::fs::set_permissions(&sock_path, std::fs::Permissions::from_mode(0o600))?;
-    let host_uid = current_effective_uid();
+    if let Err(error) = std::fs::set_permissions(&sock_path, std::fs::Permissions::from_mode(0o600))
+    {
+        let _ = std::fs::remove_file(&sock_path);
+        return Err(error.into());
+    }
+    let Some(host_uid) = current_effective_uid() else {
+        drop(listener);
+        let _ = std::fs::remove_file(&sock_path);
+        return Err(PicoError::Security(
+            "Unable to determine effective UID; refusing to start an IPC socket without peer authentication".into(),
+        ));
+    };
 
-    tokio::spawn(async move {
+    Ok(tokio::spawn(async move {
+        let mut connections = tokio::task::JoinSet::new();
         while !shutdown.load(Ordering::Relaxed) {
+            while connections.try_join_next().is_some() {}
             let Ok((stream, _)) = listener.accept().await else {
                 break;
             };
-            if let (Some(expected_uid), Ok(cred)) = (host_uid, stream.peer_cred()) {
-                if cred.uid() != expected_uid {
-                    warn!(
-                        peer_uid = cred.uid(),
-                        expected_uid, "Rejected unauthorized IPC peer UID"
-                    );
+            let peer_uid = match stream.peer_cred() {
+                Ok(cred) => cred.uid(),
+                Err(error) => {
+                    warn!(error = %error, "Rejected IPC peer because credentials could not be verified");
                     continue;
                 }
+            };
+            if peer_uid != host_uid {
+                warn!(
+                    peer_uid,
+                    expected_uid = host_uid,
+                    "Rejected IPC peer with mismatched UID"
+                );
+                continue;
             }
 
+            if connections.len() >= 32 {
+                warn!("Rejected IPC connection: per-user connection limit reached");
+                continue;
+            }
             let rt = Arc::clone(&runtime);
             let tok = expected_token.clone();
             let st = Arc::clone(&shared);
-            tokio::spawn(async move {
+            connections.spawn(async move {
                 use tokio::io::AsyncReadExt;
                 let (rx, mut tx) = tokio::io::split(stream);
                 let mut reader = BufReader::new(rx.take((MAX_IPC_FRAME_BYTES as u64) + 1));
                 let mut line = String::new();
-                if let Ok(n) = reader.read_line(&mut line).await {
-                    if n > 0 {
+                let read = tokio::time::timeout(
+                    std::time::Duration::from_secs(5),
+                    reader.read_line(&mut line),
+                )
+                .await;
+                if let Ok(Ok(n)) = read {
+                    if n > 0 && n <= MAX_IPC_FRAME_BYTES {
                         let reply_bytes = handle_request_line(&line, &rt, &tok, &st).await;
                         let _ = tx.write_all(&reply_bytes).await;
                         let _ = tx.flush().await;
@@ -521,9 +623,7 @@ fn spawn_unix_socket_loop(
                 }
             });
         }
-    });
-
-    Ok(())
+    }))
 }
 
 #[cfg(test)]

@@ -1,3 +1,4 @@
+# Keep Cargo formatting and dependency verification synchronized with CI.
 [workspace]
 members = [
     "crates/pico-core",
@@ -75,3 +76,12 @@ lto = "thin"
 codegen-units = 1
 panic = "abort"
 strip = true
+
+
+
+
+# Run rustfmt and all-target compilation after session-scoped IPC updates.
+
+# Phase 1 verification pass 5.
+
+# Phase 1 verification pass 6.

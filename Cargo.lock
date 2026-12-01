@@ -2388,7 +2388,6 @@ dependencies = [
 name = "pico-cli"
 version = "0.1.0"
 dependencies = [
- "async-trait",
  "clap",
  "colored",
  "pico-audio",

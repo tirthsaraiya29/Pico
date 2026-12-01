@@ -38,6 +38,7 @@ impl Tool for LockScreenTool {
         let status = tokio::time::timeout(
             Duration::from_secs(5),
             Command::new("rundll32.exe")
+                .kill_on_drop(true)
                 .args(["user32.dll,LockWorkStation"])
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
@@ -52,6 +53,7 @@ impl Tool for LockScreenTool {
         let status = tokio::time::timeout(
             Duration::from_secs(5),
             Command::new("loginctl")
+                .kill_on_drop(true)
                 .args(["lock-session"])
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
@@ -107,6 +109,7 @@ impl Tool for SleepSystemTool {
         let status = tokio::time::timeout(
             Duration::from_secs(5),
             Command::new("rundll32.exe")
+                .kill_on_drop(true)
                 .args(["powrprof.dll,SetSuspendState", "0,1,0"])
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
@@ -121,6 +124,7 @@ impl Tool for SleepSystemTool {
         let status = tokio::time::timeout(
             Duration::from_secs(5),
             Command::new("systemctl")
+                .kill_on_drop(true)
                 .args(["suspend"])
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
