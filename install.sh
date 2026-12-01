@@ -158,7 +158,9 @@ atomic_install() {
 }
 rollback_installation() {
     local path key
-    systemctl --user disable --now pico-assistant.service >/dev/null 2>&1 || true
+    if [[ -f "$UNIT_FILE" ]] && grep -Fq "$INSTALL_ROOT/pico-cli" "$UNIT_FILE"; then
+        systemctl --user disable --now pico-assistant.service >/dev/null 2>&1 || true
+    fi
     for path in "$INSTALL_ROOT/pico-cli" "$INSTALL_ROOT/pico-desktop" "$INSTALL_ROOT/bin/pico-assistant" "$INSTALL_ROOT/uninstall.sh" "$INSTALL_ROOT/$MANIFEST_NAME" "$UNIT_FILE" "$AUTOSTART_FILE"; do
         key="$(printf '%s' "$path" | sha256sum | awk '{print $1}')"
         rm -f -- "$path.pico-new.$" "$path.pico-restore.$"
