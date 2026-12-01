@@ -6,6 +6,7 @@ $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
 
 if ($env:OS -ne "Windows_NT") { throw "This installer supports Windows only." }
+$InstallDir = [System.IO.Path]::GetFullPath($InstallDir)
 $repoRoot = $PSScriptRoot
 if (-not (Test-Path -LiteralPath (Join-Path $repoRoot "Cargo.toml") -PathType Leaf)) { throw "Run this installer from the Pico source checkout." }
 
