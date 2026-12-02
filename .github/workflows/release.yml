@@ -1,4 +1,4 @@
-name: Pico Build, Preflight and Release
+name: Pico Version-Gated Release
 
 on:
   push:
@@ -71,7 +71,7 @@ jobs:
 
   validate:
     needs: version-gate
-    if: needs.version-gate.outputs.preflight == 'true' || needs.version-gate.outputs.release_version != ''
+    if: needs.version-gate.outputs.release_version != ''
     uses: ./.github/workflows/validate.yml
     permissions:
       contents: read
