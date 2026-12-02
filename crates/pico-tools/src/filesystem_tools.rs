@@ -442,4 +442,28 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&root);
     }
+
+    #[tokio::test]
+    async fn read_file_bounds_a_single_unterminated_line() {
+        let root =
+            std::env::temp_dir().join(format!("pico_fs_long_line_{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&root).unwrap();
+        let large = root.join("long-line.txt");
+        std::fs::write(&large, vec![b'x'; MAX_READ_BYTES + 4096]).unwrap();
+
+        let sandbox = Arc::new(PathSandbox::new(vec![root.clone()], vec![]));
+        let reader = ReadFileTool::new(sandbox);
+        let result = reader
+            .execute(json!({ "path": large.to_str().unwrap(), "max_lines": 10 }))
+            .await
+            .unwrap();
+
+        assert_eq!(result["bytes_read"], MAX_READ_BYTES);
+        assert_eq!(result["lines_read"], 1);
+        assert_eq!(result["truncated"], true);
+        assert_eq!(result["content"].as_str().unwrap().len(), MAX_READ_BYTES);
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
 }
