@@ -3,7 +3,7 @@ use pico_core::config::VoiceConfig;
 use pico_core::error::{PicoError, Result};
 use pico_core::traits::SpeechRecognizer;
 use regex::Regex;
-use std::io::{BufRead, BufReader, Cursor, Write};
+use std::io::{self, BufRead, BufReader, Cursor, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::{mpsc, Arc, Mutex, OnceLock};
@@ -161,12 +161,38 @@ impl Drop for TempWavGuard {
     }
 }
 
+/// Read one line without allowing a child process to grow the protocol buffer without bound.
+fn read_bounded_line<R: BufRead>(reader: &mut R, limit: usize) -> io::Result<Option<Vec<u8>>> {
+    let mut line = Vec::with_capacity(256.min(limit));
+    loop {
+        let available = reader.fill_buf()?;
+        if available.is_empty() {
+            return if line.is_empty() { Ok(None) } else { Ok(Some(line)) };
+        }
+        let count = available.iter().position(|byte| *byte == b'\n')
+            .map_or(available.len(), |position| position + 1);
+        if line.len().saturating_add(count) > limit {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("ASR protocol line exceeds {} bytes", limit),
+            ));
+        }
+        let complete = available[count - 1] == b'\n';
+        line.extend_from_slice(&available[..count]);
+        reader.consume(count);
+        if complete {
+            return Ok(Some(line));
+        }
+    }
+}
+
 /// Long-running daemon wrapper for local Python ASR service with bounded response timeouts.
 struct AsrDaemon {
     child: Child,
     stdin: ChildStdin,
     line_rx: mpsc::Receiver<std::result::Result<String, String>>,
     _reader_thread: std::thread::JoinHandle<()>,
+    _stderr_thread: std::thread::JoinHandle<()>,
 }
 
 impl AsrDaemon {
@@ -250,37 +276,58 @@ impl AsrDaemon {
             .take()
             .ok_or_else(|| "ASR daemon stdout missing".to_string())?;
         let stderr = child.stderr.take();
+        let stderr_capture = Arc::new(Mutex::new(Vec::<u8>::new()));
+        let stderr_thread = if let Some(mut stderr) = stderr {
+            let capture = Arc::clone(&stderr_capture);
+            Some(std::thread::Builder::new()
+                .name("pico-asr-stderr".into())
+                .spawn(move || {
+                    const MAX_STDERR_BYTES: usize = 16 * 1024;
+                    let mut chunk = [0u8; 4096];
+                    loop {
+                        match stderr.read(&mut chunk) {
+                            Ok(0) | Err(_) => break,
+                            Ok(count) => {
+                                let mut buffer = capture.lock().unwrap_or_else(|e| e.into_inner());
+                                if count >= MAX_STDERR_BYTES {
+                                    buffer.clear();
+                                    buffer.extend_from_slice(&chunk[count - MAX_STDERR_BYTES..count]);
+                                } else {
+                                    let overflow = buffer.len().saturating_add(count).saturating_sub(MAX_STDERR_BYTES);
+                                    if overflow > 0 {
+                                        buffer.drain(..overflow.min(buffer.len()));
+                                    }
+                                    buffer.extend_from_slice(&chunk[..count]);
+                                }
+                            }
+                        }
+                    }
+                })
+                .map_err(|e| format!("Failed spawning ASR stderr reader thread: {}", e))?)
+        } else {
+            None
+        };
 
         let (line_tx, line_rx) = mpsc::channel();
         let reader_thread = std::thread::Builder::new()
             .name("pico-asr-stdout".into())
             .spawn(move || {
+                const MAX_PROTOCOL_LINE_BYTES: usize = 64 * 1024;
                 let mut reader = BufReader::new(stdout);
                 loop {
-                    let mut line = String::new();
-                    match reader.read_line(&mut line) {
-                        Ok(0) => {
-                            let err_detail = stderr
-                                .and_then(|mut s| {
-                                    let mut buf = String::new();
-                                    use std::io::Read;
-                                    let _ = s.read_to_string(&mut buf);
-                                    let trimmed = buf.trim().to_string();
-                                    if trimmed.is_empty() {
-                                        None
-                                    } else {
-                                        Some(trimmed)
-                                    }
-                                })
-                                .unwrap_or_else(|| "ASR stdout EOF".into());
-                            let _ = line_tx.send(Err(err_detail));
+                    match read_bounded_line(&mut reader, MAX_PROTOCOL_LINE_BYTES) {
+                        Ok(Some(bytes)) => {
+                            let line = String::from_utf8_lossy(&bytes).into_owned();
+                            if line_tx.send(Ok(line)).is_err() {
+                                break;
+                            }
+                        }
+                        Ok(None) => {
+                            let _ = line_tx.send(Err("ASR stdout EOF".into()));
                             break;
                         }
-                        Ok(_) => {
-                            let _ = line_tx.send(Ok(line));
-                        }
-                        Err(e) => {
-                            let _ = line_tx.send(Err(format!("ASR stdout read error: {}", e)));
+                        Err(error) => {
+                            let _ = line_tx.send(Err(format!("ASR stdout protocol/read error: {}", error)));
                             break;
                         }
                     }
@@ -289,12 +336,16 @@ impl AsrDaemon {
             .map_err(|e| format!("Failed spawning ASR reader thread: {}", e))?;
 
         match line_rx.recv_timeout(Duration::from_secs(20)) {
-            Ok(Ok(ready_line)) if ready_line.starts_with("READY:") => Ok(Self {
-                child,
-                stdin,
-                line_rx,
-                _reader_thread: reader_thread,
-            }),
+            Ok(Ok(ready_line)) if ready_line.starts_with("READY:") => {
+                let stderr_thread = stderr_thread.expect("stderr reader thread is always started for piped stderr");
+                Ok(Self {
+                    child,
+                    stdin,
+                    line_rx,
+                    _reader_thread: reader_thread,
+                    _stderr_thread: stderr_thread,
+                })
+            },
             Ok(Ok(other)) => {
                 let _ = child.kill();
                 Err(format!(
@@ -303,11 +354,19 @@ impl AsrDaemon {
                 ))
             }
             Ok(Err(err)) => {
+                let detail = stderr_capture.lock().unwrap_or_else(|e| e.into_inner());
+                let detail = String::from_utf8_lossy(&detail).trim().to_string();
                 let _ = child.kill();
-                Err(format!("ASR daemon exited during startup: {}", err))
+                let _ = child.wait();
+                if detail.is_empty() {
+                    Err(format!("ASR daemon exited during startup: {}", err))
+                } else {
+                    Err(format!("ASR daemon exited during startup: {}; stderr: {}", err, detail))
+                }
             }
             Err(_) => {
                 let _ = child.kill();
+                let _ = child.wait();
                 Err("ASR daemon startup timed out after 20s".into())
             }
         }
