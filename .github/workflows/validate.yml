@@ -99,26 +99,8 @@ jobs:
       - name: Run All Workspace Tests
         shell: bash
         run: |
-          PY=python3
-          if ! command -v python3 >/dev/null 2>&1; then PY=python; fi
-          "$PY" -c '
-          import os, re, subprocess, sys
-          proc = subprocess.Popen(
-              ["cargo", "test", "--workspace", "--all-features"],
-              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace"
-          )
-          lines = []
-          for line in proc.stdout:
-              sys.stdout.write(line)
-              sys.stdout.flush()
-              lines.append(line.rstrip("\r\n"))
-          rc = proc.wait()
-          if rc != 0:
-              bad = [l for l in lines if re.search(r"FAILED|panicked at|assertion|failures:|error(\[|:)|process didn", l)]
-              print("::error::CI_TEST_BAD=" + " || ".join(bad[:12])[:3500])
-              print("::error::CI_TEST_TAIL=" + " || ".join(lines[-15:])[:3500])
-              sys.exit(rc)
-          '
+          set -euo pipefail
+          cargo test --workspace --all-features 2>&1 | tee "$RUNNER_TEMP/pico-workspace-tests.log"
 
       - name: Build Release
         run: cargo build --workspace --release
