@@ -83,7 +83,8 @@ mod win_display {
             ) != 0;
             let _ = DestroyPhysicalMonitors(&monitors);
             if ok && max_b > min_b {
-                let pct = ((cur_b - min_b) as f32 / (max_b - min_b) as f32) * 100.0;
+                let bounded = cur_b.clamp(min_b, max_b);
+                let pct = ((bounded - min_b) as f64 / (max_b - min_b) as f64) * 100.0;
                 Some(pct.round().clamp(0.0, 100.0) as u32)
             } else {
                 None
@@ -115,7 +116,9 @@ mod win_display {
             ) != 0
                 && max_b > min_b
             {
-                let target = min_b + (((max_b - min_b) * percent) / 100);
+                let range = u64::from(max_b - min_b);
+                let offset = (range * u64::from(percent.min(100))) / 100;
+                let target = min_b + offset as u32;
                 if SetMonitorBrightness(monitors[0].hPhysicalMonitor, target) != 0 {
                     updated = Some(percent);
                 }
@@ -200,7 +203,9 @@ mod linux_display {
             ) {
                 if let (Ok(c), Ok(m)) = (cur.trim().parse::<u32>(), max.trim().parse::<u32>()) {
                     if m > 0 {
-                        return Ok(((c as f32 / m as f32) * 100.0).round().clamp(0.0, 100.0) as u32);
+                        return Ok(((u64::from(c.min(m)) as f64 / u64::from(m) as f64) * 100.0)
+                            .round()
+                            .clamp(0.0, 100.0) as u32);
                     }
                 }
             }
@@ -222,7 +227,7 @@ mod linux_display {
         if let Some(dir) = find_backlight_dir() {
             if let Ok(max_str) = std::fs::read_to_string(dir.join("max_brightness")) {
                 if let Ok(max) = max_str.trim().parse::<u32>() {
-                    let raw = (max * percent) / 100;
+                    let raw = ((u64::from(max) * u64::from(percent.min(100))) / 100) as u32;
                     std::fs::write(dir.join("brightness"), raw.to_string()).map_err(|e| {
                         PicoError::Platform(format!("Failed writing backlight brightness: {}", e))
                     })?;
