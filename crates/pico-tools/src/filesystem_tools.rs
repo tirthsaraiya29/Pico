@@ -3,7 +3,7 @@ use pico_core::error::{PicoError, Result};
 use pico_core::traits::{PermissionTier, Tool};
 use pico_security::PathSandbox;
 use serde_json::json;
-use std::io::{BufRead, BufReader};
+use std::io::Read;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -83,47 +83,35 @@ impl Tool for ReadFileTool {
             )));
         }
 
+        // Bound the read itself, not just the final response: read_line() can allocate
+        // an arbitrarily large buffer for a single newline-free input line.
         let file = std::fs::File::open(&safe_path).map_err(|e| PicoError::ToolExecution {
             tool: self.name().into(),
             message: format!("Failed to open file {}: {}", safe_path.display(), e),
         })?;
-        let mut reader = BufReader::new(file);
-        let mut collected_lines = Vec::new();
-        let mut bytes_read = 0usize;
-        let mut truncated = false;
-        let mut line_buf = String::new();
+        let mut bytes = Vec::with_capacity(MAX_READ_BYTES + 1);
+        file.take((MAX_READ_BYTES + 1) as u64)
+            .read_to_end(&mut bytes)
+            .map_err(|e| PicoError::ToolExecution {
+                tool: self.name().into(),
+                message: format!("Failed reading file {}: {}", safe_path.display(), e),
+            })?;
 
-        loop {
-            if collected_lines.len() >= max_lines {
-                // Probe if additional data exists beyond limit.
-                line_buf.clear();
-                if reader.read_line(&mut line_buf).unwrap_or(0) > 0 {
-                    truncated = true;
-                }
-                break;
-            }
-            line_buf.clear();
-            let n = reader
-                .read_line(&mut line_buf)
-                .map_err(|e| PicoError::ToolExecution {
-                    tool: self.name().into(),
-                    message: format!("Failed reading file {}: {}", safe_path.display(), e),
-                })?;
-            if n == 0 {
-                break;
-            }
-            if bytes_read + n > MAX_READ_BYTES {
-                truncated = true;
-                break;
-            }
-            bytes_read += n;
-            let trimmed_line = line_buf.trim_end_matches(['\r', '\n']).to_string();
-            collected_lines.push(trimmed_line);
+        let byte_truncated = bytes.len() > MAX_READ_BYTES;
+        bytes.truncate(MAX_READ_BYTES);
+        let bytes_read = bytes.len();
+        let text = String::from_utf8_lossy(&bytes);
+        let mut collected_lines = Vec::with_capacity(max_lines.min(128));
+        let mut line_iter = text.split_inclusive('\\n');
+        for line in line_iter.by_ref().take(max_lines) {
+            collected_lines.push(line.trim_end_matches(['\\r', '\\n']).to_string());
         }
+        let line_truncated = line_iter.next().is_some();
+        let truncated = byte_truncated || line_truncated;
 
         Ok(json!({
             "path": safe_path.display().to_string(),
-            "content": collected_lines.join("\n"),
+            "content": collected_lines.join("\\n"),
             "lines_read": collected_lines.len(),
             "bytes_read": bytes_read,
             "truncated": truncated
