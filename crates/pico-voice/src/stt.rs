@@ -308,7 +308,7 @@ impl AsrDaemon {
             None
         };
 
-        let (line_tx, line_rx) = mpsc::channel();
+        let (line_tx, line_rx) = mpsc::sync_channel(8);
         let reader_thread = std::thread::Builder::new()
             .name("pico-asr-stdout".into())
             .spawn(move || {
@@ -700,6 +700,27 @@ impl SpeechRecognizer for PlatformSpeechRecognizer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bounded_protocol_reader_accepts_complete_and_final_unterminated_lines() {
+        let mut reader = Cursor::new(b"READY:ok\nfinal".to_vec());
+        assert_eq!(read_bounded_line(&mut reader, 32).unwrap(), Some(b"READY:ok\n".to_vec()));
+        assert_eq!(read_bounded_line(&mut reader, 32).unwrap(), Some(b"final".to_vec()));
+        assert_eq!(read_bounded_line(&mut reader, 32).unwrap(), None);
+    }
+
+    #[test]
+    fn bounded_protocol_reader_rejects_oversized_lines_without_unbounded_growth() {
+        let mut reader = Cursor::new(vec![b'x'; 65]);
+        let error = read_bounded_line(&mut reader, 64).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+    }
+
+    #[test]
+    fn bounded_protocol_reader_handles_empty_stream() {
+        let mut reader = Cursor::new(Vec::<u8>::new());
+        assert_eq!(read_bounded_line(&mut reader, 1).unwrap(), None);
+    }
 
     #[test]
     fn test_wav_conversion() {
