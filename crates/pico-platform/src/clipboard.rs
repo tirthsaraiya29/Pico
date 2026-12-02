@@ -45,8 +45,8 @@ impl PlatformClipboard {
 
 #[cfg(target_os = "windows")]
 mod win_clip {
-    use pico_core::error::{PicoError, Result};
     use super::nul_terminated_utf16_len;
+    use pico_core::error::{PicoError, Result};
     use windows::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL};
     use windows::Win32::System::DataExchange::{
         CloseClipboard, EmptyClipboard, GetClipboardData, IsClipboardFormatAvailable,
