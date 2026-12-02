@@ -148,7 +148,7 @@ impl AudioPlayback {
             let device = if let Some(ref target_name) = dev_name_opt {
                 match host.output_devices() {
                     Ok(mut devs) => devs
-                        .find(|d| d.name().map(|n| n.contains(target_name)).unwrap_or(false))
+                        .find(|device| device.to_string().to_lowercase().contains(&target_name.to_lowercase()))
                         .or_else(|| host.default_output_device()),
                     Err(_) => host.default_output_device(),
                 }
@@ -162,13 +162,13 @@ impl AudioPlayback {
                 ));
             };
 
-            let dev_name = device.name().unwrap_or_else(|_| "Unknown".into());
+            let dev_name = device.to_string();
             let default_config = device
                 .default_output_config()
                 .map_err(|e| PicoError::Audio(format!("Failed to get output config: {}", e)))?;
 
             let sample_format = default_config.sample_format();
-            let output_sample_rate = default_config.sample_rate().0;
+            let output_sample_rate = default_config.sample_rate();
             let output_channels = default_config.channels();
             let config: cpal::StreamConfig = default_config.into();
 
@@ -192,7 +192,7 @@ impl AudioPlayback {
             let playing_flag = is_playing;
             let stream = match sample_format {
                 cpal::SampleFormat::F32 => device.build_output_stream(
-                    &config,
+                    config,
                     move |data: &mut [f32], _: &cpal::OutputCallbackInfo| {
                         let popped = consumer.pop_slice(data);
                         for slot in &mut data[popped..] {

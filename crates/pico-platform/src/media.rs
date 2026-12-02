@@ -108,6 +108,35 @@ mod winrt_media {
     use windows::Storage::Streams::{DataReader, IRandomAccessStreamReference};
     use windows::Win32::System::WinRT::{RoInitialize, RO_INIT_MULTITHREADED};
 
+    fn block_on_winrt<F>(operation: F) -> F::Output
+    where
+        F: std::future::IntoFuture,
+    {
+        use std::sync::Arc;
+        use std::task::{Context, Poll, Wake, Waker};
+
+        struct ThreadWake(std::thread::Thread);
+        impl Wake for ThreadWake {
+            fn wake(self: Arc<Self>) {
+                self.0.unpark();
+            }
+
+            fn wake_by_ref(self: &Arc<Self>) {
+                self.0.unpark();
+            }
+        }
+
+        let waker = Waker::from(Arc::new(ThreadWake(std::thread::current())));
+        let mut context = Context::from_waker(&waker);
+        let mut future = Box::pin(operation.into_future());
+        loop {
+            match future.as_mut().poll(&mut context) {
+                Poll::Ready(output) => return output,
+                Poll::Pending => std::thread::park(),
+            }
+        }
+    }
+
     fn ensure_winrt() {
         // Safe to call per-thread; ignores already-initialized or STA-mode returns gracefully.
         unsafe {
@@ -116,7 +145,7 @@ mod winrt_media {
     }
 
     fn read_thumbnail_bytes(thumb_ref: &IRandomAccessStreamReference) -> Option<Vec<u8>> {
-        let stream = thumb_ref.OpenReadAsync().ok()?.get().ok()?;
+        let stream = block_on_winrt(thumb_ref.OpenReadAsync().ok()?).ok()?;
         let size = stream.Size().ok()?;
         if size == 0 || size > 4 * 1024 * 1024 {
             return None;
@@ -124,7 +153,7 @@ mod winrt_media {
         let len = size as u32;
         let input = stream.GetInputStreamAt(0).ok()?;
         let reader = DataReader::CreateDataReader(&input).ok()?;
-        let loaded = reader.LoadAsync(len).ok()?.get().ok()?;
+        let loaded = block_on_winrt(reader.LoadAsync(len).ok()?).ok()?;
         let read_len = loaded.min(len) as usize;
         let mut buf = vec![0u8; read_len];
         reader.ReadBytes(&mut buf).ok()?;
@@ -133,10 +162,10 @@ mod winrt_media {
 
     pub fn current_track(cached_title_album: Option<(&str, &str)>) -> Option<MediaTrackInfo> {
         ensure_winrt();
-        let manager = GlobalSystemMediaTransportControlsSessionManager::RequestAsync()
-            .ok()?
-            .get()
-            .ok()?;
+        let manager = block_on_winrt(
+            GlobalSystemMediaTransportControlsSessionManager::RequestAsync().ok()?,
+        )
+        .ok()?;
         let session = manager.GetCurrentSession().ok()?;
 
         let source_app = session
@@ -147,25 +176,25 @@ mod winrt_media {
         let is_playing = session
             .GetPlaybackInfo()
             .and_then(|info| info.PlaybackStatus())
-            .map(|st| st == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing)
+            .map(|status| status == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing)
             .unwrap_or(false);
 
         let (position_secs, duration_secs) = session
             .GetTimelineProperties()
-            .map(|tl| {
-                let pos = tl
+            .map(|timeline| {
+                let position = timeline
                     .Position()
-                    .map(|t| (t.Duration / 10_000_000).max(0) as u64)
+                    .map(|time| (time.Duration / 10_000_000).max(0) as u64)
                     .unwrap_or(0);
-                let end = tl
+                let end = timeline
                     .EndTime()
-                    .map(|t| (t.Duration / 10_000_000).max(0) as u64)
+                    .map(|time| (time.Duration / 10_000_000).max(0) as u64)
                     .unwrap_or(0);
-                (pos, end)
+                (position, end)
             })
             .unwrap_or((0, 0));
 
-        let props = session.TryGetMediaPropertiesAsync().ok()?.get().ok()?;
+        let props = block_on_winrt(session.TryGetMediaPropertiesAsync().ok()?).ok()?;
         let title = props
             .Title()
             .map(|h| h.to_string_lossy())
@@ -189,14 +218,16 @@ mod winrt_media {
             return None;
         }
 
-        let same_track = cached_title_album.is_some_and(|(ct, ca)| ct == title && ca == album);
+        let same_track = cached_title_album.is_some_and(|(cached_title, cached_album)| {
+            cached_title == title && cached_album == album
+        });
         let thumbnail_bytes = if same_track {
             None
         } else {
             props
                 .Thumbnail()
                 .ok()
-                .and_then(|t| read_thumbnail_bytes(&t))
+                .and_then(|thumbnail| read_thumbnail_bytes(&thumbnail))
         };
 
         Some(MediaTrackInfo {
@@ -214,30 +245,33 @@ mod winrt_media {
 
     pub fn control(action: &str) -> Result<()> {
         ensure_winrt();
-        let manager = GlobalSystemMediaTransportControlsSessionManager::RequestAsync()
-            .map_err(|e| PicoError::Platform(format!("Media manager unavailable: {}", e)))?
-            .get()
-            .map_err(|e| PicoError::Platform(format!("Media manager wait failed: {}", e)))?;
+        let manager_operation = GlobalSystemMediaTransportControlsSessionManager::RequestAsync()
+            .map_err(|error| PicoError::Platform(format!("Media manager unavailable: {}", error)))?;
+        let manager = block_on_winrt(manager_operation)
+            .map_err(|error| PicoError::Platform(format!("Media manager wait failed: {}", error)))?;
         let session = manager
             .GetCurrentSession()
             .map_err(|_| PicoError::NotFound("No active media session found".into()))?;
 
         let ok = match action {
-            "play_pause" => session
-                .TryTogglePlayPauseAsync()
-                .map_err(|e| PicoError::Platform(e.to_string()))?
-                .get()
-                .map_err(|e| PicoError::Platform(e.to_string()))?,
-            "next" => session
-                .TrySkipNextAsync()
-                .map_err(|e| PicoError::Platform(e.to_string()))?
-                .get()
-                .map_err(|e| PicoError::Platform(e.to_string()))?,
-            "previous" => session
-                .TrySkipPreviousAsync()
-                .map_err(|e| PicoError::Platform(e.to_string()))?
-                .get()
-                .map_err(|e| PicoError::Platform(e.to_string()))?,
+            "play_pause" => {
+                let operation = session
+                    .TryTogglePlayPauseAsync()
+                    .map_err(|error| PicoError::Platform(error.to_string()))?;
+                block_on_winrt(operation).map_err(|error| PicoError::Platform(error.to_string()))?
+            }
+            "next" => {
+                let operation = session
+                    .TrySkipNextAsync()
+                    .map_err(|error| PicoError::Platform(error.to_string()))?;
+                block_on_winrt(operation).map_err(|error| PicoError::Platform(error.to_string()))?
+            }
+            "previous" => {
+                let operation = session
+                    .TrySkipPreviousAsync()
+                    .map_err(|error| PicoError::Platform(error.to_string()))?;
+                block_on_winrt(operation).map_err(|error| PicoError::Platform(error.to_string()))?
+            }
             _ => false,
         };
 
