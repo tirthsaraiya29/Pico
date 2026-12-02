@@ -208,6 +208,31 @@ mod linux_audio {
     use pico_core::error::{PicoError, Result};
     use std::process::Command;
 
+    fn parse_wpctl_state(text: &str) -> Option<(u32, bool)> {
+        let volume = text
+            .split_whitespace()
+            .find_map(|word| word.parse::<f32>().ok())?;
+        if !volume.is_finite() || volume < 0.0 {
+            return None;
+        }
+        Some((
+            (volume * 100.0).round().clamp(0.0, 100.0) as u32,
+            text.contains("[MUTED]"),
+        ))
+    }
+
+    fn parse_pactl_state(volume_text: &str, mute_text: &str) -> Option<(u32, bool)> {
+        let percent = volume_text
+            .split_whitespace()
+            .find_map(|token| token.strip_suffix('%')?.parse::<u32>().ok())?;
+        let muted = match mute_text.trim().to_ascii_lowercase().as_str() {
+            "mute: yes" | "yes" => true,
+            "mute: no" | "no" => false,
+            _ => return None,
+        };
+        Some((percent.min(100), muted))
+    }
+
     pub fn get_state() -> Result<AudioEndpointState> {
         if let Ok(out) = Command::new("wpctl")
             .args(["get-volume", "@DEFAULT_AUDIO_SINK@"])
@@ -215,16 +240,12 @@ mod linux_audio {
         {
             if out.status.success() {
                 let text = String::from_utf8_lossy(&out.stdout);
-                // Example: "Volume: 0.65 [MUTED]" or "Volume: 0.65"
-                if let Some(num) = text.split_whitespace().find_map(|word| word.parse::<f32>().ok()) {
-                    if num.is_finite() && num >= 0.0 {
-                        let muted = text.contains("[MUTED]");
-                        return Ok(AudioEndpointState {
-                            volume_percent: (num * 100.0).round().clamp(0.0, 100.0) as u32,
-                            muted,
-                            backend: "wpctl".into(),
-                        });
-                    }
+                if let Some((volume_percent, muted)) = parse_wpctl_state(&text) {
+                    return Ok(AudioEndpointState {
+                        volume_percent,
+                        muted,
+                        backend: "wpctl".into(),
+                    });
                 }
             }
         }
@@ -238,28 +259,15 @@ mod linux_audio {
                 .output(),
         ) {
             if vol_out.status.success() && mute_out.status.success() {
-                let vtext = String::from_utf8_lossy(&vol_out.stdout);
-                let pct = vtext
-                    .split_whitespace()
-                    .find_map(|tok| tok.strip_suffix('%').and_then(|number| number.parse::<u32>().ok()))
-                    .ok_or_else(|| PicoError::Platform(
-                        "pactl returned a successful volume query without a parseable percentage".into(),
-                    ))?;
-                let mute_text = String::from_utf8_lossy(&mute_out.stdout).to_lowercase();
-                let muted = if mute_text.contains("yes") {
-                    true
-                } else if mute_text.contains("no") {
-                    false
-                } else {
-                    return Err(PicoError::Platform(
-                        "pactl returned a successful mute query with an unrecognized response".into(),
-                    ));
-                };
-                return Ok(AudioEndpointState {
-                    volume_percent: pct.min(100),
-                    muted,
-                    backend: "pactl".into(),
-                });
+                let volume_text = String::from_utf8_lossy(&vol_out.stdout);
+                let mute_text = String::from_utf8_lossy(&mute_out.stdout);
+                if let Some((volume_percent, muted)) = parse_pactl_state(&volume_text, &mute_text) {
+                    return Ok(AudioEndpointState {
+                        volume_percent,
+                        muted,
+                        backend: "pactl".into(),
+                    });
+                }
             }
         }
 
@@ -321,5 +329,28 @@ mod linux_audio {
         Err(PicoError::Platform(
             "Failed to set mute state via wpctl or pactl".into(),
         ))
+    } 
+    #[cfg(test)]
+    mod tests {
+        use super::{parse_pactl_state, parse_wpctl_state};
+
+        #[test]
+        fn wpctl_state_parser_rejects_non_finite_and_negative_values() {
+            assert_eq!(parse_wpctl_state("Volume: 0.65"), Some((65, false)));
+            assert_eq!(parse_wpctl_state("Volume: 0.25 [MUTED]"), Some((25, true)));
+            assert_eq!(parse_wpctl_state("Volume: NaN"), None);
+            assert_eq!(parse_wpctl_state("Volume: -0.1"), None);
+        }
+
+        #[test]
+        fn pactl_state_parser_requires_both_parseable_values() {
+            assert_eq!(
+                parse_pactl_state("Volume: front-left: 65536 / 100%", "Mute: yes"),
+                Some((100, true))
+            );
+            assert_eq!(parse_pactl_state("Volume: unknown", "Mute: no"), None);
+            assert_eq!(parse_pactl_state("Volume: 50%", "Mute: unknown"), None);
+        }
     }
+
 }
