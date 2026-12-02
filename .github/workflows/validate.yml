@@ -102,6 +102,7 @@ jobs:
           grep -Fq 'Pico-linux-universal-$mode.tar.gz' .github/workflows/release.yml
           grep -Fq 'Pico-windows-universal-$mode.tar.gz' .github/workflows/release.yml
           grep -Fq 'for mode in debug release' .github/workflows/release.yml
+          grep -Fq 'dist/pico-linux-$target-$mode-$bin' .github/workflows/release.yml
           for target in x86_64-unknown-linux-gnu i686-unknown-linux-gnu aarch64-unknown-linux-gnu x86_64-pc-windows-msvc i686-pc-windows-msvc aarch64-pc-windows-msvc; do
             grep -Fq "$target" .github/workflows/release.yml
           done
