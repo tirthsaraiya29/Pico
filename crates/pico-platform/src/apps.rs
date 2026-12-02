@@ -243,7 +243,7 @@ mod win_apps {
         for root in [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE] {
             unsafe {
                 let mut hkey = HKEY::default();
-                if RegOpenKeyExW(root, PCWSTR(wide_subkey.as_ptr()), 0, KEY_READ, &mut hkey).is_ok()
+                if RegOpenKeyExW(root, PCWSTR(wide_subkey.as_ptr()), None, KEY_READ, &mut hkey).is_ok()
                 {
                     let mut buf = [0u16; MAX_PATH as usize * 2];
                     let mut byte_len = (buf.len() * 2) as u32;

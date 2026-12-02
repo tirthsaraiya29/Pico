@@ -46,13 +46,14 @@ impl PlatformClipboard {
 #[cfg(target_os = "windows")]
 mod win_clip {
     use pico_core::error::{PicoError, Result};
-    use windows::Win32::Foundation::{HANDLE, HGLOBAL};
+    use super::nul_terminated_utf16_len;
+    use windows::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL};
     use windows::Win32::System::DataExchange::{
         CloseClipboard, EmptyClipboard, GetClipboardData, IsClipboardFormatAvailable,
         OpenClipboard, SetClipboardData,
     };
     use windows::Win32::System::Memory::{
-        GlobalAlloc, GlobalFree, GlobalLock, GlobalSize, GlobalUnlock, GMEM_MOVEABLE,
+        GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock, GMEM_MOVEABLE,
     };
 
     const CF_UNICODETEXT_U32: u32 = 13;
@@ -63,7 +64,7 @@ mod win_clip {
         fn drop(&mut self) {
             if let Some(handle) = self.0.take() {
                 unsafe {
-                    let _ = GlobalFree(handle);
+                    let _ = GlobalFree(Some(handle));
                 }
             }
         }
@@ -153,7 +154,7 @@ mod win_clip {
             // allocation is complete and ready to transfer to the OS.
             EmptyClipboard()
                 .map_err(|e| PicoError::Platform(format!("EmptyClipboard failed: {}", e)))?;
-            SetClipboardData(CF_UNICODETEXT_U32, HANDLE(hglobal.0 as isize))
+            SetClipboardData(CF_UNICODETEXT_U32, Some(HANDLE(hglobal.0)))
                 .map_err(|e| PicoError::Platform(format!("SetClipboardData failed: {}", e)))?;
             // Windows owns the movable allocation after SetClipboardData succeeds.
             allocation.0 = None;
@@ -226,6 +227,7 @@ mod linux_clip {
 }
 
 /// Finds the terminator without reading beyond the allocation-backed slice.
+#[cfg(any(target_os = "windows", test))]
 fn nul_terminated_utf16_len(units: &[u16]) -> Option<usize> {
     units.iter().position(|unit| *unit == 0)
 }
