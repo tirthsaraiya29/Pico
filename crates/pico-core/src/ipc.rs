@@ -192,9 +192,9 @@ pub fn decode_ipc_envelope(line: &str) -> Result<IpcEnvelope> {
 fn read_bounded_ipc_line<R: BufRead>(reader: &mut R) -> Result<String> {
     let mut bytes = Vec::with_capacity(1024);
     loop {
-        let available = reader
-            .fill_buf()
-            .map_err(|error| PicoError::Platform(format!("IPC response read failed: {}", error)))?;
+        let available = reader.fill_buf().map_err(|error| {
+            PicoError::Platform(format!("IPC response read failed: {}", error))
+        })?;
         if available.is_empty() {
             return Err(PicoError::Serialization(
                 "Truncated IPC response: newline terminator is missing".into(),
@@ -219,8 +219,9 @@ fn read_bounded_ipc_line<R: BufRead>(reader: &mut R) -> Result<String> {
         }
     }
 
-    String::from_utf8(bytes)
-        .map_err(|error| PicoError::Serialization(format!("IPC response is not UTF-8: {}", error)))
+    String::from_utf8(bytes).map_err(|error| {
+        PicoError::Serialization(format!("IPC response is not UTF-8: {}", error))
+    })
 }
 
 /// Lightweight blocking client helper for thin desktop UI processes without a heavy async runtime.
@@ -253,7 +254,10 @@ pub fn send_ipc_request_sync(
                     let mut reader = BufReader::new(pipe);
                     let line = read_bounded_ipc_line(&mut reader)?;
                     return serde_json::from_str::<IpcResponse>(line.trim()).map_err(|error| {
-                        PicoError::Serialization(format!("Malformed daemon IPC response: {}", error))
+                        PicoError::Serialization(format!(
+                            "Malformed daemon IPC response: {}",
+                            error
+                        ))
                     });
                 }
                 Err(e) => {
@@ -287,7 +291,9 @@ pub fn send_ipc_request_sync(
         let mut reader = BufReader::new(stream);
         let line = read_bounded_ipc_line(&mut reader)?;
         serde_json::from_str::<IpcResponse>(line.trim())
-            .map_err(|error| PicoError::Serialization(format!("Malformed daemon IPC response: {}", error)))
+            .map_err(|error| {
+                PicoError::Serialization(format!("Malformed daemon IPC response: {}", error))
+            })
     }
 }
 
