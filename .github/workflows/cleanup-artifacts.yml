@@ -27,22 +27,14 @@ jobs:
         run: |
           set -euo pipefail
           cutoff="$(date -u -d '3 days ago' +%s)"
-          page=1
           deleted=0
-          while :; do
-            response="$(gh api --paginate --slurp "repos/${GH_REPO}/actions/artifacts?per_page=100&page=${page}")"
-            count="$(jq '[.[] | .artifacts[]?] | length' <<<"$response")"
-            if [[ "$count" -eq 0 ]]; then
-              break
+          while IFS=$'\t' read -r artifact_id created_at expired; do
+            [[ -n "$artifact_id" ]] || continue
+            [[ "$expired" == "true" ]] && continue
+            created_epoch="$(date -u -d "$created_at" +%s)"
+            if [[ "$created_epoch" -lt "$cutoff" ]]; then
+              gh api --method DELETE "repos/${GH_REPO}/actions/artifacts/${artifact_id}"
+              deleted=$((deleted + 1))
             fi
-            while IFS=$'\t' read -r artifact_id created_at expired; do
-              [[ -n "$artifact_id" ]] || continue
-              created_epoch="$(date -u -d "$created_at" +%s)"
-              if [[ "$created_epoch" -lt "$cutoff" ]]; then
-                gh api --method DELETE "repos/${GH_REPO}/actions/artifacts/${artifact_id}"
-                deleted=$((deleted + 1))
-              fi
-            done < <(jq -r '.[] | .artifacts[]? | [.id, .created_at, .expired] | @tsv' <<<"$response")
-            page=$((page + 1))
-          done
+          done < <(gh api --paginate --jq '.artifacts[] | [.id, .created_at, .expired] | @tsv' "repos/${GH_REPO}/actions/artifacts?per_page=100")
           echo "Deleted ${deleted} artifact(s) older than 72 hours."
