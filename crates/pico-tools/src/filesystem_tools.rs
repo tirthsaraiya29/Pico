@@ -452,8 +452,10 @@ mod tests {
 
     #[tokio::test]
     async fn read_file_bounds_a_single_unterminated_line() {
-        let root =
-            std::env::temp_dir().join(format!("pico_fs_long_line_{}", uuid::Uuid::new_v4().simple()));
+        let root = std::env::temp_dir().join(format!(
+            "pico_fs_long_line_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
         std::fs::create_dir_all(&root).unwrap();
         let large = root.join("long-line.txt");
         std::fs::write(&large, vec![b'x'; MAX_READ_BYTES + 4096]).unwrap();
@@ -472,5 +474,4 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&root);
     }
-
 }
