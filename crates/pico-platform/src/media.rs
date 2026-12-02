@@ -162,10 +162,9 @@ mod winrt_media {
 
     pub fn current_track(cached_title_album: Option<(&str, &str)>) -> Option<MediaTrackInfo> {
         ensure_winrt();
-        let manager = block_on_winrt(
-            GlobalSystemMediaTransportControlsSessionManager::RequestAsync().ok()?,
-        )
-        .ok()?;
+        let manager =
+            block_on_winrt(GlobalSystemMediaTransportControlsSessionManager::RequestAsync().ok()?)
+                .ok()?;
         let session = manager.GetCurrentSession().ok()?;
 
         let source_app = session
@@ -176,7 +175,9 @@ mod winrt_media {
         let is_playing = session
             .GetPlaybackInfo()
             .and_then(|info| info.PlaybackStatus())
-            .map(|status| status == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing)
+            .map(|status| {
+                status == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing
+            })
             .unwrap_or(false);
 
         let (position_secs, duration_secs) = session
@@ -246,9 +247,12 @@ mod winrt_media {
     pub fn control(action: &str) -> Result<()> {
         ensure_winrt();
         let manager_operation = GlobalSystemMediaTransportControlsSessionManager::RequestAsync()
-            .map_err(|error| PicoError::Platform(format!("Media manager unavailable: {}", error)))?;
-        let manager = block_on_winrt(manager_operation)
-            .map_err(|error| PicoError::Platform(format!("Media manager wait failed: {}", error)))?;
+            .map_err(|error| {
+                PicoError::Platform(format!("Media manager unavailable: {}", error))
+            })?;
+        let manager = block_on_winrt(manager_operation).map_err(|error| {
+            PicoError::Platform(format!("Media manager wait failed: {}", error))
+        })?;
         let session = manager
             .GetCurrentSession()
             .map_err(|_| PicoError::NotFound("No active media session found".into()))?;
