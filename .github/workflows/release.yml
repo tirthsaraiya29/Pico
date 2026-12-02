@@ -3,14 +3,6 @@ name: Pico Version-Gated Release
 on:
   push:
     paths: [".version"]
-  workflow_dispatch:
-    inputs:
-      preflight:
-        description: "Run the full test/build/package pipeline without changing .version"
-        required: true
-        type: boolean
-        default: true
-
 permissions:
   contents: read
 
