@@ -1045,6 +1045,17 @@ mod session_turn_state_tests {
         oldest.created_at = Utc::now() - chrono::Duration::seconds(30);
         store_clarification_bounded(&store, oldest_id, oldest).await;
 
+        let expired_id = SessionId::new();
+        let mut expired = ClarificationState::new(
+            expired_id,
+            "expired request".into(),
+            pico_core::session::ClarificationKind::CandidateChoice,
+            Vec::new(),
+            3600,
+        );
+        expired.expires_at = Utc::now() - chrono::Duration::seconds(1);
+        store.lock().await.insert(expired_id, expired);
+
         for _ in 0..MAX_PENDING_CLARIFICATIONS {
             let session_id = SessionId::new();
             let state = ClarificationState::new(
@@ -1060,6 +1071,7 @@ mod session_turn_state_tests {
         let guard = store.lock().await;
         assert_eq!(guard.len(), MAX_PENDING_CLARIFICATIONS);
         assert!(!guard.contains_key(&oldest_id));
+        assert!(!guard.contains_key(&expired_id));
     }
 
     #[tokio::test]
