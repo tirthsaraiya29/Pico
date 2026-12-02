@@ -1,95 +1,271 @@
-name: Version-Gated Release
+name: Pico Build, Preflight and Release
 
 on:
   push:
-    paths:
-      - ".version"
+    paths: [".version"]
+  workflow_dispatch:
+    inputs:
+      preflight:
+        description: "Run the complete test/build/package pipeline without editing .version"
+        required: true
+        type: boolean
+        default: true
 
 permissions:
-  contents: write
+  contents: read
   actions: read
 
 concurrency:
-  group: pico-release-version
+  group: pico-release-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
   version-gate:
-    name: Validate version increment
     runs-on: ubuntu-latest
     outputs:
-      build: ${{ steps.gate.outputs.build }}
-      version: ${{ steps.gate.outputs.version }}
+      preflight: ${{ steps.gate.outputs.preflight }}
+      build_version: ${{ steps.gate.outputs.build_version }}
+      release_version: ${{ steps.gate.outputs.release_version }}
     steps:
-      - name: Checkout with tags
-        uses: actions/checkout@v7
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
           fetch-tags: true
           persist-credentials: false
-
-      - name: Validate marker and require a strictly newer version
+      - name: Read and validate .version
         id: gate
         shell: bash
         run: |
           set -euo pipefail
           version="$(tr -d '\r\n' < .version)"
-          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" && "${{ inputs.preflight }}" == "true" ]]; then
+            echo "preflight=true" >> "$GITHUB_OUTPUT"
+            echo "build_version=0.0.0" >> "$GITHUB_OUTPUT"
+            echo "release_version=" >> "$GITHUB_OUTPUT"
+            echo "Preflight mode: no .version modification, tag, or release."
+            exit 0
+          fi
+          echo "preflight=false" >> "$GITHUB_OUTPUT"
           if [[ "$version" == "vx.x.x" ]]; then
-            echo "build=false" >> "$GITHUB_OUTPUT"
-            echo "Placeholder version marker; release is intentionally skipped."
+            echo "build_version=" >> "$GITHUB_OUTPUT"
+            echo "release_version=" >> "$GITHUB_OUTPUT"
+            echo "Placeholder marker: no-op."
             exit 0
           fi
           if [[ ! "$version" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
-            echo "::error::Invalid release version '${version}'. Expected strict vMAJOR.MINOR.PATCH."
+            echo "::error::Expected strict vMAJOR.MINOR.PATCH in .version."
             exit 1
           fi
           git fetch --tags --force
           latest="$(git tag --list 'v[0-9]*' --sort=-version:refname | head -n 1)"
-          if [[ -z "$latest" ]]; then
-            echo "build=true" >> "$GITHUB_OUTPUT"
-            exit 0
+          if [[ -n "$latest" ]]; then
+            [[ "$latest" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || { echo "::error::Invalid existing version tag: $latest"; exit 1; }
+            newest="$(printf '%s\n%s\n' "$latest" "$version" | sort -V | tail -n 1)"
+            [[ "$newest" == "$version" && "$version" != "$latest" ]] || { echo "::error::Version must be newer than $latest."; exit 1; }
           fi
-          if [[ ! "$latest" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
-            echo "::error::Latest release tag '${latest}' is not strict vMAJOR.MINOR.PATCH."
-            exit 1
-          fi
-          newest="$(printf '%s\n%s\n' "$latest" "$version" | sort -V | tail -n 1)"
-          if [[ "$newest" != "$version" || "$version" == "$latest" ]]; then
-            echo "build=false" >> "$GITHUB_OUTPUT"
-            echo "Version ${version} is not a strict increment over ${latest}; release skipped."
-            exit 0
-          fi
-          echo "build=true" >> "$GITHUB_OUTPUT"
+          echo "build_version=${version#v}" >> "$GITHUB_OUTPUT"
+          echo "release_version=$version" >> "$GITHUB_OUTPUT"
 
   validate:
-    name: Run the exact shared CI test suite
     needs: version-gate
-    if: needs.version-gate.outputs.build == 'true'
+    if: needs.version-gate.outputs.preflight == 'true' || needs.version-gate.outputs.release_version != ''
     uses: ./.github/workflows/validate.yml
     permissions:
       contents: read
 
-  publish:
-    name: Publish validated host builds
+  linux-builds:
     needs: [version-gate, validate]
-    if: needs.version-gate.outputs.build == 'true'
+    if: needs.version-gate.outputs.preflight == 'true' || needs.version-gate.outputs.release_version != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            target: x86_64-unknown-linux-gnu
+            deb_arch: amd64
+            rpm_arch: x86_64
+            cross: false
+          - arch: x86
+            target: i686-unknown-linux-gnu
+            deb_arch: i386
+            rpm_arch: i686
+            cross: true
+          - arch: arm64
+            target: aarch64-unknown-linux-gnu
+            deb_arch: arm64
+            rpm_arch: aarch64
+            cross: true
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install Linux native and package dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake pkg-config libasound2-dev libwayland-dev libxkbcommon-dev ruby ruby-dev rubygems rpm dpkg-dev
+          sudo gem install --no-document fpm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - name: Install cross compiler
+        if: matrix.cross
+        run: cargo install cross --locked
+      - name: Build and package debug and release
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+          USE_CROSS: ${{ matrix.cross }}
+          VERSION: ${{ needs.version-gate.outputs.build_version }}
+        run: |
+          set -euo pipefail
+          if [[ "$USE_CROSS" == "true" ]]; then
+            cross build --locked --target "$TARGET" -p pico-cli -p pico-desktop
+            cross build --locked --release --target "$TARGET" -p pico-cli -p pico-desktop
+          else
+            cargo build --locked --target "$TARGET" -p pico-cli -p pico-desktop
+            cargo build --locked --release --target "$TARGET" -p pico-cli -p pico-desktop
+          fi
+          mkdir -p dist
+          for mode in debug release; do
+            folder="target/$TARGET/$mode"
+            stage="$RUNNER_TEMP/pico-$TARGET-$mode"
+            mkdir -p "$stage"
+            for bin in pico-cli pico-desktop; do
+              test -x "$folder/$bin"
+              install -m 0755 "$folder/$bin" "$stage/$bin"
+            done
+            tar -czf "dist/pico-linux-$TARGET-$mode.tar.gz" -C "$stage" .
+            fpm -s dir -t deb -n pico -v "$VERSION" -a "${{ matrix.deb_arch }}" --description "Pico local assistant" --license "GPL-3.0-only" --prefix /usr -C "$stage" .=/bin
+            mv pico_*.deb "dist/pico-linux-$TARGET-$mode.deb"
+            fpm -s dir -t rpm -n pico -v "$VERSION" -a "${{ matrix.rpm_arch }}" --description "Pico local assistant" --license "GPL-3.0-only" --prefix /usr -C "$stage" .=/bin
+            mv pico-*.rpm "dist/pico-linux-$TARGET-$mode.rpm"
+          done
+      - uses: actions/upload-artifact@v6
+        with:
+          name: linux-${{ matrix.arch }}
+          path: dist/pico-linux-*
+          if-no-files-found: error
+          retention-days: 3
+
+  windows-builds:
+    needs: [version-gate, validate]
+    if: needs.version-gate.outputs.preflight == 'true' || needs.version-gate.outputs.release_version != ''
+    runs-on: windows-2025
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            target: x86_64-pc-windows-msvc
+          - arch: x86
+            target: i686-pc-windows-msvc
+          - arch: arm64
+            target: aarch64-pc-windows-msvc
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - name: Build both configurations and archive executables
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          cargo build --locked --target ${{ matrix.target }} -p pico-cli -p pico-desktop
+          if ($LASTEXITCODE -ne 0) { throw "Debug build failed." }
+          cargo build --locked --release --target ${{ matrix.target }} -p pico-cli -p pico-desktop
+          if ($LASTEXITCODE -ne 0) { throw "Release build failed." }
+          foreach ($mode in @("debug", "release")) {
+            $sourceDir = "target/${{ matrix.target }}/$mode"
+            $destDir = "dist/windows/${{ matrix.target }}/$mode"
+            New-Item -ItemType Directory -Force $destDir | Out-Null
+            foreach ($bin in @("pico-cli.exe", "pico-desktop.exe")) {
+              $source = Join-Path $sourceDir $bin
+              if (-not (Test-Path -LiteralPath $source -PathType Leaf)) { throw "Missing executable: $source" }
+              Copy-Item -LiteralPath $source -Destination $destDir
+            }
+            tar.exe -czf "dist/pico-windows-${{ matrix.target }}-$mode.tar.gz" -C $destDir .
+            if ($LASTEXITCODE -ne 0) { throw "TAR.GZ packaging failed." }
+          }
+      - uses: actions/upload-artifact@v6
+        with:
+          name: windows-${{ matrix.arch }}
+          path: dist/pico-windows-*.tar.gz
+          if-no-files-found: error
+          retention-days: 3
+
+  bundle:
+    needs: [version-gate, linux-builds, windows-builds]
+    if: needs.version-gate.outputs.preflight == 'true' || needs.version-gate.outputs.release_version != ''
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v6
+        with:
+          path: collected
+      - name: Assemble universal archives and one final ZIP
+        shell: bash
+        env:
+          PREFLIGHT: ${{ needs.version-gate.outputs.preflight }}
+          VERSION: ${{ needs.version-gate.outputs.build_version }}
+        run: |
+          set -euo pipefail
+          bundle="Pico-$VERSION.zip"
+          [[ "$PREFLIGHT" != "true" ]] || bundle="Pico-test.zip"
+          mkdir -p staging/linux staging/windows staging/universal/linux/debug staging/universal/linux/release staging/universal/windows/debug staging/universal/windows/release
+          find collected -type f -name 'pico-linux-*' -exec cp {} staging/linux/ \;
+          find collected -type f -name 'pico-windows-*' -exec cp {} staging/windows/ \;
+          for mode in debug release; do
+            for archive in staging/linux/pico-linux-*-$mode.tar.gz; do
+              target="${archive##*pico-linux-}"; target="${target%-$mode.tar.gz}"
+              mkdir -p "staging/universal/linux/$mode/$target"
+              tar -xzf "$archive" -C "staging/universal/linux/$mode/$target"
+            done
+            for archive in staging/windows/pico-windows-*-$mode.tar.gz; do
+              target="${archive##*pico-windows-}"; target="${target%-$mode.tar.gz}"
+              mkdir -p "staging/universal/windows/$mode/$target"
+              tar -xzf "$archive" -C "staging/universal/windows/$mode/$target"
+            done
+            tar -czf "staging/Pico-linux-universal-$mode.tar.gz" -C "staging/universal/linux/$mode" .
+            tar -czf "staging/Pico-windows-universal-$mode.tar.gz" -C "staging/universal/windows/$mode" .
+          done
+          cat > staging/BUILD-MANIFEST.txt <<EOF
+          Version: $VERSION
+          Preflight: $PREFLIGHT
+          Linux: x86_64, i686, aarch64 (debug and release; ELF, DEB, RPM, TAR.GZ)
+          Windows: x86_64, i686, aarch64 (debug and release; EXE, TAR.GZ)
+          Universal archives: Linux debug/release and Windows debug/release TAR.GZ
+          EOF
+          (cd staging && zip -qr "../$bundle" .)
+          test -s "$bundle"
+          echo "BUNDLE_NAME=$bundle" >> "$GITHUB_ENV"
+      - name: Upload the one final distribution artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: ${{ needs.version-gate.outputs.preflight == 'true' && 'Pico-test' || format('Pico-{0}', needs.version-gate.outputs.build_version) }}
+          path: ${{ env.BUNDLE_NAME }}
+          if-no-files-found: error
+          retention-days: 3
+
+  publish:
+    needs: [version-gate, bundle]
+    if: needs.version-gate.outputs.preflight != 'true' && needs.version-gate.outputs.release_version != ''
     runs-on: ubuntu-latest
     permissions:
       contents: write
       actions: read
     steps:
-      - name: Download validated build artifacts
-        uses: actions/download-artifact@v6
+      - uses: actions/download-artifact@v6
         with:
-          path: dist
-
-      - name: Create release only after the shared validation succeeds
+          name: Pico-${{ needs.version-gate.outputs.build_version }}
+          path: release
+      - name: Publish exact final ZIP
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ needs.version-gate.outputs.version }}
-          name: Pico ${{ needs.version-gate.outputs.version }}
+          tag_name: ${{ needs.version-gate.outputs.release_version }}
+          name: Pico ${{ needs.version-gate.outputs.release_version }}
           generate_release_notes: true
-          files: |
-            dist/**/*.tar.gz
-            dist/**/*.zip
+          files: release/Pico-${{ needs.version-gate.outputs.build_version }}.zip
