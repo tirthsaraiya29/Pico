@@ -289,10 +289,9 @@ pub fn send_ipc_request_sync(
 
         let mut reader = BufReader::new(stream);
         let line = read_bounded_ipc_line(&mut reader)?;
-        serde_json::from_str::<IpcResponse>(line.trim())
-            .map_err(|error| {
-                PicoError::Serialization(format!("Malformed daemon IPC response: {}", error))
-            })
+        serde_json::from_str::<IpcResponse>(line.trim()).map_err(|error| {
+            PicoError::Serialization(format!("Malformed daemon IPC response: {}", error))
+        })
     }
 }
 
