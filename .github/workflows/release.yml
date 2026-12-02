@@ -14,7 +14,6 @@ jobs:
   version-gate:
     runs-on: ubuntu-latest
     outputs:
-      preflight: ${{ steps.gate.outputs.preflight }}
       build_version: ${{ steps.gate.outputs.build_version }}
       bundle_version: ${{ steps.gate.outputs.bundle_version }}
       release_version: ${{ steps.gate.outputs.release_version }}
@@ -30,15 +29,6 @@ jobs:
         run: |
           set -euo pipefail
           version="$(tr -d '\r\n' < .version)"
-          if [[ "${{ github.event_name }}" == "workflow_dispatch" && "${{ inputs.preflight }}" == "true" ]]; then
-            echo "preflight=true" >> "$GITHUB_OUTPUT"
-            echo "build_version=0.0.0" >> "$GITHUB_OUTPUT"
-            echo "bundle_version=test" >> "$GITHUB_OUTPUT"
-            echo "release_version=" >> "$GITHUB_OUTPUT"
-            echo "Preflight: .version is read-only; no tag or release will be created."
-            exit 0
-          fi
-          echo "preflight=false" >> "$GITHUB_OUTPUT"
           if [[ "$version" == "vx.x.x" ]]; then
             echo "build_version=" >> "$GITHUB_OUTPUT"
             echo "bundle_version=" >> "$GITHUB_OUTPUT"
@@ -71,7 +61,7 @@ jobs:
   build-and-bundle:
     name: Build all architectures, formats and universal archives
     needs: [version-gate, validate]
-    if: needs.version-gate.outputs.preflight == 'true' || needs.version-gate.outputs.release_version != ''
+    if: needs.version-gate.outputs.release_version != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     permissions:
@@ -165,13 +155,11 @@ jobs:
       - name: Assemble universal archives and the single distribution ZIP
         shell: bash
         env:
-          PREFLIGHT: ${{ needs.version-gate.outputs.preflight }}
           VERSION: ${{ needs.version-gate.outputs.build_version }}
           BUNDLE_VERSION: ${{ needs.version-gate.outputs.bundle_version }}
         run: |
           set -euo pipefail
           bundle="Pico-$BUNDLE_VERSION.zip"
-          if [[ "$PREFLIGHT" == "true" ]]; then bundle="Pico-test.zip"; fi
           mkdir -p dist/universal/linux/debug dist/universal/linux/release dist/universal/windows/debug dist/universal/windows/release
           for mode in debug release; do
             for archive in dist/pico-linux-*-"$mode".tar.gz; do
@@ -198,7 +186,6 @@ jobs:
           (cd dist && sha256sum pico-linux-* pico-windows-* Pico-*-universal-*.tar.gz > SHA256SUMS)
           cat > dist/BUILD-MANIFEST.txt <<EOF
           Version: $BUNDLE_VERSION
-          Preflight: $PREFLIGHT
           Linux targets: x86_64, i686, aarch64
           Windows targets: x86_64, i686, aarch64
           Configurations: debug and release
@@ -213,14 +200,14 @@ jobs:
       - name: Upload the one final ZIP artifact
         uses: actions/upload-artifact@v6
         with:
-          name: ${{ needs.version-gate.outputs.preflight == 'true' && 'Pico-test.zip' || format('Pico-{0}.zip', needs.version-gate.outputs.bundle_version) }}
+          name: Pico-${{ needs.version-gate.outputs.bundle_version }}.zip
           path: ${{ env.BUNDLE_NAME }}
           if-no-files-found: error
           retention-days: 3
 
   publish:
     needs: [version-gate, build-and-bundle]
-    if: needs.version-gate.outputs.preflight != 'true' && needs.version-gate.outputs.release_version != ''
+    if: needs.version-gate.outputs.release_version != ''
     runs-on: ubuntu-latest
     permissions:
       contents: write
