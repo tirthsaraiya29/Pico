@@ -633,7 +633,7 @@ mod linux_apps {
                         let parts: Vec<&str> = statm.split_whitespace().collect();
                         if parts.len() >= 2 {
                             let pages = parts[1].parse::<u64>().unwrap_or(0);
-                            (pages * 4096) / (1024 * 1024)
+                            pages.saturating_mul(4096) / (1024 * 1024)
                         } else {
                             0
                         }
