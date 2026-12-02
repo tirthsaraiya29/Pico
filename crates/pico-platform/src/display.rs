@@ -44,8 +44,8 @@ impl PlatformDisplay {
     }
 
     pub fn adjust_brightness(delta: i32) -> Result<u32> {
-        let curr = Self::get_brightness().unwrap_or(50) as i32;
-        let next = (curr + delta).clamp(0, 100) as u32;
+        let curr = Self::get_brightness()? as i32;
+        let next = curr.saturating_add(delta).clamp(0, 100) as u32;
         Self::set_brightness(next)
     }
 }
