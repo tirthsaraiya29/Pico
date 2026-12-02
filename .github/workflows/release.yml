@@ -88,7 +88,7 @@ jobs:
       - name: Install Linux native and packaging dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential cmake pkg-config libasound2-dev libwayland-dev libxkbcommon-dev ruby ruby-dev rubygems rpm dpkg-dev zip
+          sudo apt-get install -y build-essential cmake pkg-config libasound2-dev libwayland-dev libxkbcommon-dev ruby ruby-dev rpm dpkg-dev zip
           sudo gem install --no-document fpm
 
       - name: Install Rust stable and all target support
@@ -189,6 +189,13 @@ jobs:
             tar -czf "dist/Pico-linux-universal-$mode.tar.gz" -C "dist/universal/linux/$mode" .
             tar -czf "dist/Pico-windows-universal-$mode.tar.gz" -C "dist/universal/windows/$mode" .
           done
+          linux_count="$(find dist -maxdepth 1 -type f -name 'pico-linux-*' | wc -l)"
+          windows_count="$(find dist -maxdepth 1 -type f \( -name 'pico-windows-*.tar.gz' -o -name 'pico-windows-*.exe' \) | wc -l)"
+          universal_count="$(find dist -maxdepth 1 -type f -name 'Pico-*-universal-*.tar.gz' | wc -l)"
+          [[ "$linux_count" -eq 24 ]] || { echo "::error::Expected 24 Linux architecture/package outputs, found $linux_count"; exit 1; }
+          [[ "$windows_count" -eq 24 ]] || { echo "::error::Expected 24 Windows architecture outputs, found $windows_count"; exit 1; }
+          [[ "$universal_count" -eq 4 ]] || { echo "::error::Expected four OS/configuration universal archives, found $universal_count"; exit 1; }
+          (cd dist && sha256sum pico-linux-* pico-windows-* Pico-*-universal-*.tar.gz > SHA256SUMS)
           cat > dist/BUILD-MANIFEST.txt <<EOF
           Version: $VERSION
           Preflight: $PREFLIGHT
