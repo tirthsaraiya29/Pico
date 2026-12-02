@@ -111,7 +111,7 @@ mod win_clip {
                 .map_err(|e| PicoError::Platform(format!("GetClipboardData failed: {}", e)))?;
             let hglobal = HGLOBAL(handle.0 as *mut _);
             let byte_len = GlobalSize(hglobal);
-            if byte_len == 0 || byte_len > MAX_CLIPBOARD_BYTES || byte_len % 2 != 0 {
+            if byte_len == 0 || byte_len > MAX_CLIPBOARD_BYTES || !byte_len.is_multiple_of(2) {
                 return Err(PicoError::Platform(
                     "Clipboard text has an invalid or excessive allocation size".into(),
                 ));
