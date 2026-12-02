@@ -52,7 +52,6 @@ async fn store_clarification_bounded(
     map.insert(session_id, state);
 }
 
-
 /// Returns the only supported runtime platform. Unknown targets fail closed.
 fn host_os_name() -> Result<&'static str> {
     #[cfg(target_os = "windows")]
