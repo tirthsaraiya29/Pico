@@ -112,6 +112,7 @@ mod winrt_media {
     where
         F: std::future::IntoFuture,
     {
+        use std::future::Future;
         use std::sync::Arc;
         use std::task::{Context, Poll, Wake, Waker};
 

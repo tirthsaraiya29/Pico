@@ -120,6 +120,7 @@ jobs:
               local source="target/$target/$mode/$bin"
               test -x "$source" || { echo "::error::Missing Linux output $source"; return 1; }
               install -m 0755 "$source" "$stage/$bin"
+              install -m 0755 "$source" "dist/pico-linux-$target-$mode-$bin"
             done
             tar -czf "dist/pico-linux-$target-$mode.tar.gz" -C "$stage" .
             local package_root="$RUNNER_TEMP/pico-package-$target-$mode"
@@ -199,7 +200,7 @@ jobs:
           linux_count="$(find dist -maxdepth 1 -type f -name 'pico-linux-*' | wc -l)"
           windows_count="$(find dist -maxdepth 1 -type f \( -name 'pico-windows-*.tar.gz' -o -name 'pico-windows-*.exe' \) | wc -l)"
           universal_count="$(find dist -maxdepth 1 -type f -name 'Pico-*-universal-*.tar.gz' | wc -l)"
-          [[ "$linux_count" -eq 18 ]] || { echo "::error::Expected 18 Linux architecture/package outputs, found $linux_count"; exit 1; }
+          [[ "$linux_count" -eq 30 ]] || { echo "::error::Expected 30 Linux binary/package outputs, found $linux_count"; exit 1; }
           [[ "$windows_count" -eq 18 ]] || { echo "::error::Expected 18 Windows architecture outputs, found $windows_count"; exit 1; }
           [[ "$universal_count" -eq 4 ]] || { echo "::error::Expected four OS/configuration universal archives, found $universal_count"; exit 1; }
           (cd dist && sha256sum pico-linux-* pico-windows-* Pico-*-universal-*.tar.gz > SHA256SUMS)

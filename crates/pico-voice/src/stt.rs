@@ -308,7 +308,8 @@ impl AsrDaemon {
                                             .saturating_add(count)
                                             .saturating_sub(MAX_STDERR_BYTES);
                                         if overflow > 0 {
-                                            buffer.drain(..overflow.min(buffer.len()));
+                                            let drain_len = overflow.min(buffer.len());
+                                            buffer.drain(..drain_len);
                                         }
                                         buffer.extend_from_slice(&chunk[..count]);
                                     }
