@@ -108,6 +108,7 @@ jobs:
           grep -Fq 'clarification_store_prunes_expired_entries_and_caps_session_growth' crates/pico-orchestrator/src/coordinator.rs
           grep -Fq 'fn hwnd_from_raw' apps/pico-desktop/src/sys_tray.rs
           grep -Fq 'Some(hwnd)' apps/pico-desktop/src/sys_tray.rs
+          grep -Fq 'PostMessageW(' apps/pico-desktop/src/sys_tray.rs
           for target in x86_64-unknown-linux-gnu i686-unknown-linux-gnu aarch64-unknown-linux-gnu x86_64-pc-windows-msvc i686-pc-windows-msvc aarch64-pc-windows-msvc; do
             grep -Fq "$target" .github/workflows/release.yml
           done
