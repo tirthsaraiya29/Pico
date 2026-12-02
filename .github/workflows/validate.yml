@@ -90,6 +90,18 @@ jobs:
             node --check api/submit.js
           fi
 
+      - name: Verify consolidated release bundle contract
+        shell: bash
+        run: |
+          set -euo pipefail
+          uploads="$(grep -Ec 'uses:[[:space:]]*actions/upload-artifact@' .github/workflows/release.yml)"
+          [[ "$uploads" -eq 1 ]] || { echo "::error::release.yml must upload exactly one final artifact"; exit 1; }
+          ! grep -q 'actions/upload-artifact@' .github/workflows/validate.yml
+          grep -Fq 'Pico-test.zip' .github/workflows/release.yml
+          grep -Fq 'bundle_version' .github/workflows/release.yml
+          for target in x86_64-unknown-linux-gnu i686-unknown-linux-gnu aarch64-unknown-linux-gnu x86_64-pc-windows-msvc i686-pc-windows-msvc aarch64-pc-windows-msvc; do
+            grep -Fq "$target" .github/workflows/release.yml
+          done
       - name: Check Formatting
         run: cargo fmt --all -- --check
 
