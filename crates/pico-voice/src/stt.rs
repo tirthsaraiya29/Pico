@@ -167,9 +167,15 @@ fn read_bounded_line<R: BufRead>(reader: &mut R, limit: usize) -> io::Result<Opt
     loop {
         let available = reader.fill_buf()?;
         if available.is_empty() {
-            return if line.is_empty() { Ok(None) } else { Ok(Some(line)) };
+            return if line.is_empty() {
+                Ok(None)
+            } else {
+                Ok(Some(line))
+            };
         }
-        let count = available.iter().position(|byte| *byte == b'\n')
+        let count = available
+            .iter()
+            .position(|byte| *byte == b'\n')
             .map_or(available.len(), |position| position + 1);
         if line.len().saturating_add(count) > limit {
             return Err(io::Error::new(
@@ -279,21 +285,28 @@ impl AsrDaemon {
         let stderr_capture = Arc::new(Mutex::new(Vec::<u8>::new()));
         let stderr_thread = if let Some(mut stderr) = stderr {
             let capture = Arc::clone(&stderr_capture);
-            Some(std::thread::Builder::new()
-                .name("pico-asr-stderr".into())
-                .spawn(move || {
+            Some(
+                std::thread::Builder::new()
+                    .name("pico-asr-stderr".into())
+                    .spawn(move || {
                     const MAX_STDERR_BYTES: usize = 16 * 1024;
                     let mut chunk = [0u8; 4096];
                     loop {
                         match stderr.read(&mut chunk) {
                             Ok(0) | Err(_) => break,
                             Ok(count) => {
-                                let mut buffer = capture.lock().unwrap_or_else(|e| e.into_inner());
+                                let mut buffer =
+                                    capture.lock().unwrap_or_else(|e| e.into_inner());
                                 if count >= MAX_STDERR_BYTES {
                                     buffer.clear();
-                                    buffer.extend_from_slice(&chunk[count - MAX_STDERR_BYTES..count]);
+                                    buffer.extend_from_slice(
+                                        &chunk[count - MAX_STDERR_BYTES..count],
+                                    );
                                 } else {
-                                    let overflow = buffer.len().saturating_add(count).saturating_sub(MAX_STDERR_BYTES);
+                                    let overflow = buffer
+                                        .len()
+                                        .saturating_add(count)
+                                        .saturating_sub(MAX_STDERR_BYTES);
                                     if overflow > 0 {
                                         buffer.drain(..overflow.min(buffer.len()));
                                     }
@@ -302,8 +315,9 @@ impl AsrDaemon {
                             }
                         }
                     }
-                })
-                .map_err(|e| format!("Failed spawning ASR stderr reader thread: {}", e))?)
+                    })
+                    .map_err(|e| format!("Failed spawning ASR stderr reader thread: {}", e))?,
+            )
         } else {
             None
         };
@@ -324,9 +338,8 @@ impl AsrDaemon {
                             }
                         }
                         Ok(None) => {
-                            let detail = stderr_for_stdout
-                                .lock()
-                                .unwrap_or_else(|e| e.into_inner());
+                            let detail =
+                                stderr_for_stdout.lock().unwrap_or_else(|e| e.into_inner());
                             let detail = String::from_utf8_lossy(&detail).trim().to_string();
                             let message = if detail.is_empty() {
                                 "ASR stdout EOF".to_string()
@@ -337,7 +350,8 @@ impl AsrDaemon {
                             break;
                         }
                         Err(error) => {
-                            let _ = line_tx.send(Err(format!("ASR stdout protocol/read error: {}", error)));
+                            let _ = line_tx
+                                .send(Err(format!("ASR stdout protocol/read error: {}", error)));
                             break;
                         }
                     }
@@ -368,7 +382,10 @@ impl AsrDaemon {
                 if detail.is_empty() {
                     Err(format!("ASR daemon exited during startup: {}", err))
                 } else {
-                    Err(format!("ASR daemon exited during startup: {}; stderr: {}", err, detail))
+                    Err(format!(
+                        "ASR daemon exited during startup: {}; stderr: {}",
+                        err, detail
+                    ))
                 }
             }
             Err(_) => {
@@ -725,8 +742,14 @@ mod tests {
     #[test]
     fn bounded_protocol_reader_accepts_complete_and_final_unterminated_lines() {
         let mut reader = Cursor::new(b"READY:ok\nfinal".to_vec());
-        assert_eq!(read_bounded_line(&mut reader, 32).unwrap(), Some(b"READY:ok\n".to_vec()));
-        assert_eq!(read_bounded_line(&mut reader, 32).unwrap(), Some(b"final".to_vec()));
+        assert_eq!(
+            read_bounded_line(&mut reader, 32).unwrap(),
+            Some(b"READY:ok\n".to_vec())
+        );
+        assert_eq!(
+            read_bounded_line(&mut reader, 32).unwrap(),
+            Some(b"final".to_vec())
+        );
         assert_eq!(read_bounded_line(&mut reader, 32).unwrap(), None);
     }
 

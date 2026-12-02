@@ -329,7 +329,7 @@ mod linux_audio {
         Err(PicoError::Platform(
             "Failed to set mute state via wpctl or pactl".into(),
         ))
-    } 
+    }
     #[cfg(test)]
     mod tests {
         use super::{parse_pactl_state, parse_wpctl_state};
@@ -352,5 +352,4 @@ mod linux_audio {
             assert_eq!(parse_pactl_state("Volume: 50%", "Mute: unknown"), None);
         }
     }
-
 }

@@ -24,6 +24,7 @@ jobs:
     outputs:
       preflight: ${{ steps.gate.outputs.preflight }}
       build_version: ${{ steps.gate.outputs.build_version }}
+      bundle_version: ${{ steps.gate.outputs.bundle_version }}
       release_version: ${{ steps.gate.outputs.release_version }}
     steps:
       - uses: actions/checkout@v7
@@ -40,6 +41,7 @@ jobs:
           if [[ "${{ github.event_name }}" == "workflow_dispatch" && "${{ inputs.preflight }}" == "true" ]]; then
             echo "preflight=true" >> "$GITHUB_OUTPUT"
             echo "build_version=0.0.0" >> "$GITHUB_OUTPUT"
+            echo "bundle_version=test" >> "$GITHUB_OUTPUT"
             echo "release_version=" >> "$GITHUB_OUTPUT"
             echo "Preflight: .version is read-only; no tag or release will be created."
             exit 0
@@ -47,6 +49,7 @@ jobs:
           echo "preflight=false" >> "$GITHUB_OUTPUT"
           if [[ "$version" == "vx.x.x" ]]; then
             echo "build_version=" >> "$GITHUB_OUTPUT"
+            echo "bundle_version=" >> "$GITHUB_OUTPUT"
             echo "release_version=" >> "$GITHUB_OUTPUT"
             echo "Placeholder .version: successful no-op."
             exit 0
@@ -63,6 +66,7 @@ jobs:
             [[ "$newest" == "$version" && "$version" != "$latest" ]] || { echo "::error::Version must be newer than $latest."; exit 1; }
           fi
           echo "build_version=${version#v}" >> "$GITHUB_OUTPUT"
+          echo "bundle_version=$version" >> "$GITHUB_OUTPUT"
           echo "release_version=$version" >> "$GITHUB_OUTPUT"
 
   validate:
@@ -170,9 +174,10 @@ jobs:
         env:
           PREFLIGHT: ${{ needs.version-gate.outputs.preflight }}
           VERSION: ${{ needs.version-gate.outputs.build_version }}
+          BUNDLE_VERSION: ${{ needs.version-gate.outputs.bundle_version }}
         run: |
           set -euo pipefail
-          bundle="Pico-$VERSION.zip"
+          bundle="Pico-$BUNDLE_VERSION.zip"
           if [[ "$PREFLIGHT" == "true" ]]; then bundle="Pico-test.zip"; fi
           mkdir -p dist/universal/linux/debug dist/universal/linux/release dist/universal/windows/debug dist/universal/windows/release
           for mode in debug release; do
@@ -199,7 +204,7 @@ jobs:
           [[ "$universal_count" -eq 4 ]] || { echo "::error::Expected four OS/configuration universal archives, found $universal_count"; exit 1; }
           (cd dist && sha256sum pico-linux-* pico-windows-* Pico-*-universal-*.tar.gz > SHA256SUMS)
           cat > dist/BUILD-MANIFEST.txt <<EOF
-          Version: $VERSION
+          Version: $BUNDLE_VERSION
           Preflight: $PREFLIGHT
           Linux targets: x86_64, i686, aarch64
           Windows targets: x86_64, i686, aarch64
@@ -215,7 +220,7 @@ jobs:
       - name: Upload the one final ZIP artifact
         uses: actions/upload-artifact@v6
         with:
-          name: ${{ needs.version-gate.outputs.preflight == 'true' && 'Pico-test.zip' || format('Pico-{0}.zip', needs.version-gate.outputs.build_version) }}
+          name: ${{ needs.version-gate.outputs.preflight == 'true' && 'Pico-test.zip' || format('Pico-{0}.zip', needs.version-gate.outputs.bundle_version) }}
           path: ${{ env.BUNDLE_NAME }}
           if-no-files-found: error
           retention-days: 3
@@ -229,7 +234,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v6
         with:
-          name: Pico-${{ needs.version-gate.outputs.build_version }}.zip
+          name: Pico-${{ needs.version-gate.outputs.bundle_version }}.zip
           path: release
       - name: Publish the exact validated ZIP
         uses: softprops/action-gh-release@v2
@@ -237,4 +242,4 @@ jobs:
           tag_name: ${{ needs.version-gate.outputs.release_version }}
           name: Pico ${{ needs.version-gate.outputs.release_version }}
           generate_release_notes: true
-          files: release/Pico-${{ needs.version-gate.outputs.build_version }}.zip
+          files: release/Pico-${{ needs.version-gate.outputs.bundle_version }}.zip

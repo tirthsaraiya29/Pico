@@ -125,7 +125,9 @@ mod win_clip {
             let capacity = byte_len / std::mem::size_of::<u16>();
             let units = std::slice::from_raw_parts(ptr, capacity);
             let len = nul_terminated_utf16_len(units).ok_or_else(|| {
-                PicoError::Platform("Clipboard text is not NUL-terminated within its allocation".into())
+                PicoError::Platform(
+                    "Clipboard text is not NUL-terminated within its allocation".into(),
+                )
             })?;
             Ok(String::from_utf16_lossy(&units[..len]))
         }

@@ -3,7 +3,10 @@ use serde::{Deserialize, Serialize};
 
 fn normalize_process_name(value: &str) -> String {
     let normalized = value.trim().to_lowercase();
-    normalized.strip_suffix(".exe").unwrap_or(&normalized).to_string()
+    normalized
+        .strip_suffix(".exe")
+        .unwrap_or(&normalized)
+        .to_string()
 }
 
 fn process_name_matches(candidate: &str, requested: &str) -> bool {
@@ -99,9 +102,7 @@ impl PlatformApps {
         let matching_pids: Vec<u32> = procs
             .into_iter()
             .filter(|p| p.pid > 4 && p.pid != self_pid)
-            .filter(|p| {
-                process_name_matches(&p.name, &normalized)
-            })
+            .filter(|p| process_name_matches(&p.name, &normalized))
             .map(|p| p.pid)
             .collect();
 
@@ -590,8 +591,9 @@ mod linux_apps {
                 };
                 let result = unsafe { libc::poll(&mut descriptor, 1, timeout_ms) };
                 if result >= 0 {
-                    return Ok(result > 0
-                        && (descriptor.revents & (libc::POLLIN | libc::POLLHUP)) != 0);
+                    return Ok(
+                        result > 0 && (descriptor.revents & (libc::POLLIN | libc::POLLHUP)) != 0
+                    );
                 }
                 let error = std::io::Error::last_os_error();
                 if error.kind() != std::io::ErrorKind::Interrupted {
