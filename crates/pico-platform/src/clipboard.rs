@@ -134,8 +134,6 @@ mod win_clip {
     pub fn set_text(text: &str) -> Result<()> {
         let _lock = ClipboardLock::open()?;
         unsafe {
-            EmptyClipboard()
-                .map_err(|e| PicoError::Platform(format!("EmptyClipboard failed: {}", e)))?;
             let wide: Vec<u16> = text.encode_utf16().chain(Some(0)).collect();
             let byte_len = wide.len() * std::mem::size_of::<u16>();
             let hglobal = GlobalAlloc(GMEM_MOVEABLE, byte_len)
@@ -149,6 +147,10 @@ mod win_clip {
             }
             std::ptr::copy_nonoverlapping(wide.as_ptr(), dst, wide.len());
             let _ = GlobalUnlock(hglobal);
+            // Do not destroy the previous clipboard contents until the replacement
+            // allocation is complete and ready to transfer to the OS.
+            EmptyClipboard()
+                .map_err(|e| PicoError::Platform(format!("EmptyClipboard failed: {}", e)))?;
             SetClipboardData(CF_UNICODETEXT_U32, HANDLE(hglobal.0 as isize))
                 .map_err(|e| PicoError::Platform(format!("SetClipboardData failed: {}", e)))?;
             // Windows owns the movable allocation after SetClipboardData succeeds.
