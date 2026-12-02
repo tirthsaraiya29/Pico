@@ -51,9 +51,19 @@ mod win_clip {
         CloseClipboard, EmptyClipboard, GetClipboardData, IsClipboardFormatAvailable,
         OpenClipboard, SetClipboardData,
     };
-    use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
+    use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock, GMEM_MOVEABLE};
 
     const CF_UNICODETEXT_U32: u32 = 13;
+    const MAX_CLIPBOARD_BYTES: usize = 16 * 1024 * 1024;
+
+    struct GlobalUnlockGuard(HGLOBAL);
+    impl Drop for GlobalUnlockGuard {
+        fn drop(&mut self) {
+            unsafe {
+                let _ = GlobalUnlock(self.0);
+            }
+        }
+    }
 
     struct ClipboardLock;
     impl ClipboardLock {
@@ -86,20 +96,25 @@ mod win_clip {
             let handle = GetClipboardData(CF_UNICODETEXT_U32)
                 .map_err(|e| PicoError::Platform(format!("GetClipboardData failed: {}", e)))?;
             let hglobal = HGLOBAL(handle.0 as *mut _);
+            let byte_len = GlobalSize(hglobal);
+            if byte_len == 0 || byte_len > MAX_CLIPBOARD_BYTES || byte_len % 2 != 0 {
+                return Err(PicoError::Platform(
+                    "Clipboard text has an invalid or excessive allocation size".into(),
+                ));
+            }
             let ptr = GlobalLock(hglobal) as *const u16;
             if ptr.is_null() {
                 return Err(PicoError::Platform(
                     "Clipboard GlobalLock returned null".into(),
                 ));
             }
-            let mut len = 0usize;
-            while *ptr.add(len) != 0 {
-                len += 1;
-            }
-            let slice = std::slice::from_raw_parts(ptr, len);
-            let text = String::from_utf16_lossy(slice);
-            let _ = GlobalUnlock(hglobal);
-            Ok(text)
+            let _unlock = GlobalUnlockGuard(hglobal);
+            let capacity = byte_len / std::mem::size_of::<u16>();
+            let units = std::slice::from_raw_parts(ptr, capacity);
+            let len = units.iter().position(|unit| *unit == 0).ok_or_else(|| {
+                PicoError::Platform("Clipboard text is not NUL-terminated within its allocation".into())
+            })?;
+            Ok(String::from_utf16_lossy(&units[..len]))
         }
     }
 
