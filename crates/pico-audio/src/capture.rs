@@ -73,7 +73,7 @@ impl AudioCapture {
                         None,
                     ),
                     cpal::SampleFormat::I16 => device.build_input_stream(
-                        &config,
+                        config,
                         move |data: &[i16], _: &cpal::InputCallbackInfo| {
                             if active_cb.load(Ordering::Relaxed) {
                                 // Push directly via fixed stack chunk (0 heap allocation)
@@ -90,7 +90,7 @@ impl AudioCapture {
                         None,
                     ),
                     cpal::SampleFormat::I32 => device.build_input_stream(
-                        &config,
+                        config,
                         move |data: &[i32], _: &cpal::InputCallbackInfo| {
                             if active_cb.load(Ordering::Relaxed) {
                                 let mut tmp = [0.0f32; 512];
@@ -106,7 +106,7 @@ impl AudioCapture {
                         None,
                     ),
                     cpal::SampleFormat::U8 => device.build_input_stream(
-                        &config,
+                        config,
                         move |data: &[u8], _: &cpal::InputCallbackInfo| {
                             if active_cb.load(Ordering::Relaxed) {
                                 let mut tmp = [0.0f32; 512];
@@ -122,7 +122,7 @@ impl AudioCapture {
                         None,
                     ),
                     cpal::SampleFormat::U16 => device.build_input_stream(
-                        &config,
+                        config,
                         move |data: &[u16], _: &cpal::InputCallbackInfo| {
                             if active_cb.load(Ordering::Relaxed) {
                                 let mut tmp = [0.0f32; 512];
