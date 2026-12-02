@@ -204,7 +204,7 @@ impl AudioPlayback {
                     None,
                 ),
                 cpal::SampleFormat::I16 => device.build_output_stream(
-                    &config,
+                    config,
                     move |data: &mut [i16], _: &cpal::OutputCallbackInfo| {
                         let mut active = false;
                         for dst in data.iter_mut() {
@@ -221,7 +221,7 @@ impl AudioPlayback {
                     None,
                 ),
                 cpal::SampleFormat::I32 => device.build_output_stream(
-                    &config,
+                    config,
                     move |data: &mut [i32], _: &cpal::OutputCallbackInfo| {
                         let mut active = false;
                         for dst in data.iter_mut() {
@@ -238,7 +238,7 @@ impl AudioPlayback {
                     None,
                 ),
                 cpal::SampleFormat::U8 => device.build_output_stream(
-                    &config,
+                    config,
                     move |data: &mut [u8], _: &cpal::OutputCallbackInfo| {
                         let mut active = false;
                         for dst in data.iter_mut() {
@@ -255,7 +255,7 @@ impl AudioPlayback {
                     None,
                 ),
                 cpal::SampleFormat::U16 => device.build_output_stream(
-                    &config,
+                    config,
                     move |data: &mut [u16], _: &cpal::OutputCallbackInfo| {
                         let mut active = false;
                         for dst in data.iter_mut() {
