@@ -189,6 +189,8 @@ jobs:
             tar -czf "dist/Pico-linux-universal-$mode.tar.gz" -C "dist/universal/linux/$mode" .
             tar -czf "dist/Pico-windows-universal-$mode.tar.gz" -C "dist/universal/windows/$mode" .
           done
+          # Keep the delivered ZIP focused on distributable files, not staging trees.
+          rm -rf dist/linux dist/windows dist/universal
           linux_count="$(find dist -maxdepth 1 -type f -name 'pico-linux-*' | wc -l)"
           windows_count="$(find dist -maxdepth 1 -type f \( -name 'pico-windows-*.tar.gz' -o -name 'pico-windows-*.exe' \) | wc -l)"
           universal_count="$(find dist -maxdepth 1 -type f -name 'Pico-*-universal-*.tar.gz' | wc -l)"
