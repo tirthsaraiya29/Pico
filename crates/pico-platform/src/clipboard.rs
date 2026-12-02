@@ -51,10 +51,21 @@ mod win_clip {
         CloseClipboard, EmptyClipboard, GetClipboardData, IsClipboardFormatAvailable,
         OpenClipboard, SetClipboardData,
     };
-    use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock, GMEM_MOVEABLE};
+    use windows::Win32::System::Memory::{GlobalAlloc, GlobalFree, GlobalLock, GlobalSize, GlobalUnlock, GMEM_MOVEABLE};
 
     const CF_UNICODETEXT_U32: u32 = 13;
     const MAX_CLIPBOARD_BYTES: usize = 16 * 1024 * 1024;
+
+    struct GlobalAllocationGuard(Option<HGLOBAL>);
+    impl Drop for GlobalAllocationGuard {
+        fn drop(&mut self) {
+            if let Some(handle) = self.0.take() {
+                unsafe {
+                    let _ = GlobalFree(handle);
+                }
+            }
+        }
+    }
 
     struct GlobalUnlockGuard(HGLOBAL);
     impl Drop for GlobalUnlockGuard {
@@ -127,6 +138,7 @@ mod win_clip {
             let byte_len = wide.len() * std::mem::size_of::<u16>();
             let hglobal = GlobalAlloc(GMEM_MOVEABLE, byte_len)
                 .map_err(|e| PicoError::Platform(format!("Clipboard GlobalAlloc failed: {}", e)))?;
+            let mut allocation = GlobalAllocationGuard(Some(hglobal));
             let dst = GlobalLock(hglobal) as *mut u16;
             if dst.is_null() {
                 return Err(PicoError::Platform(
@@ -137,6 +149,8 @@ mod win_clip {
             let _ = GlobalUnlock(hglobal);
             SetClipboardData(CF_UNICODETEXT_U32, HANDLE(hglobal.0 as isize))
                 .map_err(|e| PicoError::Platform(format!("SetClipboardData failed: {}", e)))?;
+            // Windows owns the movable allocation after SetClipboardData succeeds.
+            allocation.0 = None;
             Ok(())
         }
     }
