@@ -195,7 +195,7 @@ pub mod platform_tray {
                         pt.x,
                         pt.y,
                         Some(0),
-                        Some(hwnd),
+                        hwnd,
                         None,
                     );
                     let _ = DestroyMenu(menu);
@@ -283,7 +283,7 @@ pub mod platform_tray {
                 let wc = WNDCLASSW {
                     style: CS_HREDRAW | CS_VREDRAW,
                     lpfnWndProc: Some(wnd_proc),
-                    hInstance: Some(hmod.into()),
+                    hInstance: hmod.into(),
                     lpszClassName: PCWSTR(cls_name.as_ptr()),
                     ..Default::default()
                 };
