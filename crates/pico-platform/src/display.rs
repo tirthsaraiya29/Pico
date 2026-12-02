@@ -44,9 +44,8 @@ impl PlatformDisplay {
     }
 
     pub fn adjust_brightness(delta: i32) -> Result<u32> {
-        let curr = Self::get_brightness()? as i32;
-        let next = curr.saturating_add(delta).clamp(0, 100) as u32;
-        Self::set_brightness(next)
+        let curr = Self::get_brightness()?;
+        Self::set_brightness(adjusted_level(curr, delta))
     }
 }
 
@@ -234,5 +233,33 @@ mod linux_display {
         Err(PicoError::Platform(
             "Failed to adjust display brightness cleanly".into(),
         ))
+    }
+}
+
+/// Computes a bounded brightness target without inventing a fallback reading.
+fn adjusted_level(current: u32, delta: i32) -> u32 {
+    (i64::from(current).saturating_add(i64::from(delta))).clamp(0, 100) as u32
+}
+
+#[cfg(test)]
+mod tests {
+    use super::adjusted_level;
+
+    #[test]
+    fn brightness_adjustment_clamps_both_bounds() {
+        assert_eq!(adjusted_level(10, -50), 0);
+        assert_eq!(adjusted_level(90, 50), 100);
+    }
+
+    #[test]
+    fn brightness_adjustment_handles_extreme_deltas() {
+        assert_eq!(adjusted_level(50, i32::MAX), 100);
+        assert_eq!(adjusted_level(50, i32::MIN), 0);
+    }
+
+    #[test]
+    fn brightness_adjustment_preserves_relative_level() {
+        assert_eq!(adjusted_level(40, 5), 45);
+        assert_eq!(adjusted_level(40, -5), 35);
     }
 }
