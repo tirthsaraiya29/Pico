@@ -3,7 +3,7 @@ name: CI
 
 on:
   push:
-    branches: [ "main", "chatgpt" ]
+    branches: [ "main", "chatgpt", "fixes" ]
     paths:
       - "Cargo.toml"
       - "Cargo.lock"
