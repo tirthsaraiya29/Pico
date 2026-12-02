@@ -105,6 +105,7 @@ jobs:
           grep -Fq 'dist/pico-linux-$target-$mode-$bin' .github/workflows/release.yml
           grep -Fq 'read_bounded_ipc_line' crates/pico-core/src/ipc.rs
           grep -Fq 'MAX_PENDING_CLARIFICATIONS: usize = 256' crates/pico-orchestrator/src/coordinator.rs
+          grep -Fq 'clarification_store_prunes_expired_entries_and_caps_session_growth' crates/pico-orchestrator/src/coordinator.rs
           for target in x86_64-unknown-linux-gnu i686-unknown-linux-gnu aarch64-unknown-linux-gnu x86_64-pc-windows-msvc i686-pc-windows-msvc aarch64-pc-windows-msvc; do
             grep -Fq "$target" .github/workflows/release.yml
           done
