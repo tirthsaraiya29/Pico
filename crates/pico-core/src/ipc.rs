@@ -189,6 +189,40 @@ pub fn decode_ipc_envelope(line: &str) -> Result<IpcEnvelope> {
     Ok(env)
 }
 
+fn read_bounded_ipc_line<R: BufRead>(reader: &mut R) -> Result<String> {
+    let mut bytes = Vec::with_capacity(1024);
+    loop {
+        let available = reader
+            .fill_buf()
+            .map_err(|error| PicoError::Platform(format!("IPC response read failed: {}", error)))?;
+        if available.is_empty() {
+            return Err(PicoError::Serialization(
+                "Truncated IPC response: newline terminator is missing".into(),
+            ));
+        }
+
+        let count = available
+            .iter()
+            .position(|byte| *byte == b'\n')
+            .map_or(available.len(), |position| position + 1);
+        if bytes.len().saturating_add(count) > MAX_IPC_FRAME_BYTES {
+            return Err(PicoError::Security(format!(
+                "IPC response exceeds the {} byte frame limit",
+                MAX_IPC_FRAME_BYTES
+            )));
+        }
+        let complete = available[count - 1] == b'\n';
+        bytes.extend_from_slice(&available[..count]);
+        reader.consume(count);
+        if complete {
+            break;
+        }
+    }
+
+    String::from_utf8(bytes)
+        .map_err(|error| PicoError::Serialization(format!("IPC response is not UTF-8: {}", error)))
+}
+
 /// Lightweight blocking client helper for thin desktop UI processes without a heavy async runtime.
 pub fn send_ipc_request_sync(
     endpoint: &str,
@@ -212,20 +246,14 @@ pub fn send_ipc_request_sync(
                     pipe.write_all(&payload).map_err(|e| {
                         PicoError::Platform(format!("Named pipe write failed: {}", e))
                     })?;
-                    pipe.flush().ok();
+                    pipe.flush().map_err(|error| {
+                        PicoError::Platform(format!("Named pipe flush failed: {}", error))
+                    })?;
 
                     let mut reader = BufReader::new(pipe);
-                    let mut line = String::new();
-                    let n = reader.read_line(&mut line).map_err(|e| {
-                        PicoError::Platform(format!("Named pipe read failed: {}", e))
-                    })?;
-                    if n == 0 || line.len() > MAX_IPC_FRAME_BYTES {
-                        return Err(PicoError::Serialization(
-                            "Invalid or empty response frame from assistant daemon".into(),
-                        ));
-                    }
-                    return serde_json::from_str::<IpcResponse>(line.trim()).map_err(|e| {
-                        PicoError::Serialization(format!("Malformed daemon IPC response: {}", e))
+                    let line = read_bounded_ipc_line(&mut reader)?;
+                    return serde_json::from_str::<IpcResponse>(line.trim()).map_err(|error| {
+                        PicoError::Serialization(format!("Malformed daemon IPC response: {}", error))
                     });
                 }
                 Err(e) => {
@@ -252,24 +280,32 @@ pub fn send_ipc_request_sync(
         let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(15)));
         let _ = stream.set_write_timeout(Some(std::time::Duration::from_secs(5)));
         stream.write_all(&payload)?;
-        stream.flush().ok();
+        stream.flush().map_err(|error| {
+            PicoError::Platform(format!("Unix socket flush failed: {}", error))
+        })?;
 
         let mut reader = BufReader::new(stream);
-        let mut line = String::new();
-        let n = reader.read_line(&mut line)?;
-        if n == 0 || line.len() > MAX_IPC_FRAME_BYTES {
-            return Err(PicoError::Serialization(
-                "Invalid or empty response frame from assistant daemon".into(),
-            ));
-        }
+        let line = read_bounded_ipc_line(&mut reader)?;
         serde_json::from_str::<IpcResponse>(line.trim())
-            .map_err(|e| PicoError::Serialization(format!("Malformed daemon IPC response: {}", e)))
+            .map_err(|error| PicoError::Serialization(format!("Malformed daemon IPC response: {}", error)))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bounded_ipc_reader_accepts_complete_line_and_rejects_unterminated_or_oversized_frames() {
+        let mut valid = std::io::Cursor::new(b"{\"ok\":true}\n".to_vec());
+        assert_eq!(read_bounded_ipc_line(&mut valid).unwrap(), "{\"ok\":true}\n");
+
+        let mut unterminated = std::io::Cursor::new(b"{\"ok\":true}".to_vec());
+        assert!(read_bounded_ipc_line(&mut unterminated).is_err());
+
+        let mut oversized = std::io::Cursor::new(vec![b'x'; MAX_IPC_FRAME_BYTES + 1]);
+        assert!(read_bounded_ipc_line(&mut oversized).is_err());
+    }
 
     #[test]
     fn test_ipc_envelope_validation_and_bounds() {
