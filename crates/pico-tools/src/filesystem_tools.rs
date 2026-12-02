@@ -40,12 +40,14 @@ impl Tool for ReadFileTool {
             "properties": {
                 "path": {
                     "type": "string",
-                    "description": "Path to the file to read"
+                    "description": "Path to the file to read",
+                    "maxLength": 4096
                 },
                 "max_lines": {
                     "type": "integer",
                     "description": "Maximum number of lines to read (default 500, max 2000)",
-                    "minimum": 1
+                    "minimum": 1,
+                    "maximum": 2000
                 }
             },
             "required": ["path"],
@@ -146,7 +148,8 @@ impl Tool for WriteFileTool {
             "properties": {
                 "path": {
                     "type": "string",
-                    "description": "Path to the file to create or overwrite"
+                    "description": "Path to the file to create or overwrite",
+                    "maxLength": 4096
                 },
                 "content": {
                     "type": "string",
@@ -247,15 +250,19 @@ impl Tool for SearchFilesTool {
             "properties": {
                 "pattern": {
                     "type": "string",
-                    "description": "File substring or extension to match (e.g. '.rs', 'config')"
+                    "description": "File substring or extension to match (e.g. '.rs', 'config')",
+                    "minLength": 1,
+                    "maxLength": 256
                 },
                 "directory": {
                     "type": "string",
-                    "description": "Directory to search within (defaults to current workspace)"
+                    "description": "Directory to search within (defaults to current workspace)",
+                    "maxLength": 4096
                 },
                 "exclude_dirs": {
                     "type": "array",
-                    "items": { "type": "string" },
+                    "items": { "type": "string", "maxLength": 255 },
+                    "maxItems": 64,
                     "description": "Additional directory names to exclude from traversal"
                 }
             },
