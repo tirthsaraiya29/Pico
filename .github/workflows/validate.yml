@@ -122,3 +122,45 @@ jobs:
 
       - name: Build Release
         run: cargo build --workspace --release
+
+      - name: Build Debug
+        run: cargo build --workspace
+
+      - name: Package Linux Debug and Release binaries
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist/debug dist/release
+          find target/debug -maxdepth 1 -type f -executable -exec cp {} dist/debug/ \;
+          find target/release -maxdepth 1 -type f -executable -exec cp {} dist/release/ \;
+          tar -czf pico-linux-debug-${{ github.sha }}.tar.gz -C dist/debug .
+          tar -czf pico-linux-release-${{ github.sha }}.tar.gz -C dist/release .
+
+      - name: Package Windows Debug and Release executables
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist/debug, dist/release | Out-Null
+          Get-ChildItem target/debug -File -Filter *.exe | Copy-Item -Destination dist/debug
+          Get-ChildItem target/release -File -Filter *.exe | Copy-Item -Destination dist/release
+          Compress-Archive -Path dist/debug/* -DestinationPath "pico-windows-debug-${{ github.sha }}.zip" -Force
+          Compress-Archive -Path dist/release/* -DestinationPath "pico-windows-release-${{ github.sha }}.zip" -Force
+
+      - name: Upload Linux build artifacts
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@v6
+        with:
+          name: pico-linux-build-${{ github.sha }}
+          path: pico-linux-*.tar.gz
+          if-no-files-found: error
+          retention-days: 3
+
+      - name: Upload Windows build artifacts
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v6
+        with:
+          name: pico-windows-build-${{ github.sha }}
+          path: pico-windows-*.zip
+          if-no-files-found: error
+          retention-days: 3
