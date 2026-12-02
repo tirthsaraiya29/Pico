@@ -192,9 +192,9 @@ pub fn decode_ipc_envelope(line: &str) -> Result<IpcEnvelope> {
 fn read_bounded_ipc_line<R: BufRead>(reader: &mut R) -> Result<String> {
     let mut bytes = Vec::with_capacity(1024);
     loop {
-        let available = reader.fill_buf().map_err(|error| {
-            PicoError::Platform(format!("IPC response read failed: {}", error))
-        })?;
+        let available = reader
+            .fill_buf()
+            .map_err(|error| PicoError::Platform(format!("IPC response read failed: {}", error)))?;
         if available.is_empty() {
             return Err(PicoError::Serialization(
                 "Truncated IPC response: newline terminator is missing".into(),
@@ -219,9 +219,8 @@ fn read_bounded_ipc_line<R: BufRead>(reader: &mut R) -> Result<String> {
         }
     }
 
-    String::from_utf8(bytes).map_err(|error| {
-        PicoError::Serialization(format!("IPC response is not UTF-8: {}", error))
-    })
+    String::from_utf8(bytes)
+        .map_err(|error| PicoError::Serialization(format!("IPC response is not UTF-8: {}", error)))
 }
 
 /// Lightweight blocking client helper for thin desktop UI processes without a heavy async runtime.
@@ -284,9 +283,9 @@ pub fn send_ipc_request_sync(
         let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(15)));
         let _ = stream.set_write_timeout(Some(std::time::Duration::from_secs(5)));
         stream.write_all(&payload)?;
-        stream.flush().map_err(|error| {
-            PicoError::Platform(format!("Unix socket flush failed: {}", error))
-        })?;
+        stream
+            .flush()
+            .map_err(|error| PicoError::Platform(format!("Unix socket flush failed: {}", error)))?;
 
         let mut reader = BufReader::new(stream);
         let line = read_bounded_ipc_line(&mut reader)?;
@@ -304,7 +303,10 @@ mod tests {
     #[test]
     fn bounded_ipc_reader_accepts_complete_line_and_rejects_unterminated_or_oversized_frames() {
         let mut valid = std::io::Cursor::new(b"{\"ok\":true}\n".to_vec());
-        assert_eq!(read_bounded_ipc_line(&mut valid).unwrap(), "{\"ok\":true}\n");
+        assert_eq!(
+            read_bounded_ipc_line(&mut valid).unwrap(),
+            "{\"ok\":true}\n"
+        );
 
         let mut unterminated = std::io::Cursor::new(b"{\"ok\":true}".to_vec());
         assert!(read_bounded_ipc_line(&mut unterminated).is_err());
