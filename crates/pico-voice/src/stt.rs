@@ -316,7 +316,11 @@ impl AsrDaemon {
                         }
                     }
                     })
-                    .map_err(|e| format!("Failed spawning ASR stderr reader thread: {}", e))?,
+                    .map_err(|e| {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        format!("Failed spawning ASR stderr reader thread: {}", e)
+                    })?,
             )
         } else {
             None
@@ -357,7 +361,11 @@ impl AsrDaemon {
                     }
                 }
             })
-            .map_err(|e| format!("Failed spawning ASR reader thread: {}", e))?;
+            .map_err(|e| {
+                let _ = child.kill();
+                let _ = child.wait();
+                format!("Failed spawning ASR reader thread: {}", e)
+            })?;
 
         match line_rx.recv_timeout(Duration::from_secs(20)) {
             Ok(Ok(ready_line)) if ready_line.starts_with("READY:") => Ok(Self {
@@ -369,6 +377,7 @@ impl AsrDaemon {
             }),
             Ok(Ok(other)) => {
                 let _ = child.kill();
+                let _ = child.wait();
                 Err(format!(
                     "ASR daemon failed readiness handshake: {}",
                     other.trim()
