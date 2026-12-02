@@ -122,6 +122,7 @@ jobs:
         run: |
           grep -Fq '<link rel="canonical" href="https://tirthsaraiya29.github.io/Pico/">' site/index.html
           grep -Fq '<link rel="canonical" href="https://tirthsaraiya29.github.io/Pico/">' docs/index.html
+          cmp -s site/index.html docs/index.html || { echo '::error::site/index.html and docs/index.html differ'; diff -u site/index.html docs/index.html || true; exit 1; }
           grep -Fq '~/.local/lib/pico/bin/pico-assistant' docs/INSTALLATION.md
           grep -Fq 'bash install.sh' docs/INSTALLATION.md
           grep -Fq 'pico-installer-v1' install.sh
