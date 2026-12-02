@@ -48,7 +48,7 @@ pub mod platform_tray {
             let boxed = Box::into_raw(Box::new(n));
             unsafe {
                 let _ = PostMessageW(
-                    HWND(self.hwnd_raw),
+                    Some(hwnd_from_raw(self.hwnd_raw)),
                     WM_SHOW_BALLOON,
                     WPARAM(0),
                     LPARAM(boxed as isize),
@@ -60,9 +60,13 @@ pub mod platform_tray {
     impl Drop for TrayHandle {
         fn drop(&mut self) {
             unsafe {
-                let _ = PostMessageW(HWND(self.hwnd_raw), WM_DESTROY, WPARAM(0), LPARAM(0));
+                let _ = PostMessageW(Some(hwnd_from_raw(self.hwnd_raw)), WM_DESTROY, WPARAM(0), LPARAM(0));
             }
         }
+    }
+
+    fn hwnd_from_raw(raw: isize) -> HWND {
+        HWND(raw as *mut std::ffi::c_void)
     }
 
     fn utf16_null(s: &str) -> Vec<u16> {
@@ -112,8 +116,8 @@ pub mod platform_tray {
                 hbmColor: color_bmp,
             };
             let icon = CreateIconIndirect(&info).unwrap_or_default();
-            let _ = DeleteObject(color_bmp);
-            let _ = DeleteObject(mask_bmp);
+            let _ = DeleteObject(color_bmp.into());
+            let _ = DeleteObject(mask_bmp.into());
             let _ = DeleteDC(dc);
             icon
         }
@@ -185,8 +189,8 @@ pub mod platform_tray {
                         TPM_LEFTALIGN | TPM_BOTTOMALIGN,
                         pt.x,
                         pt.y,
-                        0,
-                        hwnd,
+                        Some(0),
+                        Some(hwnd),
                         None,
                     );
                     let _ = DestroyMenu(menu);
@@ -237,7 +241,7 @@ pub mod platform_tray {
                 LRESULT(0)
             }
             WM_DESTROY => {
-                let _ = UnregisterHotKey(hwnd, HOTKEY_ID);
+                let _ = UnregisterHotKey(Some(hwnd), HOTKEY_ID);
                 let nid = NOTIFYICONDATAW {
                     cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
                     hWnd: hwnd,
@@ -274,14 +278,14 @@ pub mod platform_tray {
                 let wc = WNDCLASSW {
                     style: CS_HREDRAW | CS_VREDRAW,
                     lpfnWndProc: Some(wnd_proc),
-                    hInstance: hmod.into(),
+                    hInstance: Some(hmod.into()),
                     lpszClassName: PCWSTR(cls_name.as_ptr()),
                     ..Default::default()
                 };
                 RegisterClassW(&wc);
 
                 let win_name = utf16_null("PicoTrayMsg");
-                let hwnd = CreateWindowExW(
+                let hwnd = match CreateWindowExW(
                     Default::default(),
                     PCWSTR(cls_name.as_ptr()),
                     PCWSTR(win_name.as_ptr()),
@@ -292,13 +296,15 @@ pub mod platform_tray {
                     0,
                     None,
                     None,
-                    hmod,
+                    Some(hmod.into()),
                     None,
-                );
-                if hwnd.0 == 0 {
-                    let _ = hwnd_tx.send(0);
-                    return;
-                }
+                ) {
+                    Ok(hwnd) if !hwnd.0.is_null() => hwnd,
+                    _ => {
+                        let _ = hwnd_tx.send(0);
+                        return;
+                    }
+                };
 
                 let icon = build_tray_icon();
                 let mut nid = NOTIFYICONDATAW {
@@ -314,11 +320,11 @@ pub mod platform_tray {
                 let _ = Shell_NotifyIconW(NIM_ADD, &nid);
 
                 // Register Alt+Space global toggle; fall back to Ctrl+Shift+P if already bound.
-                if RegisterHotKey(hwnd, HOTKEY_ID, MOD_ALT, 0x20).is_err() {
-                    let _ = RegisterHotKey(hwnd, HOTKEY_ID, MOD_CONTROL | MOD_SHIFT, 0x50);
+                if RegisterHotKey(Some(hwnd), HOTKEY_ID, MOD_ALT, 0x20).is_err() {
+                    let _ = RegisterHotKey(Some(hwnd), HOTKEY_ID, MOD_CONTROL | MOD_SHIFT, 0x50);
                 }
 
-                let _ = hwnd_tx.send(hwnd.0);
+                let _ = hwnd_tx.send(hwnd.0 as isize);
 
                 let mut msg = MSG::default();
                 while GetMessageW(&mut msg, None, 0, 0).as_bool() {
