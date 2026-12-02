@@ -111,7 +111,7 @@ mod win_clip {
             let _unlock = GlobalUnlockGuard(hglobal);
             let capacity = byte_len / std::mem::size_of::<u16>();
             let units = std::slice::from_raw_parts(ptr, capacity);
-            let len = units.iter().position(|unit| *unit == 0).ok_or_else(|| {
+            let len = nul_terminated_utf16_len(units).ok_or_else(|| {
                 PicoError::Platform("Clipboard text is not NUL-terminated within its allocation".into())
             })?;
             Ok(String::from_utf16_lossy(&units[..len]))
@@ -202,5 +202,30 @@ mod linux_clip {
         Err(PicoError::Platform(
             "No clipboard provider found (install wl-clipboard, xclip, or xsel)".into(),
         ))
+    }
+}
+
+/// Finds the terminator without reading beyond the allocation-backed slice.
+fn nul_terminated_utf16_len(units: &[u16]) -> Option<usize> {
+    units.iter().position(|unit| *unit == 0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::nul_terminated_utf16_len;
+
+    #[test]
+    fn utf16_scan_stops_at_first_terminator() {
+        assert_eq!(nul_terminated_utf16_len(&[65, 66, 0, 67]), Some(2));
+    }
+
+    #[test]
+    fn utf16_scan_rejects_missing_terminator() {
+        assert_eq!(nul_terminated_utf16_len(&[65, 66]), None);
+    }
+
+    #[test]
+    fn utf16_scan_accepts_empty_text() {
+        assert_eq!(nul_terminated_utf16_len(&[0]), Some(0));
     }
 }
