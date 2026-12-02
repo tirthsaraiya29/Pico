@@ -26,6 +26,33 @@ use tracing::{info, warn};
 
 type ClarificationStore = Arc<Mutex<HashMap<SessionId, ClarificationState>>>;
 
+const MAX_PENDING_CLARIFICATIONS: usize = 256;
+
+async fn store_clarification_bounded(
+    store: &ClarificationStore,
+    session_id: SessionId,
+    state: ClarificationState,
+) {
+    let mut map = store.lock().await;
+    map.retain(|_, pending| !pending.is_expired());
+    if state.is_expired() {
+        map.remove(&session_id);
+        return;
+    }
+
+    if !map.contains_key(&session_id) && map.len() >= MAX_PENDING_CLARIFICATIONS {
+        let oldest = map
+            .iter()
+            .min_by_key(|(_, pending)| pending.created_at.timestamp_millis())
+            .map(|(id, _)| *id);
+        if let Some(oldest_id) = oldest {
+            map.remove(&oldest_id);
+        }
+    }
+    map.insert(session_id, state);
+}
+
+
 /// Returns the only supported runtime platform. Unknown targets fail closed.
 fn host_os_name() -> Result<&'static str> {
     #[cfg(target_os = "windows")]
@@ -258,11 +285,10 @@ impl PicoRuntime {
         session_id: SessionId,
         state: Option<ClarificationState>,
     ) {
-        let mut map = self.clarifications.lock().await;
-        if let Some(st) = state {
-            map.insert(session_id, st);
+        if let Some(state) = state {
+            store_clarification_bounded(&self.clarifications, session_id, state).await;
         } else {
-            map.remove(&session_id);
+            self.clarifications.lock().await.remove(&session_id);
         }
     }
 
@@ -413,7 +439,7 @@ impl PicoRuntime {
                         });
                         return self.finalize_reply(sid, &abort_msg, speak_response).await;
                     }
-                    self.clarifications.lock().await.insert(sid, updated_state);
+                    store_clarification_bounded(&self.clarifications, sid, updated_state).await;
                     let _ = self.event_tx.send(PicoEvent::ClarificationRequested {
                         session_id: Some(sid),
                         question: prompt.clone(),
@@ -544,7 +570,7 @@ impl PicoRuntime {
 
                     let cstate =
                         ClarificationState::new(sid, query.to_string(), kind, options, clarify_ttl);
-                    self.clarifications.lock().await.insert(sid, cstate);
+                    store_clarification_bounded(&self.clarifications, sid, cstate).await;
 
                     step_responses.push(prompt);
                     break;
@@ -1004,6 +1030,37 @@ fn split_compound_queries(input: &str) -> Vec<String> {
 #[cfg(test)]
 mod session_turn_state_tests {
     use super::*;
+
+    #[tokio::test]
+    async fn clarification_store_prunes_expired_entries_and_caps_session_growth() {
+        let store = Arc::new(Mutex::new(HashMap::new()));
+        let oldest_id = SessionId::new();
+        let mut oldest = ClarificationState::new(
+            oldest_id,
+            "old request".into(),
+            pico_core::session::ClarificationKind::CandidateChoice,
+            Vec::new(),
+            3600,
+        );
+        oldest.created_at = Utc::now() - chrono::Duration::seconds(30);
+        store_clarification_bounded(&store, oldest_id, oldest).await;
+
+        for _ in 0..MAX_PENDING_CLARIFICATIONS {
+            let session_id = SessionId::new();
+            let state = ClarificationState::new(
+                session_id,
+                "pending request".into(),
+                pico_core::session::ClarificationKind::CandidateChoice,
+                Vec::new(),
+                3600,
+            );
+            store_clarification_bounded(&store, session_id, state).await;
+        }
+
+        let guard = store.lock().await;
+        assert_eq!(guard.len(), MAX_PENDING_CLARIFICATIONS);
+        assert!(!guard.contains_key(&oldest_id));
+    }
 
     #[tokio::test]
     async fn learning_observations_are_isolated_by_session() {
