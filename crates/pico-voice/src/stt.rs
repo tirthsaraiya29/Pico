@@ -192,7 +192,7 @@ struct AsrDaemon {
     stdin: ChildStdin,
     line_rx: mpsc::Receiver<std::result::Result<String, String>>,
     _reader_thread: std::thread::JoinHandle<()>,
-    _stderr_thread: std::thread::JoinHandle<()>,
+    _stderr_thread: Option<std::thread::JoinHandle<()>>,
 }
 
 impl AsrDaemon {
@@ -309,6 +309,7 @@ impl AsrDaemon {
         };
 
         let (line_tx, line_rx) = mpsc::sync_channel(8);
+        let stderr_for_stdout = Arc::clone(&stderr_capture);
         let reader_thread = std::thread::Builder::new()
             .name("pico-asr-stdout".into())
             .spawn(move || {
@@ -323,7 +324,16 @@ impl AsrDaemon {
                             }
                         }
                         Ok(None) => {
-                            let _ = line_tx.send(Err("ASR stdout EOF".into()));
+                            let detail = stderr_for_stdout
+                                .lock()
+                                .unwrap_or_else(|e| e.into_inner());
+                            let detail = String::from_utf8_lossy(&detail).trim().to_string();
+                            let message = if detail.is_empty() {
+                                "ASR stdout EOF".to_string()
+                            } else {
+                                format!("ASR stdout EOF; stderr: {}", detail)
+                            };
+                            let _ = line_tx.send(Err(message));
                             break;
                         }
                         Err(error) => {
@@ -336,16 +346,13 @@ impl AsrDaemon {
             .map_err(|e| format!("Failed spawning ASR reader thread: {}", e))?;
 
         match line_rx.recv_timeout(Duration::from_secs(20)) {
-            Ok(Ok(ready_line)) if ready_line.starts_with("READY:") => {
-                let stderr_thread = stderr_thread.expect("stderr reader thread is always started for piped stderr");
-                Ok(Self {
-                    child,
-                    stdin,
-                    line_rx,
-                    _reader_thread: reader_thread,
-                    _stderr_thread: stderr_thread,
-                })
-            },
+            Ok(Ok(ready_line)) if ready_line.starts_with("READY:") => Ok(Self {
+                child,
+                stdin,
+                line_rx,
+                _reader_thread: reader_thread,
+                _stderr_thread: stderr_thread,
+            }),
             Ok(Ok(other)) => {
                 let _ = child.kill();
                 Err(format!(
