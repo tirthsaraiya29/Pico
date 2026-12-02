@@ -60,7 +60,12 @@ pub mod platform_tray {
     impl Drop for TrayHandle {
         fn drop(&mut self) {
             unsafe {
-                let _ = PostMessageW(Some(hwnd_from_raw(self.hwnd_raw)), WM_DESTROY, WPARAM(0), LPARAM(0));
+                let _ = PostMessageW(
+                    Some(hwnd_from_raw(self.hwnd_raw)),
+                    WM_DESTROY,
+                    WPARAM(0),
+                    LPARAM(0),
+                );
             }
         }
     }
