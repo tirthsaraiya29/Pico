@@ -102,16 +102,16 @@ impl Tool for ReadFileTool {
         let bytes_read = bytes.len();
         let text = String::from_utf8_lossy(&bytes);
         let mut collected_lines = Vec::with_capacity(max_lines.min(128));
-        let mut line_iter = text.split_inclusive('\\n');
+        let mut line_iter = text.split_inclusive('\n');
         for line in line_iter.by_ref().take(max_lines) {
-            collected_lines.push(line.trim_end_matches(['\\r', '\\n']).to_string());
+            collected_lines.push(line.trim_end_matches(['\r', '\n']).to_string());
         }
         let line_truncated = line_iter.next().is_some();
         let truncated = byte_truncated || line_truncated;
 
         Ok(json!({
             "path": safe_path.display().to_string(),
-            "content": collected_lines.join("\\n"),
+            "content": collected_lines.join("\n"),
             "lines_read": collected_lines.len(),
             "bytes_read": bytes_read,
             "truncated": truncated
