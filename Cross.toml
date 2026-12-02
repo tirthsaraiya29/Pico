@@ -1,0 +1,6 @@
+# Linux cross-build system dependencies for cross-rs target containers.
+[target.i686-unknown-linux-gnu]
+pre-build = ["apt-get update", "apt-get install --assume-yes --no-install-recommends pkg-config libasound2-dev libwayland-dev libxkbcommon-dev cmake build-essential"]
+
+[target.aarch64-unknown-linux-gnu]
+pre-build = ["apt-get update", "apt-get install --assume-yes --no-install-recommends pkg-config libasound2-dev libwayland-dev libxkbcommon-dev cmake build-essential"]
