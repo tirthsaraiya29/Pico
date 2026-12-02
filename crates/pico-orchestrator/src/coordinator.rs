@@ -1036,7 +1036,7 @@ mod session_turn_state_tests {
         let oldest_id = SessionId::new();
         let mut oldest = ClarificationState::new(
             oldest_id,
-            "old request".into(),
+            "old request",
             pico_core::session::ClarificationKind::CandidateChoice,
             Vec::new(),
             3600,
@@ -1047,7 +1047,7 @@ mod session_turn_state_tests {
         let expired_id = SessionId::new();
         let mut expired = ClarificationState::new(
             expired_id,
-            "expired request".into(),
+            "expired request",
             pico_core::session::ClarificationKind::CandidateChoice,
             Vec::new(),
             3600,
@@ -1059,7 +1059,7 @@ mod session_turn_state_tests {
             let session_id = SessionId::new();
             let state = ClarificationState::new(
                 session_id,
-                "pending request".into(),
+                "pending request",
                 pico_core::session::ClarificationKind::CandidateChoice,
                 Vec::new(),
                 3600,
