@@ -99,9 +99,9 @@ jobs:
           ! grep -q 'actions/upload-artifact@' .github/workflows/validate.yml
           grep -Fq 'Pico-test.zip' .github/workflows/release.yml
           grep -Fq 'bundle_version' .github/workflows/release.yml
-          for archive in Pico-linux-universal-debug.tar.gz Pico-linux-universal-release.tar.gz Pico-windows-universal-debug.tar.gz Pico-windows-universal-release.tar.gz; do
-            grep -Fq "$archive" .github/workflows/release.yml
-          done
+          grep -Fq 'Pico-linux-universal-$mode.tar.gz' .github/workflows/release.yml
+          grep -Fq 'Pico-windows-universal-$mode.tar.gz' .github/workflows/release.yml
+          grep -Fq 'for mode in debug release' .github/workflows/release.yml
           for target in x86_64-unknown-linux-gnu i686-unknown-linux-gnu aarch64-unknown-linux-gnu x86_64-pc-windows-msvc i686-pc-windows-msvc aarch64-pc-windows-msvc; do
             grep -Fq "$target" .github/workflows/release.yml
           done
