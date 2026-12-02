@@ -7,7 +7,7 @@ use std::io::{self, BufRead, BufReader, Cursor, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::{mpsc, Arc, Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tracing::{debug, warn};
 
 /// Cleans transcribed speech: strips utterance-initial hesitation fillers, hyphenated stutters,
@@ -400,6 +400,20 @@ impl Drop for AsrDaemon {
     fn drop(&mut self) {
         let _ = writeln!(self.stdin, "QUIT");
         let _ = self.stdin.flush();
+
+        // Give the worker a short grace period to release model/audio resources cleanly.
+        let deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            match self.child.try_wait() {
+                Ok(Some(_)) => return,
+                Ok(None) if Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                Ok(None) | Err(_) => break,
+            }
+        }
+
+        // A wedged child must not outlive the owner or leak a process.
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
