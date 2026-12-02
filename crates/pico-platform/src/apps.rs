@@ -1,7 +1,14 @@
 use pico_core::error::{PicoError, Result};
 use serde::{Deserialize, Serialize};
-#[cfg(not(target_os = "windows"))]
-use std::process::{Command, Stdio};
+
+fn normalize_process_name(value: &str) -> String {
+    let normalized = value.trim().to_lowercase();
+    normalized.strip_suffix(".exe").unwrap_or(&normalized).to_string()
+}
+
+fn process_name_matches(candidate: &str, requested: &str) -> bool {
+    !requested.is_empty() && normalize_process_name(candidate) == requested
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProcessInfo {
@@ -66,7 +73,12 @@ impl PlatformApps {
     /// Closes running user processes matching an application name safely (blocks system & self PIDs).
     pub fn close_application(app_name: &str) -> Result<usize> {
         let trimmed = Self::validate_app_target(app_name)?;
-        let normalized = trimmed.trim_end_matches(".exe").to_lowercase();
+        let normalized = normalize_process_name(trimmed);
+        if normalized.is_empty() {
+            return Err(PicoError::Security(
+                "Process name must contain a name before any .exe suffix".into(),
+            ));
+        }
 
         let protected = [
             "system", "idle", "csrss", "lsass", "wininit", "services", "smss", "explorer",
@@ -88,8 +100,7 @@ impl PlatformApps {
             .into_iter()
             .filter(|p| p.pid > 4 && p.pid != self_pid)
             .filter(|p| {
-                let pname = p.name.trim_end_matches(".exe").to_lowercase();
-                pname == normalized || pname.contains(&normalized)
+                process_name_matches(&p.name, &normalized)
             })
             .map(|p| p.pid)
             .collect();
@@ -149,19 +160,15 @@ impl PlatformApps {
         {
             win_apps::kill_process(pid)
         }
-        #[cfg(not(target_os = "windows"))]
+        #[cfg(target_os = "linux")]
         {
-            let status = Command::new("kill")
-                .args(["-9", &pid.to_string()])
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status()
-                .map_err(|e| PicoError::Platform(format!("Failed to kill PID {}: {}", pid, e)))?;
-            if !status.success() {
-                return Err(PicoError::Platform(format!("Failed to kill PID {}", pid)));
-            }
-            Ok(())
+            linux_apps::kill_process(pid)
+        }
+        #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+        {
+            Err(PicoError::Platform(
+                "Process termination is supported only on Windows and Linux".into(),
+            ))
         }
     }
 }
@@ -536,6 +543,78 @@ mod linux_apps {
         )))
     }
 
+    /// Terminate using a pidfd so PID reuse cannot redirect a signal to another process.
+    pub fn kill_process(pid: u32) -> Result<()> {
+        use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+
+        let raw_fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid as libc::pid_t, 0) };
+        if raw_fd < 0 {
+            let error = std::io::Error::last_os_error();
+            return Err(PicoError::Platform(format!(
+                "Unable to acquire a stable handle for PID {} (pidfd_open): {}",
+                pid, error
+            )));
+        }
+        // SAFETY: pidfd_open returned a new owned file descriptor on success.
+        let pidfd = unsafe { OwnedFd::from_raw_fd(raw_fd as i32) };
+
+        let send_signal = |signal: libc::c_int| -> Result<bool> {
+            let result = unsafe {
+                libc::syscall(
+                    libc::SYS_pidfd_send_signal,
+                    pidfd.as_raw_fd(),
+                    signal,
+                    std::ptr::null::<libc::siginfo_t>(),
+                    0,
+                )
+            };
+            if result >= 0 {
+                return Ok(true);
+            }
+            let error = std::io::Error::last_os_error();
+            if error.raw_os_error() == Some(libc::ESRCH) {
+                return Ok(false);
+            }
+            Err(PicoError::Platform(format!(
+                "Could not signal PID {} through its pidfd: {}",
+                pid, error
+            )))
+        };
+
+        let wait_for_exit = |timeout_ms: libc::c_int| -> Result<bool> {
+            loop {
+                let mut descriptor = libc::pollfd {
+                    fd: pidfd.as_raw_fd(),
+                    events: libc::POLLIN,
+                    revents: 0,
+                };
+                let result = unsafe { libc::poll(&mut descriptor, 1, timeout_ms) };
+                if result >= 0 {
+                    return Ok(result > 0
+                        && (descriptor.revents & (libc::POLLIN | libc::POLLHUP)) != 0);
+                }
+                let error = std::io::Error::last_os_error();
+                if error.kind() != std::io::ErrorKind::Interrupted {
+                    return Err(PicoError::Platform(format!(
+                        "Waiting for PID {} to exit failed: {}",
+                        pid, error
+                    )));
+                }
+            }
+        };
+
+        if !send_signal(libc::SIGTERM)? || wait_for_exit(2_000)? {
+            return Ok(());
+        }
+        if !send_signal(libc::SIGKILL)? || wait_for_exit(1_000)? {
+            return Ok(());
+        }
+        Err(PicoError::Platform(format!(
+            "PID {} did not exit after SIGTERM and bounded SIGKILL escalation",
+            pid
+        )))
+    }
+
     pub fn list_processes(limit: usize) -> Result<Vec<ProcessInfo>> {
         let mut processes = Vec::new();
         if let Ok(entries) = std::fs::read_dir("/proc") {
@@ -575,5 +654,30 @@ mod linux_apps {
         }
 
         Ok(processes)
+    }
+}
+
+#[cfg(test)]
+mod process_name_tests {
+    use super::{normalize_process_name, process_name_matches};
+
+    #[test]
+    fn process_names_normalize_exe_suffix_case_insensitively() {
+        assert_eq!(normalize_process_name("  NOTEPAD.EXE  "), "notepad");
+        assert_eq!(normalize_process_name("chrome"), "chrome");
+    }
+
+    #[test]
+    fn empty_executable_suffix_never_matches_every_process() {
+        let requested = normalize_process_name(".exe");
+        assert!(requested.is_empty());
+        assert!(!process_name_matches("systemd", &requested));
+    }
+
+    #[test]
+    fn process_matching_is_exact_not_substring_based() {
+        assert!(process_name_matches("chrome.exe", "chrome"));
+        assert!(!process_name_matches("chromium", "chrome"));
+        assert!(!process_name_matches("notepad++", "notepad"));
     }
 }
