@@ -289,32 +289,32 @@ impl AsrDaemon {
                 std::thread::Builder::new()
                     .name("pico-asr-stderr".into())
                     .spawn(move || {
-                    const MAX_STDERR_BYTES: usize = 16 * 1024;
-                    let mut chunk = [0u8; 4096];
-                    loop {
-                        match stderr.read(&mut chunk) {
-                            Ok(0) | Err(_) => break,
-                            Ok(count) => {
-                                let mut buffer =
-                                    capture.lock().unwrap_or_else(|e| e.into_inner());
-                                if count >= MAX_STDERR_BYTES {
-                                    buffer.clear();
-                                    buffer.extend_from_slice(
-                                        &chunk[count - MAX_STDERR_BYTES..count],
-                                    );
-                                } else {
-                                    let overflow = buffer
-                                        .len()
-                                        .saturating_add(count)
-                                        .saturating_sub(MAX_STDERR_BYTES);
-                                    if overflow > 0 {
-                                        buffer.drain(..overflow.min(buffer.len()));
+                        const MAX_STDERR_BYTES: usize = 16 * 1024;
+                        let mut chunk = [0u8; 4096];
+                        loop {
+                            match stderr.read(&mut chunk) {
+                                Ok(0) | Err(_) => break,
+                                Ok(count) => {
+                                    let mut buffer =
+                                        capture.lock().unwrap_or_else(|e| e.into_inner());
+                                    if count >= MAX_STDERR_BYTES {
+                                        buffer.clear();
+                                        buffer.extend_from_slice(
+                                            &chunk[count - MAX_STDERR_BYTES..count],
+                                        );
+                                    } else {
+                                        let overflow = buffer
+                                            .len()
+                                            .saturating_add(count)
+                                            .saturating_sub(MAX_STDERR_BYTES);
+                                        if overflow > 0 {
+                                            buffer.drain(..overflow.min(buffer.len()));
+                                        }
+                                        buffer.extend_from_slice(&chunk[..count]);
                                     }
-                                    buffer.extend_from_slice(&chunk[..count]);
                                 }
                             }
                         }
-                    }
                     })
                     .map_err(|e| {
                         let _ = child.kill();
