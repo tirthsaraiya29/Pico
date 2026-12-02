@@ -170,7 +170,10 @@ mod win_wasapi {
             let readback = vol
                 .GetMasterVolumeLevelScalar()
                 .map_err(|e| PicoError::Platform(format!("Failed verifying volume: {}", e)))?;
-            let muted = vol.GetMute().map(|b| b.as_bool()).unwrap_or(false);
+            let muted = vol
+                .GetMute()
+                .map_err(|e| PicoError::Platform(format!("Failed verifying mute state: {}", e)))?
+                .as_bool();
             Ok(AudioEndpointState {
                 volume_percent: (readback * 100.0).round().clamp(0.0, 100.0) as u32,
                 muted,
@@ -187,7 +190,9 @@ mod win_wasapi {
                 .GetMute()
                 .map_err(|e| PicoError::Platform(format!("Failed verifying mute state: {}", e)))?
                 .as_bool();
-            let scalar = vol.GetMasterVolumeLevelScalar().unwrap_or(0.0);
+            let scalar = vol
+                .GetMasterVolumeLevelScalar()
+                .map_err(|e| PicoError::Platform(format!("Failed verifying volume: {}", e)))?;
             Ok(AudioEndpointState {
                 volume_percent: (scalar * 100.0).round().clamp(0.0, 100.0) as u32,
                 muted: readback_mute,
@@ -211,13 +216,15 @@ mod linux_audio {
             if out.status.success() {
                 let text = String::from_utf8_lossy(&out.stdout);
                 // Example: "Volume: 0.65 [MUTED]" or "Volume: 0.65"
-                if let Some(num) = text.split_whitespace().find_map(|w| w.parse::<f32>().ok()) {
-                    let muted = text.contains("[MUTED]");
-                    return Ok(AudioEndpointState {
-                        volume_percent: (num * 100.0).round().clamp(0.0, 100.0) as u32,
-                        muted,
-                        backend: "wpctl".into(),
-                    });
+                if let Some(num) = text.split_whitespace().find_map(|word| word.parse::<f32>().ok()) {
+                    if num.is_finite() && num >= 0.0 {
+                        let muted = text.contains("[MUTED]");
+                        return Ok(AudioEndpointState {
+                            volume_percent: (num * 100.0).round().clamp(0.0, 100.0) as u32,
+                            muted,
+                            backend: "wpctl".into(),
+                        });
+                    }
                 }
             }
         }
@@ -234,11 +241,20 @@ mod linux_audio {
                 let vtext = String::from_utf8_lossy(&vol_out.stdout);
                 let pct = vtext
                     .split_whitespace()
-                    .find_map(|tok| tok.strip_suffix('%').and_then(|n| n.parse::<u32>().ok()))
-                    .unwrap_or(50);
-                let muted = String::from_utf8_lossy(&mute_out.stdout)
-                    .to_lowercase()
-                    .contains("yes");
+                    .find_map(|tok| tok.strip_suffix('%').and_then(|number| number.parse::<u32>().ok()))
+                    .ok_or_else(|| PicoError::Platform(
+                        "pactl returned a successful volume query without a parseable percentage".into(),
+                    ))?;
+                let mute_text = String::from_utf8_lossy(&mute_out.stdout).to_lowercase();
+                let muted = if mute_text.contains("yes") {
+                    true
+                } else if mute_text.contains("no") {
+                    false
+                } else {
+                    return Err(PicoError::Platform(
+                        "pactl returned a successful mute query with an unrecognized response".into(),
+                    ));
+                };
                 return Ok(AudioEndpointState {
                     volume_percent: pct.min(100),
                     muted,
@@ -259,13 +275,7 @@ mod linux_audio {
             .status()
         {
             if st.success() {
-                return get_state().or_else(|_| {
-                    Ok(AudioEndpointState {
-                        volume_percent: percent,
-                        muted: false,
-                        backend: "wpctl".into(),
-                    })
-                });
+                return get_state();
             }
         }
 
@@ -278,13 +288,7 @@ mod linux_audio {
             .status()
         {
             if st.success() {
-                return get_state().or_else(|_| {
-                    Ok(AudioEndpointState {
-                        volume_percent: percent,
-                        muted: false,
-                        backend: "pactl".into(),
-                    })
-                });
+                return get_state();
             }
         }
 
@@ -300,13 +304,7 @@ mod linux_audio {
             .status()
         {
             if st.success() {
-                return get_state().or_else(|_| {
-                    Ok(AudioEndpointState {
-                        volume_percent: 50,
-                        muted,
-                        backend: "wpctl".into(),
-                    })
-                });
+                return get_state();
             }
         }
 
@@ -316,13 +314,7 @@ mod linux_audio {
             .status()
         {
             if st.success() {
-                return get_state().or_else(|_| {
-                    Ok(AudioEndpointState {
-                        volume_percent: 50,
-                        muted,
-                        backend: "pactl".into(),
-                    })
-                });
+                return get_state();
             }
         }
 
