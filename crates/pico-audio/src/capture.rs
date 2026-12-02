@@ -27,7 +27,12 @@ impl AudioCapture {
                 let device = if let Some(ref target_name) = dev_name_opt {
                     match host.input_devices() {
                         Ok(mut devs) => devs
-                            .find(|device| device.to_string().to_lowercase().contains(&target_name.to_lowercase()))
+                            .find(|device| {
+                                device
+                                    .to_string()
+                                    .to_lowercase()
+                                    .contains(&target_name.to_lowercase())
+                            })
                             .or_else(|| host.default_input_device()),
                         Err(_) => host.default_input_device(),
                     }

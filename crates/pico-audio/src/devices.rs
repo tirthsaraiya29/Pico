@@ -53,7 +53,9 @@ impl AudioDeviceManager {
     /// Lists all available audio output (playback) devices with negotiated default formats.
     pub fn list_output_devices() -> Result<Vec<AudioDeviceInfo>> {
         crate::host_com::with_host(|host| {
-            let default_name = host.default_output_device().map(|device| device.to_string());
+            let default_name = host
+                .default_output_device()
+                .map(|device| device.to_string());
             let devices = host.output_devices().map_err(|error| {
                 PicoError::Audio(format!("Failed to enumerate output devices: {}", error))
             })?;
