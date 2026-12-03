@@ -235,3 +235,47 @@ impl PicoEvent {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn session_scoped_events_retain_their_session_identity() {
+        let session_id = SessionId::new();
+        let result = ToolResult {
+            call_id: "call-1".into(),
+            name: "test_tool".into(),
+            success: true,
+            content: serde_json::json!({ "ok": true }),
+            error: None,
+            execution_duration_ms: 1,
+        };
+
+        let events = [
+            PicoEvent::ClarificationRequested {
+                session_id: Some(session_id),
+                question: "Which option?".into(),
+                candidates: vec!["one".into(), "two".into()],
+            },
+            PicoEvent::TranscriptionFinalized {
+                session_id: Some(session_id),
+                text: "hello".into(),
+                latency_ms: 1,
+            },
+            PicoEvent::ToolExecutionStarted {
+                session_id: Some(session_id),
+                call_id: "call-1".into(),
+                tool: "test_tool".into(),
+            },
+            PicoEvent::ToolExecutionFinished {
+                session_id: Some(session_id),
+                result,
+            },
+        ];
+
+        for event in events {
+            assert_eq!(event.session_id(), Some(session_id));
+        }
+    }
+}
