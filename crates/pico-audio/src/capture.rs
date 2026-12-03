@@ -65,10 +65,11 @@ impl AudioCapture {
                 let active_cb = is_capturing.clone();
                 let stream_failed = Arc::new(AtomicBool::new(false));
                 let failed_cb = stream_failed.clone();
+                let error_active_cb = is_capturing.clone();
 
                 let err_fn = move |err| {
                     failed_cb.store(true, Ordering::Release);
-                    active_cb.store(false, Ordering::Release);
+                    error_active_cb.store(false, Ordering::Release);
                     error!("Audio capture stream error: {}", err);
                 };
 
