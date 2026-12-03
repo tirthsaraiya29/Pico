@@ -8,7 +8,7 @@ permissions:
 
 concurrency:
   group: pico-validation-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   test:
