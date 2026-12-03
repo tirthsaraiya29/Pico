@@ -578,6 +578,47 @@ impl PlatformSpeechRecognizer {
         self.whisper_binary.as_deref()
     }
 
+    /// Verifies that the configured STT backend is actually available.
+    /// For daemon-backed engines this checks the READY handshake and child liveness.
+    pub fn health_check(&self) -> Result<()> {
+        if self.stt_engine.eq_ignore_ascii_case("mock") {
+            return Ok(());
+        }
+
+        let whisper_cli_ready = self.whisper_binary.as_ref().is_some_and(|binary| binary.is_file())
+            && self.whisper_model.as_ref().is_some_and(|model| {
+                std::fs::metadata(model)
+                    .map(|metadata| metadata.is_file() && metadata.len() > 1024 * 1024)
+                    .unwrap_or(false)
+            });
+        if self.stt_engine.eq_ignore_ascii_case("whisper") && whisper_cli_ready {
+            return Ok(());
+        }
+
+        let mut daemon = self.daemon.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(existing) = daemon.as_mut() {
+            return match existing.child.try_wait() {
+                Ok(None) => Ok(()),
+                Ok(Some(status)) => {
+                    *daemon = None;
+                    Err(PicoError::SpeechRecognition(format!(
+                        "ASR daemon exited before health check completed: {}",
+                        status
+                    )))
+                }
+                Err(error) => Err(PicoError::SpeechRecognition(format!(
+                    "Failed to inspect ASR daemon process: {}",
+                    error
+                ))),
+            };
+        }
+
+        let started = AsrDaemon::spawn(&self.stt_engine, self.python_binary.as_deref())
+            .map_err(PicoError::SpeechRecognition)?;
+        *daemon = Some(started);
+        Ok(())
+    }
+
     /// Converts 16kHz mono PCM i16 samples to a standard WAV byte buffer in-memory.
     pub fn samples_to_wav_bytes(samples: &[i16]) -> Result<Vec<u8>> {
         let mut buffer = Cursor::new(Vec::with_capacity(samples.len() * 2 + 44));
@@ -774,6 +815,16 @@ mod tests {
     fn bounded_protocol_reader_handles_empty_stream() {
         let mut reader = Cursor::new(Vec::<u8>::new());
         assert_eq!(read_bounded_line(&mut reader, 1).unwrap(), None);
+    }
+
+    #[test]
+    fn mock_stt_backend_health_check_succeeds_without_external_process() {
+        let config = VoiceConfig {
+            stt_engine: "mock".into(),
+            ..VoiceConfig::default()
+        };
+        let recognizer = PlatformSpeechRecognizer::from_config(&config);
+        assert!(recognizer.health_check().is_ok());
     }
 
     #[test]

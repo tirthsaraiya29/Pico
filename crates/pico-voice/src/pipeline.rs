@@ -760,7 +760,10 @@ impl VoicePipeline {
         };
 
         let stt_engine = self.stt_engine().to_string();
-        let (stt_ready, stt_error) = match self.validate_config() {
+        let (stt_ready, stt_error) = match self
+            .validate_config()
+            .and_then(|_| self.recognizer.health_check())
+        {
             Ok(()) => (true, None),
             Err(e) => (false, Some(e.to_string())),
         };
