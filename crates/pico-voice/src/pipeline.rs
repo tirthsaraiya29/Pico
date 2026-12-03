@@ -11,13 +11,11 @@ use pico_core::session::SessionId;
 use pico_core::traits::{SpeechRecognizer, SpeechSynthesizer, VoiceInfo};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 use tokio::sync::{broadcast, mpsc, Notify, Mutex as AsyncMutex};
-use tokio::sync::{broadcast, mpsc, Notify};
 use tracing::{debug, info, warn};
 
-/// End-to-End Voice Pipeline coordinating hardware audio capture, sample-counted VAD with pre-roll,
-/// multi-engine STT, sentence-segmented TTS with explicit audio format negotiation, and barge-in.
 type SessionGenerationMap = Arc<Mutex<HashMap<SessionId, Arc<AtomicU64>>>>;
 type ActiveSpeechState = Arc<Mutex<Option<(Option<SessionId>, Arc<AtomicBool>)>>>;
 
@@ -132,6 +130,8 @@ fn cancel_speech_state(
     }
 }
 
+/// End-to-End Voice Pipeline coordinating hardware audio capture, sample-counted VAD with pre-roll,
+/// multi-engine STT, sentence-segmented TTS with explicit audio format negotiation, and barge-in.
 pub struct VoicePipeline {
     config: VoiceConfig,
     _playback_engine: Arc<AudioPlayback>,
