@@ -596,24 +596,31 @@ impl PlatformSpeechRecognizer {
         }
 
         let mut daemon = self.daemon.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(existing) = daemon.as_mut() {
-            return match existing.child.try_wait() {
-                Ok(None) => Ok(()),
-                Ok(Some(status)) => {
-                    *daemon = None;
-                    Err(PicoError::SpeechRecognition(format!(
-                        "ASR daemon exited before health check completed: {}",
-                        status
-                    )))
-                }
-                Err(error) => Err(PicoError::SpeechRecognition(format!(
+        let existing_status = daemon.as_mut().map(|existing| existing.child.try_wait());
+        if let Some(status_result) = existing_status {
+            let status = status_result.map_err(|error| {
+                PicoError::SpeechRecognition(format!(
                     "Failed to inspect ASR daemon process: {}",
                     error
-                ))),
+                ))
+            })?;
+            return match status {
+                None => Ok(()),
+                Some(status) => {
+                    *daemon = None;
+                    Err(PicoError::SpeechRecognition(format!(
+                        "ASR daemon exited before health check completed (exit code: {:?})",
+                        status.code()
+                    )))
+                }
             };
         }
 
-        let started = AsrDaemon::spawn(&self.stt_engine, self.python_binary.as_deref())
+        let python = self
+            .explicit_python
+            .as_deref()
+            .or(self.python_binary.as_deref());
+        let started = AsrDaemon::spawn(&self.stt_engine, python)
             .map_err(PicoError::SpeechRecognition)?;
         *daemon = Some(started);
         Ok(())
