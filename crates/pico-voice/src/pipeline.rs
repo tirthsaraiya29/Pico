@@ -10,8 +10,8 @@ use pico_core::events::PicoEvent;
 use pico_core::session::SessionId;
 use pico_core::traits::{SpeechRecognizer, SpeechSynthesizer, VoiceInfo};
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::{broadcast, mpsc, Notify, Mutex as AsyncMutex};
 use tracing::{debug, info, warn};
@@ -371,7 +371,8 @@ impl VoicePipeline {
                     .unwrap_or_else(|e| e.into_inner())
                     .as_ref()
                     .and_then(|(active_session, _)| *active_session);
-                let playback_belongs_to_listener = session_id.is_none() || playback_session == session_id;
+                let playback_belongs_to_listener =
+                    session_id.is_none() || playback_session == session_id;
                 let in_echo_tail =
                     !playing && Self::now_epoch_ms() < echo_guard_until_ms.load(Ordering::Relaxed);
 
@@ -497,14 +498,13 @@ impl VoicePipeline {
         }
 
         let global_generation = self.global_speech_generation.load(Ordering::Acquire);
-        let session_generation = session_id.map(|id| {
-            session_generation_guard(id, &self.session_speech_generations)
-        });
+        let session_generation =
+            session_id.map(|id| session_generation_guard(id, &self.session_speech_generations));
         let _speech_gate = self.speech_gate.lock().await;
         if global_generation != self.global_speech_generation.load(Ordering::Acquire)
-            || session_generation.as_ref().is_some_and(|guard| {
-                guard.captured != guard.generation.load(Ordering::Acquire)
-            })
+            || session_generation
+                .as_ref()
+                .is_some_and(|guard| guard.captured != guard.generation.load(Ordering::Acquire))
         {
             return Ok(());
         }
