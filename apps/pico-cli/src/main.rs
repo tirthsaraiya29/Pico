@@ -305,8 +305,10 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
             let tts_engine = config.voice.tts_engine.clone();
             let tts_synth = pico_voice::PlatformSpeechSynthesizer::from_config(&config.voice);
             let tts_voices = tts_synth.list_voices().len();
-            let (tts_synth_ok, tts_synthesis_error) =
-                match tts_synth.synthesize_audio("Pico diagnostic audio check").await {
+            let (tts_synth_ok, tts_synthesis_error) = match tts_synth
+                .synthesize_audio("Pico diagnostic audio check")
+                .await
+            {
                     Ok(audio) => (
                         !audio.samples.is_empty()
                             && audio.sample_rate >= 8_000
