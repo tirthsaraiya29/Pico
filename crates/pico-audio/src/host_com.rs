@@ -3,6 +3,7 @@ use pico_core::error::{PicoError, Result};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{mpsc, OnceLock};
+use std::time::Duration;
 
 struct HostState {
     host: Host,
