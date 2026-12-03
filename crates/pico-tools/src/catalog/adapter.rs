@@ -252,13 +252,12 @@ fn validate_proc_or_sys_token(key: &str, value: &str) -> Result<()> {
         )));
     }
     if key.to_ascii_lowercase().contains("pid") {
-        if !value.chars().all(|c| c.is_ascii_digit()) {
+        if value.parse::<u32>().ok().filter(|pid| *pid > 0).is_none() {
             return Err(PicoError::Security(format!(
-                "PID parameter '{}' must contain digits only",
+                "PID parameter '{}' must be a positive 32-bit process ID",
                 key
             )));
         }
-    } else if !value
         .chars()
         .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
     {
@@ -271,6 +270,22 @@ fn validate_proc_or_sys_token(key: &str, value: &str) -> Result<()> {
 }
 
 #[cfg(target_os = "linux")]
+fn proc_sys_argument_token(key: &str, value: &serde_json::Value) -> Result<String> {
+    let token = match value {
+        serde_json::Value::String(s) => s.clone(),
+        serde_json::Value::Number(number) if number.as_u64().is_some() => number.to_string(),
+        _ => {
+            return Err(PicoError::Security(format!(
+                "Parameter '{}' must be a string or a non-negative integer",
+                key
+            )));
+        }
+    };
+    validate_proc_or_sys_token(key, &token)?;
+    Ok(token)
+}
+
+#[cfg(target_os = "linux")]
 async fn execute_linux_command(
     meta: &ToolMetadata,
     arguments: &serde_json::Value,
@@ -280,12 +295,10 @@ async fn execute_linux_command(
         let mut path = meta.adapter_cmd.clone();
         if let Some(obj) = arguments.as_object() {
             for (k, v) in obj {
-                let val_str = v.as_str().unwrap_or("");
-                validate_proc_or_sys_token(k, val_str)?;
+                let val_str = proc_sys_argument_token(k, v)?;
                 path = path
-                    .replace(&format!("${{{}}}", k), val_str)
-                    .replace(&format!("${}", k), val_str);
-            }
+                    .replace(&format!("${{{}}}", k), &val_str)
+                    .replace(&format!("${}", k), &val_str);
         }
         let canonical =
             tokio::fs::canonicalize(&path)
@@ -420,6 +433,19 @@ mod tests {
     use super::*;
     use crate::catalog::types::{LatencyClass, Reversibility, TargetOs, ToolMetadata};
     use pico_core::traits::PermissionTier;
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn proc_sys_pid_tokens_accept_integer_schema_values_and_reject_invalid_values() {
+        assert_eq!(
+            proc_sys_argument_token("pid", &serde_json::json!(1234)).unwrap(),
+            "1234"
+        );
+        assert!(proc_sys_argument_token("pid", &serde_json::json!(0)).is_err());
+        assert!(proc_sys_argument_token("pid", &serde_json::json!(-1)).is_err());
+        assert!(proc_sys_argument_token("pid", &serde_json::json!(1.5)).is_err());
+        assert!(proc_sys_argument_token("pid", &serde_json::json!("12/../../etc")).is_err());
+    }
+
 
     #[tokio::test]
     async fn universal_adapter_never_reports_fake_success() {
