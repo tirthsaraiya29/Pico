@@ -8,7 +8,7 @@ permissions:
 
 concurrency:
   group: pico-validation-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   test:
@@ -111,6 +111,9 @@ jobs:
           grep -Fq 'fn hwnd_from_raw' apps/pico-desktop/src/sys_tray.rs
           grep -Fq 'fn hwnd_from_raw(raw: isize) -> HWND' apps/pico-desktop/src/sys_tray.rs
           grep -Fq 'hInstance: hmod.into()' apps/pico-desktop/src/sys_tray.rs
+          grep -Fq 'LocalFree(Some(HLOCAL(raw_sid.0.cast())))' crates/pico-orchestrator/src/ipc_server.rs
+          grep -Fq 'LocalFree(Some(HLOCAL(sd.0)))' crates/pico-orchestrator/src/ipc_server.rs
+          ! grep -Fq 'LocalFree(HLOCAL(' crates/pico-orchestrator/src/ipc_server.rs
           grep -Fq 'Some(hwnd_from_raw(self.hwnd_raw))' apps/pico-desktop/src/sys_tray.rs
           grep -Fq 'PostMessageW(' apps/pico-desktop/src/sys_tray.rs
           for target in x86_64-unknown-linux-gnu i686-unknown-linux-gnu aarch64-unknown-linux-gnu x86_64-pc-windows-msvc i686-pc-windows-msvc aarch64-pc-windows-msvc; do
