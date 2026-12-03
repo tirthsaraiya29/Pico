@@ -7,6 +7,8 @@ use std::sync::Arc;
 #[tokio::test]
 async fn test_e2e_runtime_initialization_and_events() {
     let mut config = PicoConfig::default();
+    // Keep orchestration benchmarks/tests independent of model provisioning.
+    config.voice.wake_word.enabled = false;
     config.security.allowed_directories = vec![std::path::PathBuf::from(".")];
     config.security.audit_log_path = std::path::PathBuf::new();
     config.memory.database_path =
@@ -38,6 +40,8 @@ async fn test_e2e_runtime_initialization_and_events() {
 #[tokio::test]
 async fn test_e2e_tool_registry_and_permissions() {
     let mut config = PicoConfig::default();
+    // Keep orchestration benchmarks/tests independent of model provisioning.
+    config.voice.wake_word.enabled = false;
     config.security.allowed_directories = vec![std::path::PathBuf::from(".")];
     config.security.audit_log_path = std::path::PathBuf::new();
     config.memory.database_path = std::env::temp_dir().join(format!(
@@ -82,6 +86,8 @@ async fn test_e2e_tool_registry_and_permissions() {
 #[tokio::test]
 async fn test_e2e_memory_persistence_and_retrieval() {
     let mut config = PicoConfig::default();
+    // Keep orchestration benchmarks/tests independent of model provisioning.
+    config.voice.wake_word.enabled = false;
     config.security.audit_log_path = std::path::PathBuf::new();
     let temp_db = std::env::temp_dir().join(format!(
         "pico_e2e_mem_{}.sqlite",
@@ -118,6 +124,8 @@ async fn test_e2e_memory_persistence_and_retrieval() {
 #[tokio::test]
 async fn test_e2e_runtime_cancellation() {
     let mut config = PicoConfig::default();
+    // Keep orchestration benchmarks/tests independent of model provisioning.
+    config.voice.wake_word.enabled = false;
     config.security.audit_log_path = std::path::PathBuf::new();
     config.memory.database_path = std::env::temp_dir().join(format!(
         "pico_e2e_cancel_{}.sqlite",
@@ -138,6 +146,8 @@ async fn test_e2e_runtime_cancellation() {
 #[tokio::test]
 async fn test_e2e_probabilistic_turn_and_learning() {
     let mut config = PicoConfig::default();
+    // Keep orchestration benchmarks/tests independent of model provisioning.
+    config.voice.wake_word.enabled = false;
     config.security.audit_log_path = std::path::PathBuf::new();
     config.memory.database_path = std::env::temp_dir().join(format!(
         "pico_e2e_decision_{}.sqlite",
@@ -181,6 +191,8 @@ async fn test_e2e_probabilistic_turn_and_learning() {
 #[tokio::test]
 async fn test_e2e_multistep_autonomous_execution() {
     let mut config = PicoConfig::default();
+    // Keep orchestration benchmarks/tests independent of model provisioning.
+    config.voice.wake_word.enabled = false;
     config.security.audit_log_path = std::path::PathBuf::new();
     config.memory.database_path = std::env::temp_dir().join(format!(
         "pico_e2e_multi_{}.sqlite",
@@ -210,6 +222,8 @@ async fn test_e2e_multistep_autonomous_execution() {
 #[tokio::test]
 async fn test_e2e_loop_detection() {
     let mut config = PicoConfig::default();
+    // Keep orchestration benchmarks/tests independent of model provisioning.
+    config.voice.wake_word.enabled = false;
     config.security.audit_log_path = std::path::PathBuf::new();
     config.memory.database_path = std::env::temp_dir().join(format!(
         "pico_e2e_loop_{}.sqlite",
@@ -254,6 +268,8 @@ async fn test_e2e_intent_routing_regressions_safe() {
     }
 
     let mut config = PicoConfig::default();
+    // Keep orchestration benchmarks/tests independent of model provisioning.
+    config.voice.wake_word.enabled = false;
     config.security.audit_log_path = std::path::PathBuf::new();
     config.memory.database_path = std::env::temp_dir().join(format!(
         "pico_e2e_regress_{}.sqlite",
@@ -342,6 +358,8 @@ async fn test_e2e_session_scoped_clarification_all_paths() {
     use serde_json::json;
 
     let mut config = PicoConfig::default();
+    // Keep orchestration benchmarks/tests independent of model provisioning.
+    config.voice.wake_word.enabled = false;
     config.security.audit_log_path = std::path::PathBuf::new();
     config.memory.database_path = std::env::temp_dir().join(format!(
         "pico_e2e_clarify_{}.sqlite",
@@ -504,6 +522,8 @@ async fn test_e2e_clarification_edge_cases_and_failures() {
     use serde_json::json;
 
     let mut config = PicoConfig::default();
+    // Keep orchestration benchmarks/tests independent of model provisioning.
+    config.voice.wake_word.enabled = false;
     config.security.allowed_directories = vec![std::path::PathBuf::from(".")];
     config.security.audit_log_path = std::path::PathBuf::new();
     config.memory.database_path = std::env::temp_dir().join(format!(
@@ -748,6 +768,8 @@ async fn test_e2e_runtime_shutdown_idempotent_and_clears_active_state() {
     use serde_json::json;
 
     let mut config = PicoConfig::default();
+    // Keep orchestration benchmarks/tests independent of model provisioning.
+    config.voice.wake_word.enabled = false;
     config.security.audit_log_path = std::path::PathBuf::new();
     config.memory.database_path = std::env::temp_dir().join(format!(
         "pico_e2e_shut_{}.sqlite",
