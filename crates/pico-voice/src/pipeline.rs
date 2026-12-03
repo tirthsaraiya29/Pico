@@ -9,14 +9,129 @@ use pico_core::error::{PicoError, Result};
 use pico_core::events::PicoEvent;
 use pico_core::session::SessionId;
 use pico_core::traits::{SpeechRecognizer, SpeechSynthesizer, VoiceInfo};
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+use tokio::sync::{broadcast, mpsc, Notify, Mutex as AsyncMutex};
 use tokio::sync::{broadcast, mpsc, Notify};
 use tracing::{debug, info, warn};
 
 /// End-to-End Voice Pipeline coordinating hardware audio capture, sample-counted VAD with pre-roll,
 /// multi-engine STT, sentence-segmented TTS with explicit audio format negotiation, and barge-in.
+type SessionGenerationMap = Arc<Mutex<HashMap<SessionId, Arc<AtomicU64>>>>;
+type ActiveSpeechState = Arc<Mutex<Option<(Option<SessionId>, Arc<AtomicBool>)>>>;
+
+struct SessionSpeechGenerationGuard {
+    session_id: SessionId,
+    generation: Arc<AtomicU64>,
+    generations: SessionGenerationMap,
+    captured: u64,
+}
+
+impl Drop for SessionSpeechGenerationGuard {
+    fn drop(&mut self) {
+        let mut generations = self.generations.lock().unwrap_or_else(|e| e.into_inner());
+        if Arc::strong_count(&self.generation) == 2
+            && generations
+                .get(&self.session_id)
+                .is_some_and(|current| Arc::ptr_eq(current, &self.generation))
+        {
+            generations.remove(&self.session_id);
+        }
+    }
+}
+
+struct ActiveSpeechGuard {
+    active: ActiveSpeechState,
+    token: Arc<AtomicBool>,
+}
+
+impl Drop for ActiveSpeechGuard {
+    fn drop(&mut self) {
+        let mut active = self.active.lock().unwrap_or_else(|e| e.into_inner());
+        if active
+            .as_ref()
+            .is_some_and(|(_, token)| Arc::ptr_eq(token, &self.token))
+        {
+            *active = None;
+        }
+    }
+}
+
+fn session_generation_guard(
+    session_id: SessionId,
+    generations: &SessionGenerationMap,
+) -> SessionSpeechGenerationGuard {
+    let generation = {
+        let mut map = generations.lock().unwrap_or_else(|e| e.into_inner());
+        Arc::clone(
+            map.entry(session_id)
+                .or_insert_with(|| Arc::new(AtomicU64::new(0))),
+        )
+    };
+    let captured = generation.load(Ordering::Acquire);
+    SessionSpeechGenerationGuard {
+        session_id,
+        generation,
+        generations: Arc::clone(generations),
+        captured,
+    }
+}
+
+fn cancel_speech_state(
+    session_id: Option<SessionId>,
+    generations: &SessionGenerationMap,
+    global_generation: &AtomicU64,
+    active_speech: &ActiveSpeechState,
+    speak_cancelled: &AtomicBool,
+    playback_handle: &PlaybackHandle,
+) {
+    match session_id {
+        Some(session_id) => {
+            let generation = {
+                let mut map = generations.lock().unwrap_or_else(|e| e.into_inner());
+                Arc::clone(
+                    map.entry(session_id)
+                        .or_insert_with(|| Arc::new(AtomicU64::new(0))),
+                )
+            };
+            generation.fetch_add(1, Ordering::AcqRel);
+            {
+                let mut map = generations.lock().unwrap_or_else(|e| e.into_inner());
+                if Arc::strong_count(&generation) == 2
+                    && map
+                        .get(&session_id)
+                        .is_some_and(|current| Arc::ptr_eq(current, &generation))
+                {
+                    map.remove(&session_id);
+                }
+            }
+            let active_token = {
+                let active = active_speech.lock().unwrap_or_else(|e| e.into_inner());
+                active.as_ref().and_then(|(active_session, token)| {
+                    (*active_session == Some(session_id)).then(|| Arc::clone(token))
+                })
+            };
+            if let Some(token) = active_token {
+                token.store(true, Ordering::Release);
+                playback_handle.interrupt();
+            }
+        }
+        None => {
+            global_generation.fetch_add(1, Ordering::AcqRel);
+            speak_cancelled.store(true, Ordering::Release);
+            let active_token = {
+                let active = active_speech.lock().unwrap_or_else(|e| e.into_inner());
+                active.as_ref().map(|(_, token)| Arc::clone(token))
+            };
+            if let Some(token) = active_token {
+                token.store(true, Ordering::Release);
+            }
+            playback_handle.interrupt();
+        }
+    }
+}
+
 pub struct VoicePipeline {
     config: VoiceConfig,
     _playback_engine: Arc<AudioPlayback>,
@@ -24,6 +139,10 @@ pub struct VoicePipeline {
     synthesizer: Arc<PlatformSpeechSynthesizer>,
     recognizer: Arc<PlatformSpeechRecognizer>,
     event_tx: broadcast::Sender<PicoEvent>,
+    speech_gate: AsyncMutex<()>,
+    active_speech: ActiveSpeechState,
+    session_speech_generations: SessionGenerationMap,
+    global_speech_generation: Arc<AtomicU64>,
     speak_cancelled: Arc<AtomicBool>,
     shutdown_flag: Arc<AtomicBool>,
     shutdown_notify: Arc<Notify>,
@@ -105,6 +224,10 @@ impl VoicePipeline {
             recognizer,
             event_tx,
             speak_cancelled: Arc::new(AtomicBool::new(false)),
+            speech_gate: AsyncMutex::new(()),
+            active_speech: Arc::new(Mutex::new(None)),
+            session_speech_generations: Arc::new(Mutex::new(HashMap::new())),
+            global_speech_generation: Arc::new(AtomicU64::new(0)),
             shutdown_flag: Arc::new(AtomicBool::new(false)),
             shutdown_notify: Arc::new(Notify::new()),
             echo_guard_until_ms: Arc::new(AtomicU64::new(0)),
@@ -213,6 +336,9 @@ impl VoicePipeline {
         let barge_in_threshold = (self.config.vad_threshold * 3.2).max(0.065);
         let playback_handle = self.playback_handle.clone();
         let speak_cancelled = self.speak_cancelled.clone();
+        let active_speech = Arc::clone(&self.active_speech);
+        let session_speech_generations = Arc::clone(&self.session_speech_generations);
+        let global_speech_generation = Arc::clone(&self.global_speech_generation);
         let echo_guard_until_ms = self.echo_guard_until_ms.clone();
         let event_tx = self.event_tx.clone();
         let shutdown_flag = Arc::clone(&self.shutdown_flag);
@@ -253,8 +379,14 @@ impl VoicePipeline {
                                 rms,
                                 "Sustained barge-in detected; interrupting assistant speech"
                             );
-                            speak_cancelled.store(true, Ordering::SeqCst);
-                            playback_handle.interrupt();
+                            cancel_speech_state(
+                                session_id,
+                                &session_speech_generations,
+                                &global_speech_generation,
+                                &active_speech,
+                                &speak_cancelled,
+                                &playback_handle,
+                            );
                             let _ = event_tx.send(PicoEvent::PlaybackInterrupted {
                                 session_id,
                                 reason: "User barge-in".into(),
@@ -355,7 +487,38 @@ impl VoicePipeline {
             return Ok(());
         }
 
-        self.speak_cancelled.store(false, Ordering::SeqCst);
+        let global_generation = self.global_speech_generation.load(Ordering::Acquire);
+        let session_generation = session_id.map(|id| {
+            session_generation_guard(id, &self.session_speech_generations)
+        });
+        let _speech_gate = self.speech_gate.lock().await;
+        if global_generation != self.global_speech_generation.load(Ordering::Acquire)
+            || session_generation.as_ref().is_some_and(|guard| {
+                guard.captured != guard.generation.load(Ordering::Acquire)
+            })
+        {
+            return Ok(());
+        }
+
+        self.speak_cancelled.store(false, Ordering::Release);
+        let cancel_token = Arc::new(AtomicBool::new(false));
+        {
+            let mut active = self.active_speech.lock().unwrap_or_else(|e| e.into_inner());
+            *active = Some((session_id, Arc::clone(&cancel_token)));
+        }
+        let _active_guard = ActiveSpeechGuard {
+            active: Arc::clone(&self.active_speech),
+            token: Arc::clone(&cancel_token),
+        };
+        if global_generation != self.global_speech_generation.load(Ordering::Acquire)
+            || session_generation.as_ref().is_some_and(|guard| {
+                guard.captured != guard.generation.load(Ordering::Acquire)
+            })
+        {
+            cancel_token.store(true, Ordering::Release);
+            return Ok(());
+        }
+
         let t0 = Instant::now();
         let _ = self.event_tx.send(PicoEvent::SpeechSynthesisStarted {
             session_id,
@@ -366,7 +529,8 @@ impl VoicePipeline {
         let mut playback_started_sent = false;
 
         for (idx, sentence) in sentences.iter().enumerate() {
-            if self.speak_cancelled.load(Ordering::SeqCst)
+            if cancel_token.load(Ordering::Acquire)
+                || self.speak_cancelled.load(Ordering::Acquire)
                 || self.shutdown_flag.load(Ordering::Relaxed)
             {
                 debug!(
@@ -377,19 +541,20 @@ impl VoicePipeline {
             }
 
             let audio = match self.synthesizer.synthesize_audio(sentence).await {
-                Ok(a) => a,
-                Err(e) => {
-                    warn!(sentence = %sentence, error = %e, "TTS synthesis failed for sentence");
+                Ok(audio) => audio,
+                Err(error) => {
+                    warn!(sentence = %sentence, error = %error, "TTS synthesis failed for sentence");
                     let _ = self.event_tx.send(PicoEvent::Error {
                         session_id,
                         component: "tts".into(),
-                        message: e.to_string(),
+                        message: error.to_string(),
                     });
-                    return Err(e);
+                    return Err(error);
                 }
             };
 
-            if self.speak_cancelled.load(Ordering::SeqCst)
+            if cancel_token.load(Ordering::Acquire)
+                || self.speak_cancelled.load(Ordering::Acquire)
                 || self.shutdown_flag.load(Ordering::Relaxed)
             {
                 break;
@@ -413,7 +578,6 @@ impl VoicePipeline {
             self.playback_handle
                 .play_audio(&audio.samples, audio.sample_rate, audio.channels);
 
-            // Insert a gentle 110ms pause between multi-sentence segments at the same source rate.
             if idx + 1 < sentences.len() && audio.sample_rate > 0 {
                 let pause_samples =
                     (audio.sample_rate as usize / 9) * audio.channels.max(1) as usize;
@@ -429,9 +593,9 @@ impl VoicePipeline {
             latency_ms: t0.elapsed().as_millis() as u64,
         });
 
-        // Wait cleanly until audio finishes draining or caller interrupts playback.
         while self.playback_handle.is_playing() {
-            if self.speak_cancelled.load(Ordering::SeqCst)
+            if cancel_token.load(Ordering::Acquire)
+                || self.speak_cancelled.load(Ordering::Acquire)
                 || self.shutdown_flag.load(Ordering::Relaxed)
             {
                 self.playback_handle.interrupt();
@@ -440,7 +604,6 @@ impl VoicePipeline {
             tokio::time::sleep(Duration::from_millis(25)).await;
         }
 
-        // Guard trailing acoustic echo for 180ms after audio completes.
         self.echo_guard_until_ms
             .store(Self::now_epoch_ms().saturating_add(180), Ordering::Relaxed);
 
@@ -494,8 +657,14 @@ impl VoicePipeline {
 
     /// Session-attributed variant of [`Self::interrupt_playback`].
     pub fn interrupt_playback_in_session(&self, session_id: Option<SessionId>) {
-        self.speak_cancelled.store(true, Ordering::SeqCst);
-        self.playback_handle.interrupt();
+        cancel_speech_state(
+            session_id,
+            &self.session_speech_generations,
+            &self.global_speech_generation,
+            &self.active_speech,
+            &self.speak_cancelled,
+            &self.playback_handle,
+        );
         let _ = self.event_tx.send(PicoEvent::PlaybackInterrupted {
             session_id,
             reason: "Explicit interruption".into(),
@@ -612,6 +781,81 @@ impl VoicePipeline {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cancelling_another_session_does_not_interrupt_active_speech() {
+        let active_session = SessionId::new();
+        let other_session = SessionId::new();
+        let token = Arc::new(AtomicBool::new(false));
+        let active: ActiveSpeechState =
+            Arc::new(Mutex::new(Some((Some(active_session), Arc::clone(&token)))));
+        let generations: SessionGenerationMap = Arc::new(Mutex::new(HashMap::new()));
+        let global_generation = AtomicU64::new(0);
+        let speak_cancelled = AtomicBool::new(false);
+        let (handle, _consumer) = PlaybackHandle::headless(48_000, 2);
+
+        cancel_speech_state(
+            Some(other_session),
+            &generations,
+            &global_generation,
+            &active,
+            &speak_cancelled,
+            &handle,
+        );
+
+        assert!(!token.load(Ordering::Acquire));
+        assert_eq!(global_generation.load(Ordering::Acquire), 0);
+        assert!(!speak_cancelled.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn cancelling_active_session_marks_only_its_token() {
+        let session = SessionId::new();
+        let token = Arc::new(AtomicBool::new(false));
+        let active: ActiveSpeechState =
+            Arc::new(Mutex::new(Some((Some(session), Arc::clone(&token)))));
+        let generations: SessionGenerationMap = Arc::new(Mutex::new(HashMap::new()));
+        let global_generation = AtomicU64::new(0);
+        let speak_cancelled = AtomicBool::new(false);
+        let (handle, _consumer) = PlaybackHandle::headless(48_000, 2);
+
+        cancel_speech_state(
+            Some(session),
+            &generations,
+            &global_generation,
+            &active,
+            &speak_cancelled,
+            &handle,
+        );
+
+        assert!(token.load(Ordering::Acquire));
+        assert_eq!(global_generation.load(Ordering::Acquire), 0);
+        assert!(!speak_cancelled.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn cancelling_session_invalidates_queued_speech_generation() {
+        let session = SessionId::new();
+        let generations: SessionGenerationMap = Arc::new(Mutex::new(HashMap::new()));
+        let guard = session_generation_guard(session, &generations);
+        let captured = guard.captured;
+        let active: ActiveSpeechState = Arc::new(Mutex::new(None));
+        let global_generation = AtomicU64::new(0);
+        let speak_cancelled = AtomicBool::new(false);
+        let (handle, _consumer) = PlaybackHandle::headless(48_000, 2);
+
+        cancel_speech_state(
+            Some(session),
+            &generations,
+            &global_generation,
+            &active,
+            &speak_cancelled,
+            &handle,
+        );
+        assert_ne!(guard.generation.load(Ordering::Acquire), captured);
+        drop(guard);
+        assert!(!generations.lock().unwrap().contains_key(&session));
+    }
 
     #[tokio::test]
     async fn test_headless_voice_pipeline_mock_speak_and_interrupt() {

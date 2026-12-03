@@ -928,7 +928,7 @@ impl PicoRuntime {
             }
         }
         self.confirmation_mgr.cancel_session(session_id).await;
-        self.voice.interrupt_playback();
+        self.voice.interrupt_playback_in_session(Some(parsed));
         info!(session_id, "PicoRuntime session turn cancelled");
         Ok(())
     }
