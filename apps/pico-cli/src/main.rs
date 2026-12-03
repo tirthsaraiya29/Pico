@@ -5,7 +5,7 @@ use pico_core::config::PicoConfig;
 use pico_core::events::PicoEvent;
 use pico_core::traits::SpeechSynthesizer;
 use pico_orchestrator::PicoRuntime;
-use pico_voice::WakeWordSpotter;
+use pico_voice::{PlatformSpeechRecognizer, WakeWordSpotter};
 use std::collections::VecDeque;
 use std::io::{self, Write};
 use std::path::PathBuf;
@@ -303,21 +303,30 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
 
             // TTS synthesis check
             let tts_engine = config.voice.tts_engine.clone();
-            let tts_voices = pico_voice::PlatformSpeechSynthesizer::from_config(&config.voice)
-                .list_voices()
-                .len();
-            let tts_synth_ok = {
-                let mock_synth = pico_voice::PlatformSpeechSynthesizer::from_config(
-                    &pico_core::config::VoiceConfig {
-                        tts_engine: "mock".into(),
-                        ..config.voice.clone()
-                    },
-                );
-                mock_synth
-                    .synthesize_audio("Diagnostic check")
-                    .await
-                    .map(|a| !a.samples.is_empty() && a.sample_rate > 0)
-                    .unwrap_or(false)
+            let tts_synth = pico_voice::PlatformSpeechSynthesizer::from_config(&config.voice);
+            let tts_voices = tts_synth.list_voices().len();
+            let (tts_synth_ok, tts_synthesis_error) =
+                match tts_synth.synthesize_audio("Pico diagnostic audio check").await {
+                    Ok(audio) => (
+                        !audio.samples.is_empty()
+                            && audio.sample_rate >= 8_000
+                            && audio.sample_rate <= 192_000
+                            && audio.channels > 0
+                            && audio.channels <= 8
+                            && audio.samples.iter().all(|sample| sample.is_finite()),
+                        None,
+                    ),
+                    Err(error) => (false, Some(error.to_string())),
+                };
+
+            let recognizer = PlatformSpeechRecognizer::from_config(&config.voice);
+            let (stt_runtime_ready, stt_runtime_error) = if stt_config_valid {
+                match recognizer.health_check() {
+                    Ok(()) => (true, None),
+                    Err(error) => (false, Some(error.to_string())),
+                }
+            } else {
+                (false, Some("STT configuration is invalid".to_string()))
             };
 
             if json {
@@ -339,9 +348,12 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
                     "voice": {
                         "stt_engine": stt_engine,
                         "stt_config_valid": stt_config_valid,
+                        "stt_runtime_ready": stt_runtime_ready,
+                        "stt_runtime_error": stt_runtime_error,
                         "tts_engine": tts_engine,
                         "discovered_voices": tts_voices,
                         "tts_synthesis_pipeline_ok": tts_synth_ok,
+                        "tts_synthesis_error": tts_synthesis_error,
                     },
                     "security": {
                         "strict_mode": config.security.policy_mode == "Strict",
@@ -399,17 +411,24 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
                     }
                 );
                 println!(
-                    "  [{}] Voice STT/TTS:   stt={}, tts={} (voices={}, synth_ok={})",
-                    if stt_config_valid && tts_synth_ok {
+                    "  [{}] Voice STT/TTS:   stt={} (runtime_ready={}), tts={} (voices={}, synth_ok={})",
+                    if stt_config_valid && stt_runtime_ready && tts_synth_ok {
                         "OK".green()
                     } else {
                         "WARN".yellow()
                     },
                     stt_engine,
+                    stt_runtime_ready,
                     tts_engine,
                     tts_voices,
                     tts_synth_ok
                 );
+                if let Some(error) = stt_runtime_error.as_deref() {
+                    println!("  {} STT readiness: {}", "[WARN]".yellow(), error);
+                }
+                if let Some(error) = tts_synthesis_error.as_deref() {
+                    println!("  {} TTS synthesis: {}", "[WARN]".yellow(), error);
+                }
                 println!(
                     "  [OK] Security Policy: Strict Mode = {}, Require Shell Confirm = {}",
                     (config.security.policy_mode == "Strict")
