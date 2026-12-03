@@ -28,8 +28,12 @@ on:
     types: [ "opened", "reopened", "ready_for_review", "synchronize" ]
     paths:
       - "Cargo.toml"
-      - "Cargo.lock"
-      - ".cargo/**"
+  pull_request:
+    branches: [ "main" ]
+    types: [ "opened", "reopened", "ready_for_review", "synchronize" ]
+    paths:
+      - "Cargo.toml"
+
       - "crates/**"
       - "apps/**"
       - "configs/**"
