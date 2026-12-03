@@ -137,6 +137,8 @@ jobs:
           grep -Fq 'pub fn health_check(&self) -> Result<()>' crates/pico-voice/src/stt.rs
           grep -Fq 'Pico diagnostic audio check' apps/pico-cli/src/main.rs
           grep -Fq 'stt_runtime_ready' apps/pico-cli/src/main.rs
+          grep -Fq 'tool_result_history_is_bounded_and_marks_truncation' crates/pico-core/src/session.rs
+          grep -Fq 'session_scoped_events_retain_their_session_identity' crates/pico-core/src/events.rs
           grep -Fq 'interrupt_playback_in_session(Some(parsed))' crates/pico-orchestrator/src/coordinator.rs
           grep -Fq 'MAX_PENDING_CLARIFICATIONS: usize = 256' crates/pico-orchestrator/src/coordinator.rs
           grep -Fq 'clarification_store_prunes_expired_entries_and_caps_session_growth' crates/pico-orchestrator/src/coordinator.rs

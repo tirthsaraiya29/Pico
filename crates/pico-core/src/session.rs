@@ -230,3 +230,41 @@ impl ToolResult {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tool_result_history_is_bounded_and_marks_truncation() {
+        let result = ToolResult {
+            call_id: "call-1".into(),
+            name: "large_output".into(),
+            success: true,
+            content: serde_json::json!({ "output": "x".repeat(MAX_TOOL_HISTORY_CHARS * 2) }),
+            error: None,
+            execution_duration_ms: 1,
+        };
+
+        let message = Message::new_tool_result(SessionId::new(), &result);
+        let marker_len = "...[truncated]".chars().count();
+        assert!(message.content.chars().count() <= MAX_TOOL_HISTORY_CHARS + marker_len);
+        assert!(message.content.ends_with("...[truncated]"));
+    }
+
+    #[test]
+    fn small_tool_results_are_preserved_without_truncation() {
+        let result = ToolResult {
+            call_id: "call-2".into(),
+            name: "small_output".into(),
+            success: true,
+            content: serde_json::json!({ "ok": true }),
+            error: None,
+            execution_duration_ms: 1,
+        };
+
+        let message = Message::new_tool_result(SessionId::new(), &result);
+        assert_eq!(message.content, result.content.to_string());
+        assert!(!message.content.ends_with("...[truncated]"));
+    }
+}
