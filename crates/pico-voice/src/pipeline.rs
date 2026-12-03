@@ -13,7 +13,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tokio::sync::{broadcast, mpsc, Notify, Mutex as AsyncMutex};
+use tokio::sync::{broadcast, mpsc, Mutex as AsyncMutex, Notify};
 use tracing::{debug, info, warn};
 
 type SessionGenerationMap = Arc<Mutex<HashMap<SessionId, Arc<AtomicU64>>>>;
@@ -520,9 +520,9 @@ impl VoicePipeline {
             token: Arc::clone(&cancel_token),
         };
         if global_generation != self.global_speech_generation.load(Ordering::Acquire)
-            || session_generation.as_ref().is_some_and(|guard| {
-                guard.captured != guard.generation.load(Ordering::Acquire)
-            })
+            || session_generation
+                .as_ref()
+                .is_some_and(|guard| guard.captured != guard.generation.load(Ordering::Acquire))
         {
             cancel_token.store(true, Ordering::Release);
             return Ok(());
