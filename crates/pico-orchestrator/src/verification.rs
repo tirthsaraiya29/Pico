@@ -524,7 +524,7 @@ mod tests {
             ObjectiveVerifier::verify_execution("calculator", &serde_json::json!({}), &result)
                 .await;
         assert!(!verification.verified);
-        assert_eq!(verification.details["expression_missing"], true);
+        assert_eq!(verification.details["expression_missing"], serde_json::Value::Bool(true));
     }
 
     #[tokio::test]
@@ -545,7 +545,7 @@ mod tests {
             )
             .await;
         assert!(!verification.verified);
-        assert_eq!(verification.details["path_missing"], true);
+        assert_eq!(verification.details["path_missing"], serde_json::Value::Bool(true));
     }
 
     #[tokio::test]
