@@ -13,6 +13,7 @@ use tracing::{debug, error, info, warn};
 pub struct PlaybackHandle {
     producer: Arc<Mutex<SpscProducer<f32>>>,
     is_playing: Arc<AtomicBool>,
+    stream_failed: Arc<AtomicBool>,
     interrupt_epoch: Arc<AtomicU64>,
     output_sample_rate: u32,
     output_channels: u16,
@@ -26,6 +27,7 @@ impl PlaybackHandle {
         let handle = Self {
             producer: Arc::new(Mutex::new(prod)),
             is_playing: Arc::new(AtomicBool::new(false)),
+            stream_failed: Arc::new(AtomicBool::new(false)),
             interrupt_epoch: Arc::new(AtomicU64::new(0)),
             output_sample_rate: output_sample_rate.max(8000),
             output_channels: output_channels.max(1),
@@ -44,7 +46,11 @@ impl PlaybackHandle {
     /// Resamples and maps an explicit `(source_rate, source_channels)` f32 waveform to the device
     /// hardware format, streaming into the lock-free playback ring buffer until queued or interrupted.
     pub fn play_audio(&self, samples: &[f32], source_rate: u32, source_channels: u16) {
-        if samples.is_empty() || source_rate == 0 || source_channels == 0 {
+        if self.stream_failed.load(Ordering::Acquire)
+            || samples.is_empty()
+            || source_rate == 0
+            || source_channels == 0
+        {
             return;
         }
         let converted = resample_and_map_channels(
@@ -93,11 +99,19 @@ impl PlaybackHandle {
     }
 
     fn push_resampled_interleaved(&self, data: &[f32]) {
+        if self.stream_failed.load(Ordering::Acquire) {
+            self.is_playing.store(false, Ordering::Release);
+            return;
+        }
         let my_epoch = self.interrupt_epoch.load(Ordering::Acquire);
         self.is_playing.store(true, Ordering::Release);
 
         let mut offset = 0usize;
         while offset < data.len() {
+            if self.stream_failed.load(Ordering::Acquire) {
+                self.is_playing.store(false, Ordering::Release);
+                return;
+            }
             if self.interrupt_epoch.load(Ordering::Acquire) != my_epoch {
                 return;
             }
@@ -124,12 +138,19 @@ impl PlaybackHandle {
 
     /// Returns true if audio samples remain queued or active in the hardware stream.
     pub fn is_playing(&self) -> bool {
+        if self.stream_failed.load(Ordering::Acquire) {
+            return false;
+        }
         if let Ok(guard) = self.producer.lock() {
             if !guard.is_empty() {
                 return true;
             }
         }
         self.is_playing.load(Ordering::Acquire)
+    }
+
+    pub fn has_failed(&self) -> bool {
+        self.stream_failed.load(Ordering::Acquire)
     }
 }
 
@@ -181,16 +202,20 @@ impl AudioPlayback {
             let ring_cap = (output_sample_rate as usize * output_channels as usize * 16).max(32768);
             let (producer, consumer) = spsc_ring_buffer::<f32>(ring_cap);
             let is_playing = Arc::new(AtomicBool::new(false));
+            let stream_failed = Arc::new(AtomicBool::new(false));
 
             let handle = PlaybackHandle {
                 producer: Arc::new(Mutex::new(producer)),
                 is_playing: is_playing.clone(),
+                stream_failed: stream_failed.clone(),
                 interrupt_epoch: Arc::new(AtomicU64::new(0)),
                 output_sample_rate,
                 output_channels,
             };
 
-            let err_fn = |err| {
+            let failed_flag = stream_failed.clone();
+            let err_fn = move |err| {
+                failed_flag.store(true, Ordering::Release);
                 error!("Audio output stream error: {}", err);
             };
 
@@ -363,6 +388,10 @@ impl AudioPlayback {
     pub fn is_playing(&self) -> bool {
         self.handle.is_playing()
     }
+
+    pub fn has_failed(&self) -> bool {
+        self.handle.has_failed()
+    }
 }
 
 impl Drop for AudioPlayback {
@@ -372,5 +401,23 @@ impl Drop for AudioPlayback {
             crate::host_com::drop_stream(id);
         }
         self._headless_shutdown_tx.take();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn failed_playback_stream_never_blocks_producer_or_reports_playing() {
+        let (handle, _consumer) = PlaybackHandle::headless(48_000, 2);
+        handle.stream_failed.store(true, Ordering::Release);
+        let samples = vec![0.25; 200_000];
+        let started = Instant::now();
+        handle.play_audio(&samples, 48_000, 2);
+        assert!(started.elapsed() < Duration::from_millis(100));
+        assert!(handle.has_failed());
+        assert!(!handle.is_playing());
     }
 }
