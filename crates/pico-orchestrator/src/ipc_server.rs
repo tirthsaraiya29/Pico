@@ -387,7 +387,7 @@ fn current_user_sid_string() -> Option<String> {
             return None;
         }
         let sid = raw_sid.to_string().ok();
-        let _ = LocalFree(HLOCAL(raw_sid.0.cast()));
+        let _ = LocalFree(Some(HLOCAL(raw_sid.0.cast())));
         sid
     }
 }
@@ -441,7 +441,7 @@ fn create_owner_only_pipe_instance(
             )
         };
         unsafe {
-            let _ = LocalFree(HLOCAL(sd.0));
+            let _ = LocalFree(Some(HLOCAL(sd.0)));
         }
         res
     } else {
