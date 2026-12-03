@@ -11,6 +11,7 @@ use tracing::{error, info};
 /// inside the hardware callback and converts on a dedicated consumer worker to 16 kHz mono PCM i16.
 pub struct AudioCapture {
     is_capturing: Arc<AtomicBool>,
+    stream_failed: Arc<AtomicBool>,
     stream_id: u64,
     worker_stop: Arc<AtomicBool>,
     resume_flush: Arc<AtomicBool>,
@@ -23,7 +24,7 @@ impl AudioCapture {
         sample_sender: tokio_mpsc::Sender<Vec<i16>>,
     ) -> Result<Self> {
         let dev_name_opt = device_name.map(|s| s.to_string());
-        let (stream_id, (is_capturing, sample_rate, channels, consumer)) =
+        let (stream_id, (is_capturing, stream_failed, sample_rate, channels, consumer)) =
             crate::host_com::spawn_stream(move |host| {
                 let device = if let Some(ref target_name) = dev_name_opt {
                     match host.input_devices() {
@@ -62,8 +63,12 @@ impl AudioCapture {
                 let (producer, consumer) = spsc_ring_buffer::<f32>(ring_cap);
                 let is_capturing = Arc::new(AtomicBool::new(true));
                 let active_cb = is_capturing.clone();
+                let stream_failed = Arc::new(AtomicBool::new(false));
+                let failed_cb = stream_failed.clone();
 
-                let err_fn = |err| {
+                let err_fn = move |err| {
+                    failed_cb.store(true, Ordering::Release);
+                    active_cb.store(false, Ordering::Release);
                     error!("Audio capture stream error: {}", err);
                 };
 
@@ -164,7 +169,7 @@ impl AudioCapture {
                     format = ?sample_format,
                     "Hardware audio capture initialized (lock-free SPSC)"
                 );
-                Ok((stream, (is_capturing, sample_rate, channels, consumer)))
+                Ok((stream, (is_capturing, stream_failed, sample_rate, channels, consumer)))
             })?;
 
         let worker_stop = Arc::new(AtomicBool::new(false));
@@ -202,6 +207,7 @@ impl AudioCapture {
 
         Ok(Self {
             is_capturing,
+            stream_failed,
             stream_id,
             worker_stop,
             resume_flush,
@@ -210,6 +216,9 @@ impl AudioCapture {
     }
 
     pub fn set_paused(&self, paused: bool) -> Result<()> {
+        if self.stream_failed.load(Ordering::Acquire) {
+            return Err(PicoError::Audio("Audio capture stream has failed".into()));
+        }
         let should_capture = !paused;
         if self.is_capturing.load(Ordering::Acquire) == should_capture {
             return Ok(());
@@ -220,6 +229,10 @@ impl AudioCapture {
         crate::host_com::set_stream_paused(self.stream_id, paused)?;
         self.is_capturing.store(should_capture, Ordering::Release);
         Ok(())
+    }
+
+    pub fn has_failed(&self) -> bool {
+        self.stream_failed.load(Ordering::Acquire)
     }
 
     pub fn is_capturing(&self) -> bool {
