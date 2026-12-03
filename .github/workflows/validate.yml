@@ -115,8 +115,8 @@ jobs:
           grep -Fq 'libasound2-dev:$CROSS_DEB_ARCH' Cross.toml
           grep -Fq 'libwayland-dev:$CROSS_DEB_ARCH' Cross.toml
           grep -Fq 'libxkbcommon-dev:$CROSS_DEB_ARCH' Cross.toml
-          grep -Fq '- "Cross.toml"' .github/workflows/ci.yml
-          grep -Fq '- "Cross.toml"' .github/workflows/codeql.yml
+          grep -Fq -- '- "Cross.toml"' .github/workflows/ci.yml
+          grep -Fq -- '- "Cross.toml"' .github/workflows/codeql.yml
           grep -Fq 'inputs.version' .github/workflows/build-artifacts.yml
           grep -Fq 'inputs.bundle_version' .github/workflows/build-artifacts.yml
           grep -Fq 'Pico-linux-universal-$mode.tar.gz' .github/workflows/build-artifacts.yml
