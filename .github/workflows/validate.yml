@@ -132,6 +132,9 @@ jobs:
           grep -Fq 'resume_flush_rx.swap(false, Ordering::AcqRel)' crates/pico-audio/src/capture.rs
           grep -Fq 'failed_playback_stream_never_blocks_producer_or_reports_playing' crates/pico-audio/src/playback.rs
           grep -Fq 'Audio capture stream has failed' crates/pico-audio/src/capture.rs
+          grep -Fq 'cancelling_another_session_does_not_interrupt_active_speech' crates/pico-voice/src/pipeline.rs
+          grep -Fq 'cancelling_session_invalidates_queued_speech_generation' crates/pico-voice/src/pipeline.rs
+          grep -Fq 'interrupt_playback_in_session(Some(parsed))' crates/pico-orchestrator/src/coordinator.rs
           grep -Fq 'MAX_PENDING_CLARIFICATIONS: usize = 256' crates/pico-orchestrator/src/coordinator.rs
           grep -Fq 'clarification_store_prunes_expired_entries_and_caps_session_growth' crates/pico-orchestrator/src/coordinator.rs
           grep -Fq 'fn hwnd_from_raw' apps/pico-desktop/src/sys_tray.rs
