@@ -170,7 +170,10 @@ impl AudioCapture {
                     format = ?sample_format,
                     "Hardware audio capture initialized (lock-free SPSC)"
                 );
-                Ok((stream, (is_capturing, stream_failed, sample_rate, channels, consumer)))
+                Ok((
+                    stream,
+                    (is_capturing, stream_failed, sample_rate, channels, consumer),
+                ))
             })?;
 
         let worker_stop = Arc::new(AtomicBool::new(false));

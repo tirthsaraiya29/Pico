@@ -448,7 +448,6 @@ mod tests {
         assert!(proc_sys_argument_token("pid", &serde_json::json!("12/../../etc")).is_err());
     }
 
-
     #[tokio::test]
     async fn universal_adapter_never_reports_fake_success() {
         let metadata = ToolMetadata {

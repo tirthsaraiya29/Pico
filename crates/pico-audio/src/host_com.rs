@@ -83,7 +83,11 @@ pub(crate) fn set_stream_paused(stream_id: u64, paused: bool) -> Result<()> {
         .send(Box::new(move |state| {
             let result = match state.streams.get(&stream_id) {
                 Some(stream) => {
-                    let operation = if paused { stream.pause() } else { stream.play() };
+                    let operation = if paused {
+                        stream.pause()
+                    } else {
+                        stream.play()
+                    };
                     operation.map_err(|error| {
                         PicoError::Audio(format!(
                             "Failed to {} audio stream {}: {}",
@@ -103,10 +107,12 @@ pub(crate) fn set_stream_paused(stream_id: u64, paused: bool) -> Result<()> {
         .map_err(|_| PicoError::Audio("Audio host thread is unavailable".into()))?;
     response_rx
         .recv_timeout(Duration::from_secs(5))
-        .map_err(|error| PicoError::Audio(format!(
-            "Timed out waiting for audio stream state change: {}",
-            error
-        )))?
+        .map_err(|error| {
+            PicoError::Audio(format!(
+                "Timed out waiting for audio stream state change: {}",
+                error
+            ))
+        })?
 }
 pub(crate) fn drop_stream(stream_id: u64) {
     if stream_id == 0 {
