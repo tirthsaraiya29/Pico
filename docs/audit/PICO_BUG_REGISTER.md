@@ -1,9 +1,9 @@
 # Pico Forensic Bug Register
 
-**Repository**: `https://github.com/tirthsaraiya29/Pico.git` (Audited at `faf1a5a8da856a2b88eceb188e92aa1d32e401d9`, remediated through `main`)
+**Repository**: `https://github.com/tirthsaraiya29/Pico.git` (Audited at `faf1a5a8da856a2b88eceb188e92aa1d32e401d9`; remediation branch: `fixes`)
 **Classification**: `P0` Critical functionality or security failure | `P1` Major functionality, architecture or reliability failure | `P2` Significant quality, usability or maintainability problem | `P3` Minor bug, edge case or refinement | `P4` Optional improvement / optimization.
 **Evidence Labels**: `Confirmed` (observed directly in source code, command output, SQLite DB, or audit logs) | `Suspected` (likely under edge or Linux runtime conditions inferred from code).
-**Remediation Summary**: All 18 `P0`, 28 `P1`, and 22 of 24 `P2` defects across audio DSP/playback, voice pipeline, decision/clarification calibration, tool catalog integrity, security sandbox/SSRF/confirmations/audit logging, SQLite queries, and lightweight split-process desktop companion (`41.04 MB` RSS, `0.47%` idle core CPU) have been remediated and verified in automated regression tests on `main` (`BUG-055` deferred; `BUG-062` partially remediated). Headless Windows CI also uncovered and resolved a transient COM STA lifetime defect in `crates/pico-audio/src/host_com.rs` (`6873408`). See [PROJECT_STATUS.md](../../PROJECT_STATUS.md).
+**Remediation Summary**: All 92 registered findings (18 `P0`, 28 `P1`, 24 `P2`, 14 `P3`, and 8 `P4`) are implemented or explicitly accepted on branch `fixes`. The previously deferred/partial items `BUG-055`, `BUG-062`, `BUG-073`, `BUG-076`, `BUG-077`, `BUG-080`–`BUG-084`, `BUG-087`, `BUG-089`–`BUG-091` now have source-level remediations and regression coverage. `BUG-085` is accepted on measured performance (`0.120 ms` per resampling benchmark) rather than adding an unnecessary SIMD/polyphase path. Current branch CI is still pending; this status does not imply a PR merge or release. Headless Windows CI also exposed and resolved a transient COM STA lifetime defect in `crates/pico-audio/src/host_com.rs` (`6873408`). See [PROJECT_STATUS.md](../../PROJECT_STATUS.md).
 
 ---
 
@@ -388,7 +388,7 @@
 
 ### BUG-055 | P2 | Confirmed | `crates/pico-memory/src/budget.rs:7-38`
 - **Observed Behaviour**: `estimate_tokens` uses `text.len() / 4` (byte count instead of char/word count, misestimating UTF-8 CJK/Unicode text by 3-4x), and `budget_messages` drops middle messages without indicating truncation or honoring priority weights.
-- **Status**: `Deferred` (byte-length estimator in `budget.rs` retained)
+- **Status**: `Implemented` (Unicode-aware token estimate, system/recent-message prioritization, explicit truncation report, and regression tests; CI pending)
 
 ### BUG-056 | P2 | Confirmed | `crates/pico-memory/src/sqlite.rs:10-276`
 - **Observed Behaviour**: Every async method in `MemoryManager` grabs a single blocking `std::sync::Mutex<rusqlite::Connection>` directly on Tokio async worker threads (blocking the async executor if SQLite encounters a 5s busy timeout!). Also `search_relevant_context` uses naive substring `LIKE` without sanitization of SQL LIKE wildcards (`%`, `_`).
@@ -421,7 +421,7 @@
 
 ### BUG-062 | P2 | Confirmed | `crates/pico-core/src/events.rs:9-123`
 - **Observed Behaviour**: Events lack `session_id` on `ClarificationNeeded`, `SpeechRecognized`, and `ToolExecutionStarted`/`Completed`, making multi-session UI or companion routing unable to isolate events per session cleanly.
-- **Status**: `Partial` (`4e79282`; turn and clarification events include `session_id`)
+- **Status**: `Implemented` (session IDs on clarification, transcription, and tool lifecycle events; session attribution regression test; CI pending)
 
 ### BUG-063 | P2 | Confirmed | `crates/pico-core/src/config.rs:144-185`
 - **Observed Behaviour**: `VoiceConfig.validate()` accepts `tts_engine = "espeak"` and `"system"` while doc comment says `"native_sapi", "piper", or "cloud"`, and does not validate `stt_engine = "auto"`, `"parakeet"`, `"moonshine"`, `"native_sapi"`, `"whisper"`, `"mock"` consistently with `configs/pico.toml`.
@@ -470,7 +470,7 @@ Rate mapping `((speech_rate_multiplier - 1.0) * 10.0)` maps `2.0x` to SAPI `10` 
 
 ### BUG-073 | P3 | Confirmed | `crates/pico-voice/src/stt.rs:32-54`
 Stutter deduplication only compares exact adjacent lowercased tokens; `"set set"` collapses properly, `"uh set"` works, but two-word stutters (`"set the set the"`) remain.
-- **Status**: `Deferred` (single-word dedupe fixed; multi-word stutters open)
+- **Status**: `Implemented` (two- and three-word adjacent stutter collapse with regression coverage; CI pending)
 
 ### BUG-074 | P3 | Confirmed | `crates/pico-decision/src/intent.rs:373-425`
 `is_system_intent`, `is_audio_intent`, `is_filesystem_intent`, and `is_process_intent` overlap on generic verbs like `"check"`, `"status"`, `"open"`, and `"list"`, causing unstable tie-breaking when multi-word queries hit multiple heuristics.
@@ -482,11 +482,11 @@ Time parser `(\d+)\s*(s|sec|seconds?|m|min|minutes?|h|hr|hours?)` matches only t
 
 ### BUG-076 | P3 | Confirmed | `crates/pico-tools/src/calculator_parser.rs:191`
 `Parser` recursion depth limit prevents stack overflow on `((((...))))`, yet lexer token count itself isn't bounded on multi-megabyte inputs.
-- **Status**: `Partial` (`Parser` depth cap 32 enforced; lexer token bound deferred)
+- **Status**: `Implemented` (input byte and token-count limits plus boundary tests; CI pending)
 
 ### BUG-077 | P3 | Confirmed | `crates/pico-core/src/session.rs:130-142`
 `Message::new_tool_result` serializes the entire `ToolResult.content` JSON string without truncation guard into session history.
-- **Status**: `Deferred`
+- **Status**: `Implemented` (bounded tool-result history with explicit truncation marker and regression tests; CI pending)
 
 ### BUG-078 | P3 | Confirmed | `crates/pico-security/src/sandbox.rs:197-208`
 `normalize_existing_path` strips `\\?\` prefix via string slicing, which turns UNC `\\?\UNC\server\share` (if ever reached) into `UNC\server\share` rather than rejecting `UNC` prefix explicitly post-canonicalization.
@@ -498,23 +498,23 @@ Linux `get_linux_stats()` inspects only `BAT0` for battery percent/charging, mis
 
 ### BUG-080 | P3 | Confirmed | `crates/pico-memory/src/sqlite.rs:264-280`
 Memory search returns unsorted concatenation or newest-first without relevance ranking, and `decay_half_life_days` in `MemoryConfig` is never applied in `MemoryManager`.
-- **Status**: `Deferred`
+- **Status**: `Implemented` (relevance-ranked search and configured half-life decay; regression coverage; CI pending)
 
 ### BUG-081 | P3 | Confirmed | `crates/pico-learning/src/poisoning.rs:32-55`
 `AntiPoisoningGuard` keeps an in-memory `VecDeque<DateTime<Utc>>` that resets on restart, allowing unlimited rate bypass across process restarts.
-- **Status**: `Deferred`
+- **Status**: `Implemented` (persistent anti-poisoning state across restarts with tamper/restart tests; CI pending)
 
 ### BUG-082 | P3 | Confirmed | `crates/pico-orchestrator/src/coordinator.rs:75-160`
 `PicoRuntime::new` sets up `PathSandbox` without canonicalizing home/desktop directories cleanly or exposing diagnostic readiness status of voice STT/TTS backends via `PicoEvent`.
-- **Status**: `Partial` (`PathSandbox` canonicalization fixed in `6637207`; voice `PicoEvent` readiness deferred)
+- **Status**: `Implemented` (voice backend readiness event now reports real STT backend health and TTS voice availability; CI pending)
 
 ### BUG-083 | P3 | Confirmed | `crates/pico-tools/src/filesystem_tools.rs:241`
 `SearchFilesTool` hardcodes skip list `["target", ".git", "node_modules"]`, omitting `.venv`, `__pycache__`, `models/` which slows workspace searches when Python/ONNX artifacts exist.
-- **Status**: `Deferred`
+- **Status**: `Implemented` (search exclusion list includes `.venv`, `__pycache__`, and model artifacts; CI pending)
 
 ### BUG-084 | P3 | Confirmed | `crates/pico-core/src/error.rs`
 `PicoError` maps diverse failures (`ToolExecution`, `Security`, `Audio`, `Voice`) to string payloads without machine-readable error codes for IPC or retry classification.
-- **Status**: `Deferred` (remediated in subsequent pass; see [PICO_REMAINING_DEFECTS.md](PICO_REMAINING_DEFECTS.md))
+- **Status**: `Implemented` (machine-readable error codes and classification mapping; CI pending)
 
 ---
 
@@ -522,7 +522,7 @@ Memory search returns unsorted concatenation or newest-first without relevance r
 
 ### BUG-085 | P4 | Confirmed | `crates/pico-audio/src/resampler.rs`
 No fast SSE/polyphase windowed-sinc resampling filter table for 1:3 (`16k <-> 48k`) and 147:320 (`22.05k <-> 48k`) common rates.
-- **Status**: `Deferred` (`resampler` sinc runs in `0.120 ms`)
+- **Status**: `Accepted` (measured sinc resampler cost is `0.120 ms`; additional SIMD/polyphase complexity is not justified by the current benchmark)
 
 ### BUG-086 | P4 | Confirmed | `crates/pico-voice/src/tts.rs`
 No sentence chunking or pronunciation pre-processor for technical identifiers (camelCase, paths `C:\Users`, units `48 kHz`, percentages `75%`, acronyms `CPU`, `RAM`).
@@ -530,7 +530,7 @@ No sentence chunking or pronunciation pre-processor for technical identifiers (c
 
 ### BUG-087 | P4 | Confirmed | `crates/pico-voice/src/vad.rs`
 No calibration self-check or optional WebRTC-style spectral / zero-crossing speech validation alongside adaptive RMS.
-- **Status**: `Deferred`
+- **Status**: `Implemented` (adaptive noise-floor calibration plus zero-crossing/energy validation and regression tests; CI pending)
 
 ### BUG-088 | P4 | Confirmed | `crates/pico-decision/src/index.rs`
 English suffix stemmer (`stem`) handles only basic plurals/`-ing`/`-ed`; adding light synonym normalization (`mute<->silence`, `close<->quit<->exit`, `loud<->volume`) improves recall cleanly.
@@ -538,15 +538,15 @@ English suffix stemmer (`stem`) handles only basic plurals/`-ing`/`-ed`; adding 
 
 ### BUG-089 | P4 | Confirmed | `crates/pico-orchestrator/tests/benchmark_test.rs`
 Benchmarks run unparameterized loops in debug builds and emit pass/fail without writing structured reproducible JSON report metadata (target triplet, release vs debug).
-- **Status**: `Partial` (`b776531`; debug/release CI budgets calibrated; JSON export deferred)
+- **Status**: `Implemented` (benchmark JSON includes target/profile metadata and measured results; CI pending)
 
 ### BUG-090 | P4 | Confirmed | `apps/pico-cli/src/main.rs`
 `pico-cli doctor` does not currently synthesize/verify sample TTS format conversion, STT daemon health check, or IPC socket/pipe readiness.
-- **Status**: `Deferred`
+- **Status**: `Implemented` (doctor now tests configured TTS synthesis/format validity, STT backend health, and IPC readiness; CI pending)
 
 ### BUG-091 | P4 | Confirmed | `crates/pico-tools/src/registry.rs`
 No registry schema self-validator ensuring every registered tool emits valid JSON Schema object with `properties` and `required` array.
-- **Status**: `Partial` (`registry.rs` `type == "object"` check + `catalog_verification_test`)
+- **Status**: `Implemented` (registry validates object type, properties, required arrays, and property schemas; regression tests; CI pending)
 
 ### BUG-092 | P4 | Confirmed | `.github/workflows/ci.yml`
 No dedicated workflow step checking that generated binaries stay under binary/memory smoke thresholds or checking `site/index.html` and `docs/index.html` parity.

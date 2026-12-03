@@ -53,3 +53,8 @@
 | `NEW-004` | `crates/pico-decision/src/argument.rs:59-61,275-277` | Confirmed and reproduced | **Fixed and regression-tested** | `resolve_arguments` unconditionally inserted `"expression"` even when `extract_math_expression` yielded non-numeric prose (e.g. `"or"` from `"calculate or check specs"`), bypassing `MissingArguments` slot-filling after candidate selection. Guarded insertion on `expr.chars().any(|c| c.is_ascii_digit())`. |
 | `NEW-005` | `apps/pico-desktop/src/main.rs` (`render` palette lerp) | Confirmed and reproduced | **Fixed and regression-tested** | `Rgb::lerp(..., 0.35)` with `u8` rounding hit a fixed-point when channel delta was `<= 2`, leaving `active_palette != target_palette` forever. Snapped to `target_palette` when a step makes no progress. |
 | `NEW-006` | `apps/pico-desktop/src/main.rs` (`about_to_wait`) | Confirmed and reproduced | **Fixed and verified in release** | `about_to_wait` called `self.request_redraw()` unconditionally on every loop iteration when media was playing or clocks were running, causing a 75% core CPU busy-loop. Gated redraws on `last_tick_redraw` (1s) and `last_anim_redraw` (20ms). |
+
+
+## Deferred audit-item reconciliation (2026-12-03)
+
+The previously deferred or partially remediated items in `PICO_BUG_REGISTER.md` have now been addressed in source on branch `fixes`: `BUG-055`, `BUG-062`, `BUG-073`, `BUG-076`, `BUG-077`, `BUG-080`–`BUG-084`, `BUG-087`, and `BUG-089`–`BUG-091`. `BUG-085` remains an explicit performance acceptance based on the measured `0.120 ms` resampler benchmark. Regression tests have been added where coverage was missing. The branch's current GitHub Actions run is the final verification gate; these changes are not yet merged or released.
