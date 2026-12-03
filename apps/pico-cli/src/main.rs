@@ -309,17 +309,17 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
                 .synthesize_audio("Pico diagnostic audio check")
                 .await
             {
-                    Ok(audio) => (
-                        !audio.samples.is_empty()
-                            && audio.sample_rate >= 8_000
-                            && audio.sample_rate <= 192_000
-                            && audio.channels > 0
-                            && audio.channels <= 8
-                            && audio.samples.iter().all(|sample| sample.is_finite()),
-                        None,
-                    ),
-                    Err(error) => (false, Some(error.to_string())),
-                };
+                Ok(audio) => (
+                    !audio.samples.is_empty()
+                        && audio.sample_rate >= 8_000
+                        && audio.sample_rate <= 192_000
+                        && audio.channels > 0
+                        && audio.channels <= 8
+                        && audio.samples.iter().all(|sample| sample.is_finite()),
+                    None,
+                ),
+                Err(error) => (false, Some(error.to_string())),
+            };
 
             let recognizer = PlatformSpeechRecognizer::from_config(&config.voice);
             let (stt_runtime_ready, stt_runtime_error) = if stt_config_valid {
