@@ -60,14 +60,15 @@ fn session_generation_guard(
     session_id: SessionId,
     generations: &SessionGenerationMap,
 ) -> SessionSpeechGenerationGuard {
-    let generation = {
+    let (generation, captured) = {
         let mut map = generations.lock().unwrap_or_else(|e| e.into_inner());
-        Arc::clone(
+        let generation = Arc::clone(
             map.entry(session_id)
                 .or_insert_with(|| Arc::new(AtomicU64::new(0))),
-        )
+        );
+        let captured = generation.load(Ordering::Acquire);
+        (generation, captured)
     };
-    let captured = generation.load(Ordering::Acquire);
     SessionSpeechGenerationGuard {
         session_id,
         generation,
@@ -86,16 +87,13 @@ fn cancel_speech_state(
 ) {
     match session_id {
         Some(session_id) => {
-            let generation = {
-                let mut map = generations.lock().unwrap_or_else(|e| e.into_inner());
-                Arc::clone(
-                    map.entry(session_id)
-                        .or_insert_with(|| Arc::new(AtomicU64::new(0))),
-                )
-            };
-            generation.fetch_add(1, Ordering::AcqRel);
             {
                 let mut map = generations.lock().unwrap_or_else(|e| e.into_inner());
+                let generation = Arc::clone(
+                    map.entry(session_id)
+                        .or_insert_with(|| Arc::new(AtomicU64::new(0))),
+                );
+                generation.fetch_add(1, Ordering::AcqRel);
                 if Arc::strong_count(&generation) == 2
                     && map
                         .get(&session_id)
