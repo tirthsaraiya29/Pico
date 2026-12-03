@@ -101,6 +101,9 @@ jobs:
           ! grep -Eq '^  workflow_dispatch:' .github/workflows/release.yml
           grep -Fq 'paths: [".version"]' .github/workflows/release.yml
           grep -Fq 'bundle_version' .github/workflows/release.yml
+          [[ "$(grep -Fc '          name: Pico' .github/workflows/release.yml)" -eq 2 ]] || { echo '::error::Upload and download artifact names must both be exactly Pico'; exit 1; }
+          ! grep -Fq 'name: Pico-${{ needs.version-gate.outputs.bundle_version }}.zip' .github/workflows/release.yml
+          grep -Fq 'cancel-in-progress: false' .github/workflows/validate.yml
           grep -Fq 'Pico-linux-universal-$mode.tar.gz' .github/workflows/release.yml
           grep -Fq 'Pico-windows-universal-$mode.tar.gz' .github/workflows/release.yml
           grep -Fq 'for mode in debug release' .github/workflows/release.yml

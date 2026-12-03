@@ -214,7 +214,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v6
         with:
-          name: Pico-${{ needs.version-gate.outputs.bundle_version }}.zip
+          name: Pico
           path: release
       - name: Publish the exact validated ZIP
         uses: softprops/action-gh-release@v2
