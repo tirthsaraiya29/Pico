@@ -111,6 +111,12 @@ jobs:
           grep -Fq 'version: "0.0.0"' .github/workflows/ci.yml
           grep -Fq 'bundle_version: "ci"' .github/workflows/ci.yml
           grep -Fq 'workflow_call:' .github/workflows/build-artifacts.yml
+          grep -Fq 'dpkg --add-architecture $CROSS_DEB_ARCH' Cross.toml
+          grep -Fq 'libasound2-dev:$CROSS_DEB_ARCH' Cross.toml
+          grep -Fq 'libwayland-dev:$CROSS_DEB_ARCH' Cross.toml
+          grep -Fq 'libxkbcommon-dev:$CROSS_DEB_ARCH' Cross.toml
+          grep -Fq '- "Cross.toml"' .github/workflows/ci.yml
+          grep -Fq '- "Cross.toml"' .github/workflows/codeql.yml
           grep -Fq 'inputs.version' .github/workflows/build-artifacts.yml
           grep -Fq 'inputs.bundle_version' .github/workflows/build-artifacts.yml
           grep -Fq 'Pico-linux-universal-$mode.tar.gz' .github/workflows/build-artifacts.yml
@@ -123,7 +129,6 @@ jobs:
           grep -Fq 'for mode in debug release' .github/workflows/build-artifacts.yml
           grep -Fq 'cargo xwin build' .github/workflows/build-artifacts.yml
           grep -Fq 'cross build' .github/workflows/build-artifacts.yml
-          grep -Fq 'read_bounded_ipc_line' crates/pico-core/src/ipc.rs
           grep -Fq 'read_bounded_ipc_line' crates/pico-core/src/ipc.rs
           grep -Fq 'proc_sys_argument_token' crates/pico-tools/src/catalog/adapter.rs
           grep -Fq 'proc_sys_pid_tokens_accept_integer_schema_values_and_reject_invalid_values' crates/pico-tools/src/catalog/adapter.rs
