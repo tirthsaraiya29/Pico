@@ -1,20 +1,19 @@
 # Linux cross-build system dependencies for cross-rs target containers.
 #
-# i686 needs explicit multiarch development packages. Installing the host
-# architecture variants silently leaves the linker with x86_64-only ALSA,
-# Wayland and XKB libraries, which cannot satisfy an i686 link.
+# CROSS_DEB_ARCH is supplied by cross-rs (i386 for i686 and arm64 for
+# aarch64). Install target-architecture development libraries rather than
+# accidentally linking host x86_64 ALSA/Wayland/XKB libraries.
 
 [target.i686-unknown-linux-gnu]
 pre-build = [
-  "dpkg --add-architecture i386",
+  "dpkg --add-architecture $CROSS_DEB_ARCH",
   "apt-get update",
-  "apt-get install --assume-yes --no-install-recommends pkg-config cmake build-essential libasound2-dev:i386 libwayland-dev:i386 libxkbcommon-dev:i386",
+  "apt-get install --assume-yes --no-install-recommends pkg-config cmake build-essential libasound2-dev:$CROSS_DEB_ARCH libwayland-dev:$CROSS_DEB_ARCH libxkbcommon-dev:$CROSS_DEB_ARCH",
 ]
 
-# The aarch64 cross image uses its target sysroot; keep its dependencies
-# installed inside that image rather than relying on runner-host packages.
 [target.aarch64-unknown-linux-gnu]
 pre-build = [
+  "dpkg --add-architecture $CROSS_DEB_ARCH",
   "apt-get update",
-  "apt-get install --assume-yes --no-install-recommends pkg-config libasound2-dev libwayland-dev libxkbcommon-dev cmake build-essential",
+  "apt-get install --assume-yes --no-install-recommends pkg-config cmake build-essential libasound2-dev:$CROSS_DEB_ARCH libwayland-dev:$CROSS_DEB_ARCH libxkbcommon-dev:$CROSS_DEB_ARCH",
 ]
