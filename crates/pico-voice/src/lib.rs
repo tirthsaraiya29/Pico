@@ -52,6 +52,7 @@ mod tests {
             tts_engine: "native_sapi".into(),
             voice_name: Some("TestVoice".into()),
             speech_rate: 1.25,
+            wake_word: pico_core::config::WakeWordConfig { enabled: false, ..Default::default() },
             ..VoiceConfig::default()
         };
 
