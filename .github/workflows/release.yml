@@ -200,7 +200,7 @@ jobs:
       - name: Upload the one final ZIP artifact
         uses: actions/upload-artifact@v6
         with:
-          name: Pico-${{ needs.version-gate.outputs.bundle_version }}.zip
+          name: Pico
           path: ${{ env.BUNDLE_NAME }}
           if-no-files-found: error
           retention-days: 3
