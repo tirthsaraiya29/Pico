@@ -1,3 +1,4 @@
+use cpal::traits::StreamTrait;
 use cpal::Host;
 use pico_core::error::{PicoError, Result};
 use std::collections::HashMap;
