@@ -94,19 +94,36 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          uploads="$(grep -Ec 'uses:[[:space:]]*actions/upload-artifact@' .github/workflows/release.yml)"
-          [[ "$uploads" -eq 1 ]] || { echo "::error::release.yml must upload exactly one final artifact"; exit 1; }
+          uploads="$(grep -Ec 'uses:[[:space:]]*actions/upload-artifact@' .github/workflows/build-artifacts.yml)"
+          [[ "$uploads" -eq 1 ]] || { echo "::error::build-artifacts.yml must upload exactly one final artifact"; exit 1; }
+          ! grep -q 'actions/upload-artifact@' .github/workflows/release.yml
           ! grep -q 'actions/upload-artifact@' .github/workflows/validate.yml
           ! grep -Fq 'Pico-test.zip' .github/workflows/release.yml
           ! grep -Eq '^  workflow_dispatch:' .github/workflows/release.yml
           grep -Fq 'paths: [".version"]' .github/workflows/release.yml
           grep -Fq 'bundle_version' .github/workflows/release.yml
-          [[ "$(grep -Fxc '          name: Pico' .github/workflows/release.yml)" -eq 2 ]] || { echo '::error::Upload and download artifact names must both be exactly Pico'; exit 1; }
+          [[ "$(grep -Fxc '          name: Pico' .github/workflows/build-artifacts.yml)" -eq 1 ]] || { echo '::error::Build workflow artifact name must be exactly Pico'; exit 1; }
+          [[ "$(grep -Fxc '          name: Pico' .github/workflows/release.yml)" -eq 1 ]] || { echo '::error::Release download artifact name must be exactly Pico'; exit 1; }
           ! grep -Fq 'name: Pico-${{ needs.version-gate.outputs.bundle_version }}.zip' .github/workflows/release.yml
           grep -Fq 'cancel-in-progress: false' .github/workflows/validate.yml
-          grep -Fq 'Pico-windows-universal-$mode.tar.gz' .github/workflows/release.yml
-          grep -Fq 'for mode in debug release' .github/workflows/release.yml
-          grep -Fq 'dist/pico-linux-$target-$mode-$bin' .github/workflows/release.yml
+          grep -Fq 'uses: ./.github/workflows/build-artifacts.yml' .github/workflows/ci.yml
+          grep -Fq 'uses: ./.github/workflows/build-artifacts.yml' .github/workflows/release.yml
+          grep -Fq 'version: "0.0.0"' .github/workflows/ci.yml
+          grep -Fq 'bundle_version: "ci"' .github/workflows/ci.yml
+          grep -Fq 'workflow_call:' .github/workflows/build-artifacts.yml
+          grep -Fq 'inputs.version' .github/workflows/build-artifacts.yml
+          grep -Fq 'inputs.bundle_version' .github/workflows/build-artifacts.yml
+          grep -Fq 'Pico-linux-universal-$mode.tar.gz' .github/workflows/build-artifacts.yml
+          grep -Fq 'Pico-windows-universal-$mode.tar.gz' .github/workflows/build-artifacts.yml
+          grep -Fq 'dist/pico-linux-$target-$mode-$bin' .github/workflows/build-artifacts.yml
+          grep -Fq 'dist/pico-windows-$target-$mode-$bin' .github/workflows/build-artifacts.yml
+          grep -Fq '[[ "$linux_count" -eq 30 ]]' .github/workflows/build-artifacts.yml
+          grep -Fq '[[ "$windows_count" -eq 18 ]]' .github/workflows/build-artifacts.yml
+          grep -Fq '[[ "$universal_count" -eq 4 ]]' .github/workflows/build-artifacts.yml
+          grep -Fq 'for mode in debug release' .github/workflows/build-artifacts.yml
+          grep -Fq 'cargo xwin build' .github/workflows/build-artifacts.yml
+          grep -Fq 'cross build' .github/workflows/build-artifacts.yml
+          grep -Fq 'read_bounded_ipc_line' crates/pico-core/src/ipc.rs
           grep -Fq 'read_bounded_ipc_line' crates/pico-core/src/ipc.rs
           grep -Fq 'proc_sys_argument_token' crates/pico-tools/src/catalog/adapter.rs
           grep -Fq 'proc_sys_pid_tokens_accept_integer_schema_values_and_reject_invalid_values' crates/pico-tools/src/catalog/adapter.rs

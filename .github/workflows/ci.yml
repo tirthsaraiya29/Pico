@@ -55,3 +55,13 @@ jobs:
     uses: ./.github/workflows/validate.yml
     permissions:
       contents: read
+
+  build:
+    name: Build all architectures, formats and universal archives
+    needs: validate
+    uses: ./.github/workflows/build-artifacts.yml
+    with:
+      version: "0.0.0"
+      bundle_version: "ci"
+    permissions:
+      contents: read

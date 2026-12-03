@@ -1,0 +1,163 @@
+name: Pico Multi-Architecture Build
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: Package version without the leading v
+        required: true
+        type: string
+      bundle_version:
+        description: Version label used in the distribution ZIP filename
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-bundle:
+    name: Build all architectures, formats and universal archives
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install Linux native and packaging dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake pkg-config libasound2-dev libwayland-dev libxkbcommon-dev ruby ruby-dev rpm dpkg-dev zip
+          sudo gem install --no-document fpm
+
+      - name: Install Rust stable and all target support
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-gnu,i686-unknown-linux-gnu,aarch64-unknown-linux-gnu,x86_64-pc-windows-msvc,i686-pc-windows-msvc,aarch64-pc-windows-msvc
+
+      - name: Install cross and cargo-xwin
+        run: |
+          cargo install cross --locked
+          cargo install cargo-xwin --locked
+
+      - name: Build and package all Linux architectures
+        shell: bash
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist/linux
+          build_linux() {
+            local target="$1" deb_arch="$2" rpm_arch="$3" mode="$4"
+            local stage="dist/linux/stage-$target-$mode"
+            mkdir -p "$stage"
+            for bin in pico-cli pico-desktop; do
+              local source="target/$target/$mode/$bin"
+              test -x "$source" || { echo "::error::Missing Linux output $source"; return 1; }
+              install -m 0755 "$source" "$stage/$bin"
+              install -m 0755 "$source" "dist/pico-linux-$target-$mode-$bin"
+            done
+            tar -czf "dist/pico-linux-$target-$mode.tar.gz" -C "$stage" .
+            local package_root="$RUNNER_TEMP/pico-package-$target-$mode"
+            mkdir -p "$package_root/usr/bin"
+            install -m 0755 "$stage/pico-cli" "$package_root/usr/bin/pico-cli"
+            install -m 0755 "$stage/pico-desktop" "$package_root/usr/bin/pico-desktop"
+            fpm -s dir -t deb -n pico -v "$VERSION" -a "$deb_arch" --description "Pico local assistant" --license "GPL-3.0-only" -C "$package_root" usr
+            mv pico_*.deb "dist/pico-linux-$target-$mode.deb"
+            fpm -s dir -t rpm -n pico -v "$VERSION" -a "$rpm_arch" --description "Pico local assistant" --license "GPL-3.0-only" -C "$package_root" usr
+            mv pico-*.rpm "dist/pico-linux-$target-$mode.rpm"
+          }
+          for target in x86_64-unknown-linux-gnu i686-unknown-linux-gnu aarch64-unknown-linux-gnu; do
+            if [[ "$target" == "x86_64-unknown-linux-gnu" ]]; then
+              cargo build --locked --workspace --target "$target"
+              cargo build --locked --workspace --release --target "$target"
+            else
+              cross build --locked --workspace --target "$target"
+              cross build --locked --workspace --release --target "$target"
+            fi
+            case "$target" in
+              x86_64-unknown-linux-gnu) deb=amd64; rpm=x86_64 ;;
+              i686-unknown-linux-gnu) deb=i386; rpm=i686 ;;
+              aarch64-unknown-linux-gnu) deb=arm64; rpm=aarch64 ;;
+            esac
+            build_linux "$target" "$deb" "$rpm" debug
+            build_linux "$target" "$deb" "$rpm" release
+          done
+
+      - name: Build all Windows architectures
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist/windows
+          for target in x86_64-pc-windows-msvc i686-pc-windows-msvc aarch64-pc-windows-msvc; do
+            cargo xwin build --locked --workspace --target "$target"
+            cargo xwin build --locked --workspace --release --target "$target"
+            for mode in debug release; do
+              stage="dist/windows/stage-$target-$mode"
+              mkdir -p "$stage"
+              for bin in pico-cli.exe pico-desktop.exe; do
+                source="target/$target/$mode/$bin"
+                test -f "$source" || { echo "::error::Missing Windows output $source"; exit 1; }
+                install -m 0644 "$source" "$stage/$bin"
+                cp "$source" "dist/pico-windows-$target-$mode-$bin"
+              done
+              tar -czf "dist/pico-windows-$target-$mode.tar.gz" -C "$stage" .
+            done
+          done
+
+      - name: Assemble universal archives and the single distribution ZIP
+        shell: bash
+        env:
+          VERSION: ${{ inputs.version }}
+          BUNDLE_VERSION: ${{ inputs.bundle_version }}
+        run: |
+          set -euo pipefail
+          bundle="Pico-$BUNDLE_VERSION.zip"
+          mkdir -p dist/universal/linux/debug dist/universal/linux/release dist/universal/windows/debug dist/universal/windows/release
+          for mode in debug release; do
+            for archive in dist/pico-linux-*-"$mode".tar.gz; do
+              target="${archive##*pico-linux-}"; target="${target%-"$mode".tar.gz}"
+              mkdir -p "dist/universal/linux/$mode/$target"
+              tar -xzf "$archive" -C "dist/universal/linux/$mode/$target"
+            done
+            for archive in dist/pico-windows-*-"$mode".tar.gz; do
+              target="${archive##*pico-windows-}"; target="${target%-"$mode".tar.gz}"
+              mkdir -p "dist/universal/windows/$mode/$target"
+              tar -xzf "$archive" -C "dist/universal/windows/$mode/$target"
+            done
+            tar -czf "dist/Pico-linux-universal-$mode.tar.gz" -C "dist/universal/linux/$mode" .
+            tar -czf "dist/Pico-windows-universal-$mode.tar.gz" -C "dist/universal/windows/$mode" .
+          done
+          # Keep the delivered ZIP focused on distributable files, not staging trees.
+          rm -rf dist/linux dist/windows dist/universal
+          linux_count="$(find dist -maxdepth 1 -type f -name 'pico-linux-*' | wc -l)"
+          windows_count="$(find dist -maxdepth 1 -type f \( -name 'pico-windows-*.tar.gz' -o -name 'pico-windows-*.exe' \) | wc -l)"
+          universal_count="$(find dist -maxdepth 1 -type f -name 'Pico-*-universal-*.tar.gz' | wc -l)"
+          [[ "$linux_count" -eq 30 ]] || { echo "::error::Expected 30 Linux binary/package outputs, found $linux_count"; exit 1; }
+          [[ "$windows_count" -eq 18 ]] || { echo "::error::Expected 18 Windows architecture outputs, found $windows_count"; exit 1; }
+          [[ "$universal_count" -eq 4 ]] || { echo "::error::Expected four OS/configuration universal archives, found $universal_count"; exit 1; }
+          (cd dist && sha256sum pico-linux-* pico-windows-* Pico-*-universal-*.tar.gz > SHA256SUMS)
+          cat > dist/BUILD-MANIFEST.txt <<EOF
+          Version: $BUNDLE_VERSION
+          Linux targets: x86_64, i686, aarch64
+          Windows targets: x86_64, i686, aarch64
+          Configurations: debug and release
+          Linux outputs: ELF executables, DEB, RPM, per-target TAR.GZ, universal TAR.GZ
+          Windows outputs: EXE executables, per-target TAR.GZ, universal TAR.GZ
+          Universal archives: Linux debug/release and Windows debug/release, separate
+          EOF
+          (cd dist && zip -qr "../$bundle" .)
+          test -s "$bundle"
+          echo "BUNDLE_NAME=$bundle" >> "$GITHUB_ENV"
+
+      - name: Upload the one final ZIP artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: Pico
+          path: ${{ env.BUNDLE_NAME }}
+          if-no-files-found: error
+          retention-days: 3
+

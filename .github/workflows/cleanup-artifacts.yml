@@ -1,6 +1,9 @@
 name: Nightly Artifact Cleanup
 
 on:
+  push:
+    branches: [ "main", "fixes" ]
+    paths: [ ".github/workflows/cleanup-artifacts.yml" ]
   schedule:
     # GitHub Actions schedules use UTC; 18:30 UTC is 00:00 Asia/Kolkata.
     - cron: "30 18 * * *"
