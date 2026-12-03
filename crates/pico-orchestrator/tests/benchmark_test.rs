@@ -47,6 +47,8 @@ fn get_current_process_memory_mb() -> f64 {
 
 fn create_bench_runtime() -> Arc<PicoRuntime> {
     let mut config = PicoConfig::default();
+    // Keep orchestration benchmarks/tests independent of model provisioning.
+    config.voice.wake_word.enabled = false;
     config.security.allowed_directories = vec![std::path::PathBuf::from(".")];
     config.security.audit_log_path = std::path::PathBuf::new();
     config.memory.database_path = std::env::temp_dir().join(format!(
