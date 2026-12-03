@@ -81,13 +81,13 @@ impl ObjectiveVerifier {
             .get("expression")
             .and_then(|e| e.as_str())
             .unwrap_or("");
-        if expr.is_empty() {
+        if expr.trim().is_empty() {
             return ObjectiveVerification {
                 tool_name: "calculator".into(),
-                verified: true,
-                confidence: 0.9,
-                evidence: "No expression argument to verify".into(),
-                details: serde_json::json!({}),
+                verified: false,
+                confidence: 1.0,
+                evidence: "Cannot verify calculator execution because the required expression is missing or empty".into(),
+                details: serde_json::json!({ "expression_missing": true }),
             };
         }
 
@@ -159,13 +159,13 @@ impl ObjectiveVerifier {
             .and_then(|p| p.as_str())
             .unwrap_or("");
 
-        if path_str.is_empty() {
+        if path_str.trim().is_empty() {
             return ObjectiveVerification {
                 tool_name: "write_file".into(),
-                verified: true,
-                confidence: 0.85,
-                evidence: "Path parameter omitted; verified command execution".into(),
-                details: serde_json::json!({}),
+                verified: false,
+                confidence: 1.0,
+                evidence: "Cannot verify file creation because the required destination path is missing or empty".into(),
+                details: serde_json::json!({ "path_missing": true }),
             };
         }
 
@@ -508,6 +508,44 @@ mod tests {
         let ver = ObjectiveVerifier::verify_execution("calculator", &args, &result).await;
         assert!(ver.verified);
         assert_eq!(ver.confidence, 1.0);
+    }
+
+    #[tokio::test]
+    async fn test_calculator_missing_expression_fails_closed() {
+        let result = ToolResult {
+            call_id: "missing-expression".into(),
+            name: "calculator".into(),
+            content: serde_json::json!({ "result": 42.0 }),
+            error: None,
+            success: true,
+            execution_duration_ms: 1,
+        };
+        let verification =
+            ObjectiveVerifier::verify_execution("calculator", &serde_json::json!({}), &result)
+                .await;
+        assert!(!verification.verified);
+        assert_eq!(verification.details["expression_missing"], true);
+    }
+
+    #[tokio::test]
+    async fn test_file_write_missing_path_fails_closed() {
+        let result = ToolResult {
+            call_id: "missing-path".into(),
+            name: "write_file".into(),
+            content: serde_json::json!({ "status": "Wrote file" }),
+            error: None,
+            success: true,
+            execution_duration_ms: 1,
+        };
+        let verification =
+            ObjectiveVerifier::verify_execution(
+                "write_file",
+                &serde_json::json!({ "content": "data" }),
+                &result,
+            )
+            .await;
+        assert!(!verification.verified);
+        assert_eq!(verification.details["path_missing"], true);
     }
 
     #[tokio::test]
