@@ -258,6 +258,7 @@ fn validate_proc_or_sys_token(key: &str, value: &str) -> Result<()> {
                 key
             )));
         }
+    } else if !value
         .chars()
         .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
     {
@@ -299,6 +300,7 @@ async fn execute_linux_command(
                 path = path
                     .replace(&format!("${{{}}}", k), &val_str)
                     .replace(&format!("${}", k), &val_str);
+            }
         }
         let canonical =
             tokio::fs::canonicalize(&path)
