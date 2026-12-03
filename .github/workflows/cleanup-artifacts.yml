@@ -30,11 +30,21 @@ jobs:
           cutoff="$(date -u -d '3 days ago' +%s)"
           artifact_list="$RUNNER_TEMP/pico-artifacts.tsv"
           # Materialize the complete paginated list first so API failures fail the job.
-          gh api --paginate --jq '.artifacts[] | [.id, .created_at, .expired] | @tsv' \
+          gh api --paginate --jq '.artifacts[] | [.id, .created_at] | @tsv' \
             "repos/${GH_REPO}/actions/artifacts?per_page=100" > "$artifact_list"
           deleted=0
           scanned=0
-          while IFS=$'\t' read -r artifact_id created_at expired; do
+          while IFS=
+            [[ -n "$artifact_id" ]] || continue
+            scanned=$((scanned + 1))
+            created_epoch="$(date -u -d "$created_at" +%s)"
+            if [[ "$created_epoch" -lt "$cutoff" ]]; then
+              gh api --silent --method DELETE "repos/${GH_REPO}/actions/artifacts/${artifact_id}"
+              deleted=$((deleted + 1))
+            fi
+          done < "$artifact_list"
+          echo "Scanned ${scanned} artifact(s); deleted ${deleted} artifact(s) older than 72 hours."
+\t' read -r artifact_id created_at; do
             [[ -n "$artifact_id" ]] || continue
             scanned=$((scanned + 1))
             [[ "$expired" == "true" ]] && continue
