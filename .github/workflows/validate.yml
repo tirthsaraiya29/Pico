@@ -147,7 +147,7 @@ jobs:
           grep -Fq 'Some(hwnd_from_raw(self.hwnd_raw))' apps/pico-desktop/src/sys_tray.rs
           grep -Fq 'PostMessageW(' apps/pico-desktop/src/sys_tray.rs
           for target in x86_64-unknown-linux-gnu i686-unknown-linux-gnu aarch64-unknown-linux-gnu x86_64-pc-windows-msvc i686-pc-windows-msvc aarch64-pc-windows-msvc; do
-            grep -Fq "$target" .github/workflows/release.yml
+            grep -Fq "$target" .github/workflows/build-artifacts.yml
           done
       - name: Check Formatting
         run: cargo fmt --all -- --check
