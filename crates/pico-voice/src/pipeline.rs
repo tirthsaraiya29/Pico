@@ -372,7 +372,7 @@ impl VoicePipeline {
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
                     .as_ref()
-                    .map(|(active_session, _)| *active_session);
+                    .and_then(|(active_session, _)| *active_session);
                 let playback_belongs_to_listener = session_id.is_none() || playback_session == session_id;
                 let in_echo_tail =
                     !playing && Self::now_epoch_ms() < echo_guard_until_ms.load(Ordering::Relaxed);
