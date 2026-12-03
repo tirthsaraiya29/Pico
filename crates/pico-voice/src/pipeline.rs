@@ -876,6 +876,7 @@ mod tests {
             stt_engine: "mock".into(),
             tts_engine: "mock".into(),
             speech_rate: 1.0,
+            wake_word: pico_core::config::WakeWordConfig { enabled: false, ..Default::default() },
             ..VoiceConfig::default()
         };
         let pipeline = VoicePipeline::new_headless(cfg, tx).unwrap();
@@ -900,6 +901,7 @@ mod tests {
             stt_engine: "mock".into(),
             tts_engine: "mock".into(),
             speech_rate: 1.0,
+            wake_word: pico_core::config::WakeWordConfig { enabled: false, ..Default::default() },
             ..VoiceConfig::default()
         };
         let pipeline = Arc::new(VoicePipeline::new_headless(cfg, tx).unwrap());
