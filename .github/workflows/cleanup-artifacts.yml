@@ -2,7 +2,8 @@ name: Nightly Artifact Cleanup
 
 on:
   schedule:
-    - cron: "0 0 * * *"
+    # GitHub Actions schedules use UTC; 18:30 UTC is 00:00 Asia/Kolkata.
+    - cron: "30 18 * * *"
   workflow_dispatch:
 
 permissions:
@@ -27,14 +28,20 @@ jobs:
         run: |
           set -euo pipefail
           cutoff="$(date -u -d '3 days ago' +%s)"
+          artifact_list="$RUNNER_TEMP/pico-artifacts.tsv"
+          # Materialize the complete paginated list first so API failures fail the job.
+          gh api --paginate --jq '.artifacts[] | [.id, .created_at, .expired] | @tsv' \
+            "repos/${GH_REPO}/actions/artifacts?per_page=100" > "$artifact_list"
           deleted=0
+          scanned=0
           while IFS=$'\t' read -r artifact_id created_at expired; do
             [[ -n "$artifact_id" ]] || continue
+            scanned=$((scanned + 1))
             [[ "$expired" == "true" ]] && continue
             created_epoch="$(date -u -d "$created_at" +%s)"
             if [[ "$created_epoch" -lt "$cutoff" ]]; then
-              gh api --method DELETE "repos/${GH_REPO}/actions/artifacts/${artifact_id}"
+              gh api --silent --method DELETE "repos/${GH_REPO}/actions/artifacts/${artifact_id}"
               deleted=$((deleted + 1))
             fi
-          done < <(gh api --paginate --jq '.artifacts[] | [.id, .created_at, .expired] | @tsv' "repos/${GH_REPO}/actions/artifacts?per_page=100")
-          echo "Deleted ${deleted} artifact(s) older than 72 hours."
+          done < "$artifact_list"
+          echo "Scanned ${scanned} artifact(s); deleted ${deleted} artifact(s) older than 72 hours."
