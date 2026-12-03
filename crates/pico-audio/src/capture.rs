@@ -13,6 +13,7 @@ pub struct AudioCapture {
     is_capturing: Arc<AtomicBool>,
     stream_id: u64,
     worker_stop: Arc<AtomicBool>,
+    resume_flush: Arc<AtomicBool>,
     worker_handle: Option<std::thread::JoinHandle<()>>,
 }
 
@@ -169,6 +170,8 @@ impl AudioCapture {
         let worker_stop = Arc::new(AtomicBool::new(false));
         let worker_stop_rx = worker_stop.clone();
         let active_worker = is_capturing.clone();
+        let resume_flush = Arc::new(AtomicBool::new(false));
+        let resume_flush_rx = resume_flush.clone();
 
         let worker_handle = std::thread::spawn(move || {
             let mut converter = AudioConverter::new(sample_rate, channels);
@@ -178,6 +181,11 @@ impl AudioCapture {
             while !worker_stop_rx.load(Ordering::Acquire) {
                 if !active_worker.load(Ordering::Acquire) {
                     std::thread::sleep(std::time::Duration::from_millis(20));
+                    continue;
+                }
+                if resume_flush_rx.swap(false, Ordering::AcqRel) {
+                    while consumer.pop_slice(&mut raw_buf) > 0 {}
+                    converter = AudioConverter::new(sample_rate, channels);
                     continue;
                 }
                 let popped = consumer.pop_slice(&mut raw_buf);
@@ -196,12 +204,22 @@ impl AudioCapture {
             is_capturing,
             stream_id,
             worker_stop,
+            resume_flush,
             worker_handle: Some(worker_handle),
         })
     }
 
-    pub fn set_paused(&self, paused: bool) {
-        self.is_capturing.store(!paused, Ordering::Release);
+    pub fn set_paused(&self, paused: bool) -> Result<()> {
+        let should_capture = !paused;
+        if self.is_capturing.load(Ordering::Acquire) == should_capture {
+            return Ok(());
+        }
+        if !paused {
+            self.resume_flush.store(true, Ordering::Release);
+        }
+        crate::host_com::set_stream_paused(self.stream_id, paused)?;
+        self.is_capturing.store(should_capture, Ordering::Release);
+        Ok(())
     }
 
     pub fn is_capturing(&self) -> bool {
@@ -209,7 +227,11 @@ impl AudioCapture {
     }
 
     pub fn stop(&self) {
-        self.is_capturing.store(false, Ordering::Release);
+        if self.is_capturing.swap(false, Ordering::AcqRel) {
+            if let Err(error) = crate::host_com::set_stream_paused(self.stream_id, true) {
+                error!("Failed to stop hardware audio capture cleanly: {}", error);
+            }
+        }
     }
 }
 

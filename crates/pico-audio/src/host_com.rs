@@ -72,6 +72,40 @@ where
         .map_err(|_| PicoError::Audio("Audio host worker dropped response".into()))?
 }
 
+pub(crate) fn set_stream_paused(stream_id: u64, paused: bool) -> Result<()> {
+    if stream_id == 0 {
+        return Err(PicoError::Audio("Invalid audio stream ID".into()));
+    }
+    let (response_tx, response_rx) = mpsc::sync_channel(1);
+    sender()
+        .send(Box::new(move |state| {
+            let result = match state.streams.get(&stream_id) {
+                Some(stream) => {
+                    let operation = if paused { stream.pause() } else { stream.play() };
+                    operation.map_err(|error| {
+                        PicoError::Audio(format!(
+                            "Failed to {} audio stream {}: {}",
+                            if paused { "pause" } else { "resume" },
+                            stream_id,
+                            error
+                        ))
+                    })
+                }
+                None => Err(PicoError::Audio(format!(
+                    "Audio stream {} does not exist",
+                    stream_id
+                ))),
+            };
+            let _ = response_tx.send(result);
+        }))
+        .map_err(|_| PicoError::Audio("Audio host thread is unavailable".into()))?;
+    response_rx
+        .recv_timeout(Duration::from_secs(5))
+        .map_err(|error| PicoError::Audio(format!(
+            "Timed out waiting for audio stream state change: {}",
+            error
+        )))?
+}
 pub(crate) fn drop_stream(stream_id: u64) {
     if stream_id == 0 {
         return;
@@ -80,5 +114,16 @@ pub(crate) fn drop_stream(stream_id: u64) {
         let _ = tx.send(Box::new(move |state: &mut HostState| {
             state.streams.remove(&stream_id);
         }));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pausing_unknown_stream_returns_a_bounded_error() {
+        let error = set_stream_paused(u64::MAX, true).unwrap_err();
+        assert!(matches!(error, PicoError::Audio(_)));
     }
 }
