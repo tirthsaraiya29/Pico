@@ -119,8 +119,8 @@ jobs:
           grep -Fq 'LocalFree(Some(HLOCAL(sd.0)))' crates/pico-orchestrator/src/ipc_server.rs
           grep -Fq 'cron: "30 18 * * *"' .github/workflows/cleanup-artifacts.yml
           grep -Fq 'gh api --paginate' .github/workflows/cleanup-artifacts.yml
-          grep -Fq 'date -u -d '\''3 days ago'\'' +%s' .github/workflows/cleanup-artifacts.yml
-          ! grep -Fq 'expired == "true"' .github/workflows/cleanup-artifacts.yml
+          grep -Fq 'older than 72 hours' .github/workflows/cleanup-artifacts.yml
+          ! grep -Fq 'expired' .github/workflows/cleanup-artifacts.yml
           ! grep -Fq 'LocalFree(HLOCAL(' crates/pico-orchestrator/src/ipc_server.rs
           grep -Fq 'Some(hwnd_from_raw(self.hwnd_raw))' apps/pico-desktop/src/sys_tray.rs
           grep -Fq 'PostMessageW(' apps/pico-desktop/src/sys_tray.rs
