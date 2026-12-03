@@ -524,7 +524,10 @@ mod tests {
             ObjectiveVerifier::verify_execution("calculator", &serde_json::json!({}), &result)
                 .await;
         assert!(!verification.verified);
-        assert_eq!(verification.details["expression_missing"], serde_json::Value::Bool(true));
+        assert_eq!(
+            verification.details["expression_missing"],
+            serde_json::Value::Bool(true)
+        );
     }
 
     #[tokio::test]
@@ -537,15 +540,17 @@ mod tests {
             success: true,
             execution_duration_ms: 1,
         };
-        let verification =
-            ObjectiveVerifier::verify_execution(
-                "write_file",
-                &serde_json::json!({ "content": "data" }),
-                &result,
-            )
-            .await;
+        let verification = ObjectiveVerifier::verify_execution(
+            "write_file",
+            &serde_json::json!({ "content": "data" }),
+            &result,
+        )
+        .await;
         assert!(!verification.verified);
-        assert_eq!(verification.details["path_missing"], serde_json::Value::Bool(true));
+        assert_eq!(
+            verification.details["path_missing"],
+            serde_json::Value::Bool(true)
+        );
     }
 
     #[tokio::test]
