@@ -3537,7 +3537,7 @@ fn spawn_background_workers(
                                 .as_ref()
                                 .is_some_and(|s| s.wake_word_enabled && s.wake_word_ready)
                             {
-                                Duration::from_millis(300)
+                                Duration::from_millis(120)
                             } else {
                                 Duration::from_secs(6)
                             };

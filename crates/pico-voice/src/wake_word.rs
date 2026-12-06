@@ -112,7 +112,7 @@ impl WakeWordSpotter {
             Some(model_files["tokens.txt"].to_string_lossy().into_owned());
         kws_cfg.model_config.num_threads = 1;
         kws_cfg.model_config.provider = Some("cpu".into());
-        kws_cfg.keywords_score = 1.0;
+        kws_cfg.keywords_score = 1.5;
         kws_cfg.keywords_threshold = config.threshold;
         kws_cfg.keywords_file = Some(keyword_file.to_string_lossy().into_owned());
 

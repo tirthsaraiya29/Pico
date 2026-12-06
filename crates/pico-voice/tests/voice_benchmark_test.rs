@@ -149,7 +149,7 @@ async fn benchmark_stt_and_wakeword_when_models_present() {
         let mut spotter = WakeWordSpotter::load(&WakeWordConfig {
             enabled: true,
             phrase: "Pico".into(),
-            model_path: kws_dir,
+            model_path: kws_dir.clone(),
             threshold: 0.25,
             ..WakeWordConfig::default()
         })
@@ -189,6 +189,34 @@ async fn benchmark_stt_and_wakeword_when_models_present() {
         assert_eq!(
             false_accepts, 0,
             "WakeWordSpotter false-triggered on non-wake speech"
+        );
+
+        // Positive wake-word test on real human speech from 0.wav ("yellow lamps")
+        let mut pos_sp = WakeWordSpotter::load(&WakeWordConfig {
+            enabled: true,
+            phrase: "yellow lamps".into(),
+            model_path: kws_dir.clone(),
+            threshold: 0.25,
+            ..WakeWordConfig::default()
+        })
+        .unwrap();
+        let mut pos_i16 = speech_i16.clone();
+        pos_i16.extend(std::iter::repeat_n(0i16, 16_000));
+        let mut hits = 0usize;
+        for chunk in pos_i16.chunks(512) {
+            if pos_sp.process(chunk).is_some() {
+                hits += 1;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(4));
+        }
+        eprintln!(
+            "[KWS:real_speech 'yellow lamps'] hits={} dropped={}",
+            hits,
+            pos_sp.dropped_frames()
+        );
+        assert!(
+            hits >= 1,
+            "WakeWordSpotter failed to detect 'yellow lamps' in real speech"
         );
     }
 }

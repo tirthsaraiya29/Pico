@@ -229,6 +229,14 @@ unsafe fn libc_setsid() -> i32 {
 }
 
 fn stop_daemon() -> std::result::Result<(), String> {
+    #[cfg(unix)]
+    {
+        let _ = Command::new("systemctl")
+            .args(["--user", "stop", "pico-assistant.service"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
     let pid = read_pid();
     if let Some(p) = pid {
         #[cfg(unix)]
@@ -259,6 +267,15 @@ fn stop_daemon() -> std::result::Result<(), String> {
                 .status();
         }
         remove_pid();
+    }
+    #[cfg(unix)]
+    {
+        // Clean up any stray worker or legacy pico-cli holding the mic/IPC socket.
+        let _ = Command::new("pkill")
+            .args(["-TERM", "-f", "pico --_worker|pico-cli"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
     }
     Ok(())
 }

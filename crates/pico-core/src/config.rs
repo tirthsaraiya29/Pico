@@ -222,7 +222,7 @@ impl Default for WakeWordConfig {
             enabled: true,
             phrase: "Pico".into(),
             model_path: PathBuf::from("data/wakeword/sherpa-kws"),
-            threshold: 0.25,
+            threshold: 0.20,
             averaged_threshold: 0.22,
             activation_window_seconds: 10,
         }
