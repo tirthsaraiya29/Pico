@@ -1,6 +1,6 @@
 # Installing Pico
 
-Pico's source installers bootstrap the supported compiler toolchain and native dependencies, build the locked Rust workspace, provision the pinned CPython 3.12 wake-word runtime in a private per-install environment, and install the application for the current user. They are designed to be safe on machines that already have commands, application directories, service files, or user configuration with similar names.
+Pico's source installers bootstrap the supported compiler toolchain and native dependencies, build the locked Rust workspace, validate the native Sherpa-ONNX wake-word model, and install the application for the current user. They are designed to be safe on machines that already have commands, application directories, service files, or user configuration with similar names.
 
 ## One-command installation
 

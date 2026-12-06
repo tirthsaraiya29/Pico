@@ -13,10 +13,9 @@ cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo test --workspace --all-features
 ```
 
-3. Validate companion scripts:
+3. Validate companion scripts and site sync:
 
 ```bash
-python3 -m py_compile scripts/asr_service.py scripts/whisper_daemon.py scripts/whisper_transcribe.py
 node --check api/submit.js
 cmp -s site/index.html docs/index.html
 ```

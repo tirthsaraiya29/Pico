@@ -14,7 +14,7 @@ The model supports custom English keywords, so changing the wake phrase does not
 
 ## First-run setup
 
-The Windows and Linux installers create a private Python virtual environment under the Pico installation directory and install the pinned Sherpa-ONNX CPU runtime. The installer downloads and validates the pretrained model before enabling the per-user daemon, so first login does not block on model acquisition.
+The Windows and Linux installers run `pico-cli wakeword setup` to download and validate the pretrained Sherpa-ONNX model natively in Rust before enabling the per-user daemon, so first login does not block on model acquisition. No Python runtime is required.
 
 To initialise or verify the runtime manually:
 

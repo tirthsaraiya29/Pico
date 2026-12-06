@@ -111,6 +111,20 @@ mod tests {
     }
 
     #[test]
+    fn test_wav_decoder_handles_streaming_oversized_data_chunk_without_hanging() {
+        let zeros = vec![0i16; 1024];
+        let mut wav = build_wav_16bit_pcm(&zeros, 22_050, 1);
+        // Simulate espeak-ng --stdout streaming header (0x7ffff000 data size)
+        wav[4..8].copy_from_slice(&0x7fff_f024u32.to_le_bytes());
+        wav[40..44].copy_from_slice(&0x7fff_f000u32.to_le_bytes());
+
+        let (samples, rate, ch) = decode_wav_bytes_to_f32(&wav).unwrap();
+        assert_eq!(rate, 22_050);
+        assert_eq!(ch, 1);
+        assert_eq!(samples.len(), 1024);
+    }
+
+    #[test]
     fn test_playback_interrupt_flushes_ring_immediately() {
         let (handle, consumer) = PlaybackHandle::headless(48_000, 1);
         let tone = vec![0.25f32; 8000];

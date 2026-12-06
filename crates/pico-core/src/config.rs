@@ -168,9 +168,6 @@ pub struct VoiceConfig {
     /// Optional explicit path to the Whisper `.bin` / ONNX model
     #[serde(default)]
     pub whisper_model: Option<PathBuf>,
-    /// Optional explicit path to the Python interpreter for local ASR scripts
-    #[serde(default)]
-    pub python_binary: Option<PathBuf>,
     /// Enable push-to-talk mode rather than continuous VAD
     pub push_to_talk: bool,
     /// Keyboard key code for push-to-talk trigger
@@ -309,7 +306,6 @@ impl Default for VoiceConfig {
             piper_model: None,
             whisper_binary: None,
             whisper_model: None,
-            python_binary: None,
             push_to_talk: false,
             ptt_key: "Space".into(),
             wake_word: WakeWordConfig::default(),

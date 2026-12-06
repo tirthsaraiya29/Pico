@@ -50,12 +50,12 @@ jobs:
       - name: Install Linux Dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libasound2-dev
+          sudo apt-get install -y libasound2-dev libwayland-dev libxkbcommon-dev
 
       - name: Initialize CodeQL
         uses: github/codeql-action/init@v4
         with:
-          languages: rust, python
+          languages: rust
           queries: security-extended,security-and-quality
 
       - name: Install Rust Toolchain
@@ -71,4 +71,4 @@ jobs:
       - name: Perform CodeQL Analysis
         uses: github/codeql-action/analyze@v4
         with:
-          category: "/language:rust,python"
+          category: "/language:rust"

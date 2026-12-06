@@ -218,7 +218,11 @@ impl VoicePipeline {
         let shutdown_flag = Arc::clone(&self.shutdown_flag);
         let shutdown_notify = Arc::clone(&self.shutdown_notify);
         let wake_word_enabled = self.wake_word_enabled;
+        let wake_word_config = self.config.wake_word.clone();
         let wake_word_phrase = self.config.wake_word.phrase.clone();
+        let wake_word_model_path = WakeWordSpotter::model_path(&self.config.wake_word)
+            .display()
+            .to_string();
         let wake_word_window_ms = self.config.wake_word.activation_window_seconds * 1000;
         let wake_word_spotter = Arc::clone(&self.wake_word_spotter);
         let wake_word_active_until_ms = Arc::clone(&self.wake_word_active_until_ms);
@@ -228,6 +232,9 @@ impl VoicePipeline {
         tokio::spawn(async move {
             let mut speech_started_at: Option<Instant> = None;
             let mut barge_in_frames: usize = 0;
+            let mut wake_restart_attempts: u32 = 0;
+            let mut wake_next_restart_at: Option<Instant> = None;
+            const MAX_WAKE_RESTARTS: u32 = 3;
 
             loop {
                 if shutdown_flag.load(Ordering::Relaxed) {
@@ -273,6 +280,9 @@ impl VoicePipeline {
                 // Wake spotting consumes the existing 16 kHz stream. It is skipped
                 // during playback/echo-tail windows to avoid self-triggering.
                 if wake_word_enabled && !playing && !in_echo_tail {
+                    let mut dead_err: Option<String> = None;
+                    let mut should_restart = false;
+
                     if let Ok(mut guard) = wake_word_spotter.lock() {
                         if let Some(spotter) = guard.as_mut() {
                             if let Some(hit) = spotter.process(&chunk) {
@@ -296,6 +306,68 @@ impl VoicePipeline {
                                     active_until_ms: active_until,
                                     sequence,
                                 });
+                            } else if !spotter.is_healthy() {
+                                dead_err = Some(
+                                    spotter
+                                        .last_error()
+                                        .unwrap_or("Wake-word worker stopped unexpectedly")
+                                        .to_string(),
+                                );
+                                *guard = None;
+                            }
+                        } else if wake_next_restart_at.is_some_and(|t| Instant::now() >= t) {
+                            should_restart = true;
+                        }
+                    }
+
+                    if let Some(err_msg) = dead_err {
+                        let _ = event_tx.send(PicoEvent::WakeWordStatus {
+                            ready: false,
+                            phrase: wake_word_phrase.clone(),
+                            model_path: wake_word_model_path.clone(),
+                            error: Some(err_msg),
+                        });
+                        if wake_restart_attempts < MAX_WAKE_RESTARTS {
+                            let delay = Duration::from_secs(2u64 << wake_restart_attempts);
+                            wake_next_restart_at = Some(Instant::now() + delay);
+                        } else {
+                            wake_next_restart_at = None;
+                        }
+                    }
+
+                    if should_restart {
+                        wake_next_restart_at = None;
+                        let cfg_clone = wake_word_config.clone();
+                        match tokio::task::spawn_blocking(move || WakeWordSpotter::load(&cfg_clone))
+                            .await
+                        {
+                            Ok(Ok(new_spotter)) => {
+                                if let Ok(mut guard) = wake_word_spotter.lock() {
+                                    *guard = Some(new_spotter);
+                                }
+                                wake_restart_attempts = 0;
+                                let _ = event_tx.send(PicoEvent::WakeWordStatus {
+                                    ready: true,
+                                    phrase: wake_word_phrase.clone(),
+                                    model_path: wake_word_model_path.clone(),
+                                    error: None,
+                                });
+                            }
+                            Ok(Err(e)) => {
+                                wake_restart_attempts += 1;
+                                let _ = event_tx.send(PicoEvent::WakeWordStatus {
+                                    ready: false,
+                                    phrase: wake_word_phrase.clone(),
+                                    model_path: wake_word_model_path.clone(),
+                                    error: Some(e.to_string()),
+                                });
+                                if wake_restart_attempts < MAX_WAKE_RESTARTS {
+                                    let delay = Duration::from_secs(2u64 << wake_restart_attempts);
+                                    wake_next_restart_at = Some(Instant::now() + delay);
+                                }
+                            }
+                            Err(_) => {
+                                wake_restart_attempts = MAX_WAKE_RESTARTS;
                             }
                         }
                     }
