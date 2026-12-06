@@ -35,7 +35,7 @@ enable_barge_in = true                      # Interrupt TTS playback when user s
 enabled = true
 phrase = "Pico"
 model_path = "data/wakeword/sherpa-kws"
-threshold = 0.25
+threshold = 0.20
 averaged_threshold = 0.22 # Legacy compatibility; ignored by neural KWS
 activation_window_seconds = 10
 

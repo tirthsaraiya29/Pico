@@ -175,30 +175,23 @@ pub fn load_wav_mono_16k(wav_path: &Path) -> Result<Vec<f32>> {
     let src_rate = spec.sample_rate.max(1);
 
     let raw_f32: Vec<f32> = match (spec.sample_format, spec.bits_per_sample) {
-        (hound::SampleFormat::Float, 32) => reader
-            .samples::<f32>()
-            .collect::<std::result::Result<Vec<_>, _>>()
-            .map_err(|e| PicoError::SpeechRecognition(format!("WAV decode error: {e}")))?,
+        (hound::SampleFormat::Float, 32) => reader.samples::<f32>().map_while(|s| s.ok()).collect(),
         (hound::SampleFormat::Int, 8) => reader
             .samples::<i8>()
-            .map(|s| s.map(|v| v as f32 / 128.0))
-            .collect::<std::result::Result<Vec<_>, _>>()
-            .map_err(|e| PicoError::SpeechRecognition(format!("WAV decode error: {e}")))?,
+            .map_while(|s| s.ok().map(|v| v as f32 / 128.0))
+            .collect(),
         (hound::SampleFormat::Int, 16) => reader
             .samples::<i16>()
-            .map(|s| s.map(|v| v as f32 / 32768.0))
-            .collect::<std::result::Result<Vec<_>, _>>()
-            .map_err(|e| PicoError::SpeechRecognition(format!("WAV decode error: {e}")))?,
+            .map_while(|s| s.ok().map(|v| v as f32 / 32768.0))
+            .collect(),
         (hound::SampleFormat::Int, 24) => reader
             .samples::<i32>()
-            .map(|s| s.map(|v| v as f32 / 8_388_608.0))
-            .collect::<std::result::Result<Vec<_>, _>>()
-            .map_err(|e| PicoError::SpeechRecognition(format!("WAV decode error: {e}")))?,
+            .map_while(|s| s.ok().map(|v| v as f32 / 8_388_608.0))
+            .collect(),
         (hound::SampleFormat::Int, 32) => reader
             .samples::<i32>()
-            .map(|s| s.map(|v| v as f32 / 2_147_483_648.0))
-            .collect::<std::result::Result<Vec<_>, _>>()
-            .map_err(|e| PicoError::SpeechRecognition(format!("WAV decode error: {e}")))?,
+            .map_while(|s| s.ok().map(|v| v as f32 / 2_147_483_648.0))
+            .collect(),
         (fmt, bits) => {
             return Err(PicoError::SpeechRecognition(format!(
                 "Unsupported WAV format: {:?} {}-bit",
