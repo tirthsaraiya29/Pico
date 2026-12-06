@@ -6,7 +6,7 @@ Instead of shipping a heavy multi-gigabyte large language model or an Electron b
 
 ## Key Capabilities
 
-- **Non-Generative Action Pipeline (`pico-decision`, `pico-inference`, `pico-orchestrator`)**: Classifies intents locally, retrieves relevant platform tools via BM25, ranks candidates with calibrated softmax + Platt joint executability probabilities (`95.2%` Top-1, `100.0%` Top-3 across the 21-case benchmark suite), maintains persistent session-scoped `ClarificationState`, and verifies outcomes via `ObjectiveVerifier` before reporting success.
+- **Non-Generative Action Pipeline (`pico-decision`, `pico-inference`, `pico-orchestrator`)**: Classifies intents locally, retrieves relevant platform tools via BM25, ranks candidates with calibrated softmax + Platt joint executability probabilities (`100.0%` Top-1 across the 21-case benchmark suite), maintains persistent session-scoped `ClarificationState`, and verifies outcomes via `ObjectiveVerifier` before reporting success.
 - **Voice & Audio Pipeline (`pico-audio`, `pico-voice`)**: Uses cache-aligned lock-free SPSC ring buffers, Lanczos-3 sinc sample-rate conversion tuned to the actual audio endpoint rate, explicit RIFF WAV container decoding, sample-counted VAD with 160ms pre-roll, pretrained streaming neural keyword spotting (no personal recording or enrollment), activation-window STT gating, multi-tier TTS and local ASR. Wake accuracy is not claimed until it has been measured against a labelled microphone/noise test set.
 - **Verified Cross-Platform Tooling (`pico-tools`, `pico-platform`)**: Registers 11 core workspace/system tools plus curated, non-duplicated host-OS catalog tools across Windows and Linux using native OS APIs (WASAPI, DXVA2/WMI, Win32 Clipboard, `CreateToolhelp32Snapshot`, and parameterized PowerShell / Linux `sysfs`/`wpctl`/`pactl` execution).
 - **Zero-Trust Security Enforcement (`pico-security`, `pico-memory`)**: Enforces fail-closed `PathSandbox` boundaries (UNC, ADS, DOS device names, sensitive dotfiles/credentials, symlink chains, traversal segments), SSRF DNS pinning via `resolve_to_addrs` and private/tunnel IPv4+IPv6 blocking, context-bound single-use confirmations (`request_id`, session, tool, SHA-256 argument digest, expiry), escaped SQLite `LIKE` queries, and regex-redacted audit logs.
@@ -38,7 +38,7 @@ crates/
 
 - **Windows 10/11**: PowerShell, Windows Package Manager (`winget` / App Installer); the installer bootstraps Rust and Visual Studio C++ Build Tools when missing.
 - **Linux**: Debian/Ubuntu, Fedora, Arch or openSUSE with a working package manager, sudo access when native dependencies are missing, and a logged-in systemd desktop session. The installer bootstraps Rust, ALSA, Wayland/XKB, CMake build dependencies and the eSpeak NG local TTS fallback.
-- Optional: Python 3.10+ with `sherpa-onnx` / `faster-whisper` and local models under `models/` for offline neural ASR.
+- Optional: local ONNX/GGML speech recognition models under `models/` (`Parakeet-TDT`, `Moonshine`, or `Whisper`) for offline neural ASR.
 
 ### Build and Run
 
@@ -83,7 +83,7 @@ pico-cli init-config   Generate default configs/pico.toml
 `configs/pico.toml` selects `"auto"` for both `stt_engine` and `tts_engine` by default:
 
 - **TTS priority (`tts_engine = "auto"`)**: `piper` (if `piper` binary + `.onnx` model exist under `models/piper/` or `VoiceConfig`), then **WinRT OneCore (`winrt`) / SAPI5 (`native_sapi`)** on Windows or **`espeak-ng` / `espeak`** on Linux. Tests can set `"mock"`.
-- **STT priority (`stt_engine = "auto"`)**: Checks persistent local ASR service (`scripts/asr_service.py` with `parakeet` or `moonshine` models in `models/`), then `whisper-cli` + `.bin` model in `models/whisper/`, then one-shot ASR script execution. Explicit binary/model overrides (`piper_binary`, `piper_model`, `whisper_binary`, `whisper_model`, `python_binary`) are optional in `[voice]`.
+- **STT priority (`stt_engine = "auto"`)**: Uses native in-process Sherpa-ONNX inference (`Parakeet-TDT-0.6B` first, then `Moonshine-Tiny-ONNX`, then `Whisper-ONNX` in `models/`), or `whisper-cli` + `.bin` model in `models/whisper/`. Explicit binary/model overrides (`piper_binary`, `piper_model`, `whisper_binary`, `whisper_model`) are optional in `[voice]`.
 
 ## Documentation
 

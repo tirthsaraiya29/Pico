@@ -29,20 +29,20 @@ Pico's voice pipeline is built to avoid sample-rate distortions ("chipmunk playb
   - `mock`: Deterministic sinusoidal waveform at `22,050 Hz` for headless tests.
 - All non-mock synthesis failures propagate explicitly as `Err(PicoError::SpeechSynthesis(...))`.
 
-## 4. Speech-to-Text (`pico-voice/src/stt.rs` & `scripts/asr_service.py`)
+## 4. Speech-to-Text (`pico-voice/src/stt.rs`)
 
-- Captures audio into RAII `TempWavGuard` files (always unlinked on scope exit).
-- `AsrDaemon` discovers `python3`/`python` (or honors `VoiceConfig::python_binary`), enforces bounded startup & inference timeouts, and supports `Parakeet-TDT-0.6B`, `Moonshine-Tiny-ONNX`, and `Faster-Whisper` via `scripts/asr_service.py` (supporting 8/16/24/32-bit mono/multi-channel WAV normalization to 16 kHz float32) plus `whisper-cli` `.bin` discovery.
+- Runs native in-process Sherpa-ONNX `OfflineRecognizer` inference over 16 kHz mono f32 PCM samples (no Python runtime or temporary WAV files required for ONNX models), plus `whisper-cli` `.bin` discovery with RAII `TempWavGuard` cleanup.
+- `NativeAsrEngine` supports `Parakeet-TDT-0.6B`, `Moonshine-Tiny-ONNX`, and `Whisper-ONNX` models under `models/`, plus `load_wav_mono_16k` (8/16/24/32-bit int and 32-bit float mono/multi-channel WAV normalization to 16 kHz via `pico-audio` Lanczos-3 resampling).
 - `SpeechNormalizer` removes utterance-initial hesitation fillers (`like um`, `uh`, `er`, `err`, `ah`, `hmm`), hyphenated stutters (`c-can`), and consecutive duplicates while preserving mid-sentence words (`looks like notepad`), math expressions (`3.14 * 2 + 5`), IPs (`8.8.8.8`), and Unix paths (`/etc/hosts`).
 
 
 ## 5. Local neural wake phrase and activation
 
-The wake-word path consumes the same normalized 16 kHz mono microphone stream as VAD. It never opens a second capture device. A supervised local Sherpa-ONNX worker runs a streaming Zipformer keyword spotter over bounded PCM frames; STT receives speech only after a keyword match opens the activation window.
+The wake-word path consumes the same normalized 16 kHz mono microphone stream as VAD. It never opens a second capture device. A dedicated Rust worker thread runs `sherpa-onnx` streaming Zipformer keyword spotting over bounded PCM frames with pure-Rust SentencePiece BPE phrase tokenization; STT receives speech only after a keyword match opens the activation window.
 
-The previous per-user MFCC/DTW reference detector has been replaced. No enrollment samples or personal voice model are required. The bundled GigaSpeech KWS model supports custom English keywords; the configured phrase is tokenized locally against the model vocabulary. The model uses quantized INT8 CPU inference and is downloaded over HTTPS on first use. Microphone samples are never transmitted.
+The previous per-user MFCC/DTW reference detector and Python worker have been replaced. No enrollment samples or personal voice model are required. The bundled GigaSpeech KWS model supports custom English keywords; the configured phrase is tokenized locally against `bpe.model` and `tokens.txt`. The model uses quantized INT8 CPU inference and is downloaded over HTTPS on first use. Microphone samples are never transmitted.
 
-The Rust daemon and native inference runtime are isolated by a framed stdin/stdout protocol. The child worker has bounded PCM and event queues, strict archive path/type/size checks, a startup timeout, and fail-closed behaviour. If the model, Python runtime or worker is unavailable, wake-gated speech remains withheld from STT rather than silently switching to always-on transcription. The daemon can continue running without the wake worker.
+The worker thread has bounded PCM and event queues, strict archive path/type/size checks, SHA-256 manifest verification, and fail-closed behaviour with bounded backoff recovery if a worker stops. If the model or worker is unavailable, wake-gated speech remains withheld from STT rather than silently switching to always-on transcription. The daemon can continue running without the wake worker.
 
 A positive keyword match publishes PicoEvent::WakeWordDetected with a monotonically increasing sequence number and expiry timestamp. The compatibility score field is a binary event marker, not a confidence percentage. The authenticated IPC snapshot exposes wake readiness and activation state to the companion.
 

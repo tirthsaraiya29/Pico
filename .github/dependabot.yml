@@ -9,15 +9,6 @@ updates:
       rust-dependencies:
         patterns:
           - "*"
-  - package-ecosystem: pip
-    directory: /scripts
-    schedule:
-      interval: weekly
-    open-pull-requests-limit: 10
-    groups:
-      wake-runtime:
-        patterns:
-          - "*"
   - package-ecosystem: github-actions
     directory: /
     schedule:

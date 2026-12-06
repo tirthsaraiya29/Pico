@@ -1,14 +1,18 @@
 use async_trait::async_trait;
+use pico_audio::resample_and_map_channels;
 use pico_core::config::VoiceConfig;
 use pico_core::error::{PicoError, Result};
 use pico_core::traits::SpeechRecognizer;
 use regex::Regex;
-use std::io::{BufRead, BufReader, Cursor, Write};
+use sherpa_onnx::{
+    OfflineModelConfig, OfflineMoonshineModelConfig, OfflineRecognizer, OfflineRecognizerConfig,
+    OfflineTransducerModelConfig, OfflineWhisperModelConfig,
+};
+use std::io::Cursor;
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::{mpsc, Arc, Mutex, OnceLock};
-use std::time::Duration;
-use tracing::{debug, warn};
+use std::process::Command;
+use std::sync::{Arc, Mutex, OnceLock};
+use tracing::{debug, info};
 
 /// Cleans transcribed speech: strips utterance-initial hesitation fillers, hyphenated stutters,
 /// consecutive duplicates, and acoustic silence hallucinations while preserving operators and numbers.
@@ -161,199 +165,315 @@ impl Drop for TempWavGuard {
     }
 }
 
-/// Long-running daemon wrapper for local Python ASR service with bounded response timeouts.
-struct AsrDaemon {
-    child: Child,
-    stdin: ChildStdin,
-    line_rx: mpsc::Receiver<std::result::Result<String, String>>,
-    _reader_thread: std::thread::JoinHandle<()>,
-}
+/// Loads any standard uncompressed PCM or float WAV file as 16 kHz mono f32 samples.
+pub fn load_wav_mono_16k(wav_path: &Path) -> Result<Vec<f32>> {
+    let mut reader = hound::WavReader::open(wav_path).map_err(|e| {
+        PicoError::SpeechRecognition(format!("Failed opening WAV {}: {e}", wav_path.display()))
+    })?;
+    let spec = reader.spec();
+    let channels = spec.channels.max(1) as usize;
+    let src_rate = spec.sample_rate.max(1);
 
-impl AsrDaemon {
-    fn find_script(name: &str) -> Option<PathBuf> {
-        let candidates = [
-            PathBuf::from("scripts").join(name),
-            PathBuf::from("../scripts").join(name),
-            PathBuf::from("../../scripts").join(name),
-        ];
-        candidates.into_iter().find(|p| p.exists())
+    let raw_f32: Vec<f32> = match (spec.sample_format, spec.bits_per_sample) {
+        (hound::SampleFormat::Float, 32) => reader
+            .samples::<f32>()
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .map_err(|e| PicoError::SpeechRecognition(format!("WAV decode error: {e}")))?,
+        (hound::SampleFormat::Int, 8) => reader
+            .samples::<i8>()
+            .map(|s| s.map(|v| v as f32 / 128.0))
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .map_err(|e| PicoError::SpeechRecognition(format!("WAV decode error: {e}")))?,
+        (hound::SampleFormat::Int, 16) => reader
+            .samples::<i16>()
+            .map(|s| s.map(|v| v as f32 / 32768.0))
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .map_err(|e| PicoError::SpeechRecognition(format!("WAV decode error: {e}")))?,
+        (hound::SampleFormat::Int, 24) => reader
+            .samples::<i32>()
+            .map(|s| s.map(|v| v as f32 / 8_388_608.0))
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .map_err(|e| PicoError::SpeechRecognition(format!("WAV decode error: {e}")))?,
+        (hound::SampleFormat::Int, 32) => reader
+            .samples::<i32>()
+            .map(|s| s.map(|v| v as f32 / 2_147_483_648.0))
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .map_err(|e| PicoError::SpeechRecognition(format!("WAV decode error: {e}")))?,
+        (fmt, bits) => {
+            return Err(PicoError::SpeechRecognition(format!(
+                "Unsupported WAV format: {:?} {}-bit",
+                fmt, bits
+            )))
+        }
+    };
+
+    let mono: Vec<f32> = if channels == 1 {
+        raw_f32
+    } else {
+        raw_f32
+            .chunks_exact(channels)
+            .map(|frame| frame.iter().sum::<f32>() / channels as f32)
+            .collect()
+    };
+
+    if src_rate == 16_000 || mono.is_empty() {
+        return Ok(mono);
     }
 
-    fn find_python(explicit: Option<&Path>) -> Option<PathBuf> {
-        if let Some(p) = explicit {
-            if p.exists() {
-                return Some(p.to_path_buf());
-            }
-            if !p.to_string_lossy().contains(['/', '\\'])
-                && Command::new(p)
-                    .arg("--version")
-                    .output()
-                    .is_ok_and(|o| o.status.success())
-            {
-                return Some(p.to_path_buf());
-            }
-            // Explicit path was provided and is invalid: do not silently mask misconfiguration.
-            return None;
-        }
-        if let Ok(env_py) = std::env::var("PICO_PYTHON") {
-            let p = PathBuf::from(env_py);
-            if p.exists() {
-                return Some(p);
+    Ok(resample_and_map_channels(&mono, src_rate, 1, 16_000, 1))
+}
+
+struct NativeAsrEngine {
+    recognizer: OfflineRecognizer,
+    backend_name: &'static str,
+}
+
+impl NativeAsrEngine {
+    fn find_model_dir(prefixes: &[&str]) -> Option<PathBuf> {
+        let mut roots = vec![
+            PathBuf::from("models"),
+            PathBuf::from("../models"),
+            PathBuf::from("../../models"),
+        ];
+        if let Ok(exe) = std::env::current_exe() {
+            if let Some(parent) = exe.parent() {
+                roots.push(parent.join("models"));
             }
         }
-        let venv_candidates = if cfg!(target_os = "windows") {
-            vec![".venv/Scripts/python.exe", "../.venv/Scripts/python.exe"]
-        } else {
-            vec![".venv/bin/python", "../.venv/bin/python"]
-        };
-        for c in venv_candidates {
-            let p = PathBuf::from(c);
-            if p.exists() {
-                return Some(p);
+        for root in roots {
+            if !root.is_dir() {
+                continue;
             }
-        }
-        for cmd in ["python3", "python"] {
-            if let Ok(out) = Command::new(cmd).arg("--version").output() {
-                if out.status.success() {
-                    return Some(PathBuf::from(cmd));
+            let Ok(entries) = std::fs::read_dir(&root) else {
+                continue;
+            };
+            let mut dirs: Vec<PathBuf> = entries
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| p.is_dir())
+                .collect();
+            dirs.sort();
+            for prefix in prefixes {
+                for dir in &dirs {
+                    if let Some(name) = dir.file_name().and_then(|n| n.to_str()) {
+                        if name.to_lowercase().contains(prefix) {
+                            return Some(dir.clone());
+                        }
+                    }
                 }
             }
         }
         None
     }
 
-    fn spawn(engine: &str, python_bin: Option<&Path>) -> std::result::Result<Self, String> {
-        let script = Self::find_script("asr_service.py")
-            .ok_or_else(|| "scripts/asr_service.py not found".to_string())?;
-        let py = Self::find_python(python_bin)
-            .ok_or_else(|| "No working Python interpreter found for ASR daemon".to_string())?;
+    fn find_first_matching(dir: &Path, needle: &str) -> Option<String> {
+        let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
+            .ok()?
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.is_file())
+            .collect();
+        files.sort();
+        files.into_iter().find_map(|p| {
+            let name = p.file_name()?.to_str()?;
+            if name.contains(needle) && name.ends_with(".onnx") {
+                Some(p.to_string_lossy().into_owned())
+            } else {
+                None
+            }
+        })
+    }
 
-        let mut child = Command::new(&py)
-            .args([
-                script.to_str().unwrap_or("scripts/asr_service.py"),
-                "--daemon",
-                "--engine",
-                engine,
-            ])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|e| format!("Failed spawning ASR daemon ({}): {}", py.display(), e))?;
+    fn num_threads() -> i32 {
+        let cpus = std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(2);
+        (cpus / 2).clamp(1, 4) as i32
+    }
 
-        let stdin = child
-            .stdin
-            .take()
-            .ok_or_else(|| "ASR daemon stdin missing".to_string())?;
-        let stdout = child
-            .stdout
-            .take()
-            .ok_or_else(|| "ASR daemon stdout missing".to_string())?;
-        let stderr = child.stderr.take();
+    fn load_parakeet() -> std::result::Result<Self, String> {
+        let dir = Self::find_model_dir(&["parakeet", "nemo"])
+            .ok_or_else(|| "Parakeet model directory not found under models/".to_string())?;
+        let encoder = Self::find_first_matching(&dir, "encoder")
+            .ok_or_else(|| format!("Parakeet encoder*.onnx missing in {}", dir.display()))?;
+        let decoder = Self::find_first_matching(&dir, "decoder")
+            .ok_or_else(|| format!("Parakeet decoder*.onnx missing in {}", dir.display()))?;
+        let joiner = Self::find_first_matching(&dir, "joiner")
+            .ok_or_else(|| format!("Parakeet joiner*.onnx missing in {}", dir.display()))?;
+        let tokens_path = dir.join("tokens.txt");
+        if !tokens_path.is_file() {
+            return Err(format!("Parakeet tokens.txt missing in {}", dir.display()));
+        }
 
-        let (line_tx, line_rx) = mpsc::channel();
-        let reader_thread = std::thread::Builder::new()
-            .name("pico-asr-stdout".into())
-            .spawn(move || {
-                let mut reader = BufReader::new(stdout);
-                loop {
-                    let mut line = String::new();
-                    match reader.read_line(&mut line) {
-                        Ok(0) => {
-                            let err_detail = stderr
-                                .and_then(|mut s| {
-                                    let mut buf = String::new();
-                                    use std::io::Read;
-                                    let _ = s.read_to_string(&mut buf);
-                                    let trimmed = buf.trim().to_string();
-                                    if trimmed.is_empty() {
-                                        None
-                                    } else {
-                                        Some(trimmed)
-                                    }
-                                })
-                                .unwrap_or_else(|| "ASR stdout EOF".into());
-                            let _ = line_tx.send(Err(err_detail));
-                            break;
-                        }
-                        Ok(_) => {
-                            let _ = line_tx.send(Ok(line));
-                        }
-                        Err(e) => {
-                            let _ = line_tx.send(Err(format!("ASR stdout read error: {}", e)));
-                            break;
-                        }
-                    }
+        let cfg = OfflineRecognizerConfig {
+            model_config: OfflineModelConfig {
+                transducer: OfflineTransducerModelConfig {
+                    encoder: Some(encoder),
+                    decoder: Some(decoder),
+                    joiner: Some(joiner),
+                },
+                tokens: Some(tokens_path.to_string_lossy().into_owned()),
+                num_threads: Self::num_threads(),
+                provider: Some("cpu".into()),
+                model_type: Some("nemo_transducer".into()),
+                ..Default::default()
+            },
+            decoding_method: Some("greedy_search".into()),
+            ..Default::default()
+        };
+
+        let recognizer = OfflineRecognizer::create(&cfg).ok_or_else(|| {
+            format!(
+                "Failed to initialize Sherpa-ONNX Parakeet recognizer from {}",
+                dir.display()
+            )
+        })?;
+        info!(model_dir = %dir.display(), "Initialized native Parakeet-TDT-0.6B ASR");
+        Ok(Self {
+            recognizer,
+            backend_name: "Parakeet-TDT-0.6B",
+        })
+    }
+
+    fn load_moonshine() -> std::result::Result<Self, String> {
+        let dir = Self::find_model_dir(&["moonshine"])
+            .ok_or_else(|| "Moonshine model directory not found under models/".to_string())?;
+        let preprocessor = Self::find_first_matching(&dir, "preprocess")
+            .ok_or_else(|| format!("Moonshine preprocess*.onnx missing in {}", dir.display()))?;
+        let encoder = Self::find_first_matching(&dir, "encode")
+            .ok_or_else(|| format!("Moonshine encode*.onnx missing in {}", dir.display()))?;
+        let uncached_decoder =
+            Self::find_first_matching(&dir, "uncached_decode").ok_or_else(|| {
+                format!(
+                    "Moonshine uncached_decode*.onnx missing in {}",
+                    dir.display()
+                )
+            })?;
+        let cached_decoder = Self::find_first_matching(&dir, "cached_decode")
+            .ok_or_else(|| format!("Moonshine cached_decode*.onnx missing in {}", dir.display()))?;
+        let tokens_path = dir.join("tokens.txt");
+        if !tokens_path.is_file() {
+            return Err(format!("Moonshine tokens.txt missing in {}", dir.display()));
+        }
+
+        let cfg = OfflineRecognizerConfig {
+            model_config: OfflineModelConfig {
+                moonshine: OfflineMoonshineModelConfig {
+                    preprocessor: Some(preprocessor),
+                    encoder: Some(encoder),
+                    uncached_decoder: Some(uncached_decoder),
+                    cached_decoder: Some(cached_decoder),
+                    ..Default::default()
+                },
+                tokens: Some(tokens_path.to_string_lossy().into_owned()),
+                num_threads: Self::num_threads(),
+                provider: Some("cpu".into()),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+
+        let recognizer = OfflineRecognizer::create(&cfg).ok_or_else(|| {
+            format!(
+                "Failed to initialize Sherpa-ONNX Moonshine recognizer from {}",
+                dir.display()
+            )
+        })?;
+        info!(model_dir = %dir.display(), "Initialized native Moonshine-Tiny-ONNX ASR");
+        Ok(Self {
+            recognizer,
+            backend_name: "Moonshine-Tiny-ONNX",
+        })
+    }
+
+    fn load_whisper_onnx() -> std::result::Result<Self, String> {
+        let dir = Self::find_model_dir(&["whisper"])
+            .ok_or_else(|| "Whisper ONNX model directory not found under models/".to_string())?;
+        let encoder = Self::find_first_matching(&dir, "encoder")
+            .ok_or_else(|| format!("Whisper encoder*.onnx missing in {}", dir.display()))?;
+        let decoder = Self::find_first_matching(&dir, "decoder")
+            .ok_or_else(|| format!("Whisper decoder*.onnx missing in {}", dir.display()))?;
+        let tokens_path = dir.join("tokens.txt");
+        if !tokens_path.is_file() {
+            return Err(format!("Whisper tokens.txt missing in {}", dir.display()));
+        }
+
+        let cfg = OfflineRecognizerConfig {
+            model_config: OfflineModelConfig {
+                whisper: OfflineWhisperModelConfig {
+                    encoder: Some(encoder),
+                    decoder: Some(decoder),
+                    language: Some("en".into()),
+                    task: Some("transcribe".into()),
+                    ..Default::default()
+                },
+                tokens: Some(tokens_path.to_string_lossy().into_owned()),
+                num_threads: Self::num_threads(),
+                provider: Some("cpu".into()),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+
+        let recognizer = OfflineRecognizer::create(&cfg).ok_or_else(|| {
+            format!(
+                "Failed to initialize Sherpa-ONNX Whisper recognizer from {}",
+                dir.display()
+            )
+        })?;
+        info!(model_dir = %dir.display(), "Initialized native Whisper-ONNX ASR");
+        Ok(Self {
+            recognizer,
+            backend_name: "Whisper-ONNX",
+        })
+    }
+
+    fn load_for_engine(engine: &str) -> std::result::Result<Self, String> {
+        match engine.to_lowercase().as_str() {
+            "parakeet" | "tdt" => Self::load_parakeet(),
+            "moonshine" => Self::load_moonshine(),
+            "whisper" => Self::load_whisper_onnx(),
+            "auto" | "local" | "system" | "native_sapi" => {
+                // Deterministic accuracy-first selection: prefer Parakeet-TDT-0.6B when present.
+                if Self::find_model_dir(&["parakeet", "nemo"]).is_some() {
+                    return Self::load_parakeet();
                 }
-            })
-            .map_err(|e| format!("Failed spawning ASR reader thread: {}", e))?;
-
-        match line_rx.recv_timeout(Duration::from_secs(20)) {
-            Ok(Ok(ready_line)) if ready_line.starts_with("READY:") => Ok(Self {
-                child,
-                stdin,
-                line_rx,
-                _reader_thread: reader_thread,
-            }),
-            Ok(Ok(other)) => {
-                let _ = child.kill();
-                Err(format!(
-                    "ASR daemon failed readiness handshake: {}",
-                    other.trim()
-                ))
+                if Self::find_model_dir(&["moonshine"]).is_some() {
+                    return Self::load_moonshine();
+                }
+                if Self::find_model_dir(&["whisper"]).is_some() {
+                    return Self::load_whisper_onnx();
+                }
+                Err(
+                    "No local ONNX ASR model (parakeet, moonshine, or whisper) found under models/"
+                        .into(),
+                )
             }
-            Ok(Err(err)) => {
-                let _ = child.kill();
-                Err(format!("ASR daemon exited during startup: {}", err))
-            }
-            Err(_) => {
-                let _ = child.kill();
-                Err("ASR daemon startup timed out after 20s".into())
-            }
+            other => Err(format!("Unsupported native ASR engine '{other}'")),
         }
     }
 
-    fn transcribe(&mut self, wav_path: &Path) -> std::result::Result<String, String> {
-        let path_str = wav_path
-            .to_str()
-            .ok_or_else(|| "Non-UTF8 temp WAV path".to_string())?;
-        writeln!(self.stdin, "{}", path_str)
-            .map_err(|e| format!("ASR daemon stdin write failed: {}", e))?;
-        self.stdin
-            .flush()
-            .map_err(|e| format!("ASR daemon flush failed: {}", e))?;
-
-        match self.line_rx.recv_timeout(Duration::from_secs(15)) {
-            Ok(Ok(line)) => {
-                let trimmed = line.trim().to_string();
-                if let Some(err) = trimmed.strip_prefix("ERROR:") {
-                    return Err(err.trim().to_string());
-                }
-                Ok(trimmed)
-            }
-            Ok(Err(e)) => Err(e),
-            Err(_) => Err("ASR daemon inference timed out after 15s".into()),
+    fn transcribe_f32(&self, samples: &[f32]) -> String {
+        if samples.is_empty() {
+            return String::new();
         }
+        let stream = self.recognizer.create_stream();
+        stream.accept_waveform(16_000, samples);
+        self.recognizer.decode(&stream);
+        stream
+            .get_result()
+            .map(|r| r.text.trim().to_string())
+            .unwrap_or_default()
     }
 }
 
-impl Drop for AsrDaemon {
-    fn drop(&mut self) {
-        let _ = writeln!(self.stdin, "QUIT");
-        let _ = self.stdin.flush();
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
-}
-
-/// Cross-platform Speech Recognition Engine supporting ASR daemon, whisper.cpp CLI, and Mock mode.
+/// Cross-platform native Rust Speech Recognition Engine supporting Sherpa-ONNX
+/// (Parakeet-TDT, Moonshine, Whisper-ONNX), whisper.cpp CLI, and Mock mode.
 pub struct PlatformSpeechRecognizer {
     stt_engine: String,
     whisper_binary: Option<PathBuf>,
     whisper_model: Option<PathBuf>,
-    python_binary: Option<PathBuf>,
-    explicit_python: Option<PathBuf>,
-    daemon: Arc<Mutex<Option<AsrDaemon>>>,
+    engine: Arc<Mutex<Option<NativeAsrEngine>>>,
 }
 
 pub type WindowsSpeechRecognizer = PlatformSpeechRecognizer;
@@ -365,9 +485,7 @@ impl PlatformSpeechRecognizer {
             stt_engine: "whisper".into(),
             whisper_binary,
             whisper_model,
-            python_binary: None,
-            explicit_python: None,
-            daemon: Arc::new(Mutex::new(None)),
+            engine: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -378,42 +496,22 @@ impl PlatformSpeechRecognizer {
             .filter(|p| p.exists())
             .or_else(|| Self::discover_whisper_binary(&config.stt_engine));
         let whisper_model = Self::discover_whisper_model(config.whisper_model.as_deref());
-        let explicit_python = config.python_binary.clone();
-        let python_binary = AsrDaemon::find_python(explicit_python.as_deref());
-
-        let daemon = if !config.stt_engine.eq_ignore_ascii_case("mock")
-            && !config.stt_engine.eq_ignore_ascii_case("whisper")
-            && (explicit_python.is_none() || python_binary.is_some())
-        {
-            match AsrDaemon::spawn(&config.stt_engine, python_binary.as_deref()) {
-                Ok(d) => Some(d),
-                Err(e) => {
-                    debug!(error = %e, engine = %config.stt_engine, "Deferred ASR daemon spawn");
-                    None
-                }
-            }
-        } else {
-            None
-        };
 
         Self {
             stt_engine: config.stt_engine.clone(),
             whisper_binary,
             whisper_model,
-            python_binary,
-            explicit_python,
-            daemon: Arc::new(Mutex::new(daemon)),
+            engine: Arc::new(Mutex::new(None)),
         }
     }
 
-    fn discover_whisper_binary(engine: &str) -> Option<PathBuf> {
+    fn discover_whisper_binary(_engine: &str) -> Option<PathBuf> {
         if let Ok(env_bin) = std::env::var("PICO_WHISPER_BIN") {
             let p = PathBuf::from(env_bin);
             if p.exists() {
                 return Some(p);
             }
         }
-        let _ = engine;
         let candidates = [
             "models/whisper/whisper-cli.exe",
             "models/whisper/whisper-cli",
@@ -467,6 +565,18 @@ impl PlatformSpeechRecognizer {
         &self.stt_engine
     }
 
+    pub fn active_backend_name(&self) -> String {
+        if self.stt_engine.eq_ignore_ascii_case("mock") {
+            return "Mock".into();
+        }
+        if let Ok(guard) = self.engine.lock() {
+            if let Some(ref eng) = *guard {
+                return eng.backend_name.to_string();
+            }
+        }
+        self.stt_engine.clone()
+    }
+
     pub fn whisper_binary(&self) -> Option<&Path> {
         self.whisper_binary.as_deref()
     }
@@ -498,40 +608,6 @@ impl PlatformSpeechRecognizer {
         Ok(buffer.into_inner())
     }
 
-    fn transcribe_asr_service(
-        wav_path: &Path,
-        engine: &str,
-        python_bin: Option<&Path>,
-    ) -> std::result::Result<String, String> {
-        let script = AsrDaemon::find_script("asr_service.py")
-            .ok_or_else(|| "scripts/asr_service.py missing".to_string())?;
-        let py = AsrDaemon::find_python(python_bin)
-            .ok_or_else(|| "No Python interpreter found".to_string())?;
-
-        let output = Command::new(py)
-            .args([
-                script.to_str().unwrap_or("scripts/asr_service.py"),
-                wav_path.to_str().unwrap_or(""),
-                "--engine",
-                engine,
-            ])
-            .output()
-            .map_err(|e| format!("ASR script spawn failed: {}", e))?;
-
-        let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
-        if !output.status.success()
-            || stdout.starts_with("INIT_ERROR:")
-            || stdout.starts_with("ERROR:")
-        {
-            let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-            return Err(format!(
-                "ASR service failed ({}): {} {}",
-                output.status, stdout, stderr
-            ));
-        }
-        Ok(stdout)
-    }
-
     fn transcribe_whisper_cli(
         binary: &Path,
         model: Option<&Path>,
@@ -551,6 +627,19 @@ impl PlatformSpeechRecognizer {
         }
         Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
     }
+
+    /// Transcribes a WAV file on disk using the active native recognizer.
+    pub async fn transcribe_wav_file(&self, wav_path: &Path) -> Result<String> {
+        let path = wav_path.to_path_buf();
+        let f32_samples = tokio::task::spawn_blocking(move || load_wav_mono_16k(&path))
+            .await
+            .map_err(|e| PicoError::SpeechRecognition(format!("WAV load task panicked: {e}")))??;
+        let i16_samples: Vec<i16> = f32_samples
+            .iter()
+            .map(|&s| (s.clamp(-1.0, 1.0) * 32767.0) as i16)
+            .collect();
+        self.transcribe(&i16_samples).await
+    }
 }
 
 #[async_trait]
@@ -564,65 +653,80 @@ impl SpeechRecognizer for PlatformSpeechRecognizer {
             return Ok(String::new());
         }
 
-        let wav_bytes = Self::samples_to_wav_bytes(pcm_samples)?;
         let whisper_opt = self.whisper_binary.clone();
         let whisper_model = self.whisper_model.clone();
-        let python_target = self
-            .explicit_python
-            .clone()
-            .or_else(|| self.python_binary.clone());
         let engine_name = self.stt_engine.clone();
-        let daemon_arc = self.daemon.clone();
+        let engine_arc = Arc::clone(&self.engine);
+        let pcm_owned = pcm_samples.to_vec();
 
         let raw_result = tokio::task::spawn_blocking(move || -> Result<String> {
-            let temp_wav = TempWavGuard::create(&wav_bytes)?;
             let mut errors: Vec<String> = Vec::new();
 
-            // 1. Primary: Persistent ASR daemon when configured for local ONNX/Python engines.
-            if !engine_name.eq_ignore_ascii_case("whisper") || whisper_opt.is_none() {
-                let mut guard = daemon_arc
+            // 1. If user explicitly requested whisper and provided whisper-cli binary, use it first.
+            if engine_name.eq_ignore_ascii_case("whisper") {
+                if let Some(ref binary) = whisper_opt {
+                    if binary.exists() {
+                        let wav_bytes = Self::samples_to_wav_bytes(&pcm_owned)?;
+                        let temp_wav = TempWavGuard::create(&wav_bytes)?;
+                        match Self::transcribe_whisper_cli(
+                            binary,
+                            whisper_model.as_deref(),
+                            temp_wav.path(),
+                        ) {
+                            Ok(t) => return Ok(t),
+                            Err(e) => errors.push(e),
+                        }
+                    } else {
+                        errors.push(format!(
+                            "Configured whisper binary missing: {}",
+                            binary.display()
+                        ));
+                    }
+                }
+            }
+
+            // 2. Native in-process Sherpa-ONNX inference (Parakeet-TDT, Moonshine, or Whisper-ONNX).
+            {
+                let mut guard = engine_arc
                     .lock()
-                    .map_err(|_| PicoError::SpeechRecognition("ASR daemon lock poisoned".into()))?;
+                    .map_err(|_| PicoError::SpeechRecognition("ASR engine lock poisoned".into()))?;
                 if guard.is_none() {
-                    match AsrDaemon::spawn(&engine_name, python_target.as_deref()) {
-                        Ok(d) => *guard = Some(d),
+                    match NativeAsrEngine::load_for_engine(&engine_name) {
+                        Ok(eng) => *guard = Some(eng),
                         Err(e) => errors.push(e),
                     }
                 }
-                if let Some(ref mut d) = *guard {
-                    match d.transcribe(temp_wav.path()) {
-                        Ok(t) => return Ok(t),
-                        Err(e) => {
-                            warn!(error = %e, "ASR daemon inference failed; trying recovery");
-                            errors.push(e);
-                            *guard = None;
+                if let Some(ref eng) = *guard {
+                    let f32_samples: Vec<f32> =
+                        pcm_owned.iter().map(|&s| s as f32 / 32768.0).collect();
+                    debug!(
+                        backend = eng.backend_name,
+                        samples = f32_samples.len(),
+                        "Running native ASR inference"
+                    );
+                    return Ok(eng.transcribe_f32(&f32_samples));
+                }
+            }
+
+            // 3. Fallback to whisper-cli in auto mode if ONNX models are absent.
+            if !engine_name.eq_ignore_ascii_case("whisper")
+                && !engine_name.eq_ignore_ascii_case("parakeet")
+                && !engine_name.eq_ignore_ascii_case("moonshine")
+            {
+                if let Some(ref binary) = whisper_opt {
+                    if binary.exists() {
+                        let wav_bytes = Self::samples_to_wav_bytes(&pcm_owned)?;
+                        let temp_wav = TempWavGuard::create(&wav_bytes)?;
+                        match Self::transcribe_whisper_cli(
+                            binary,
+                            whisper_model.as_deref(),
+                            temp_wav.path(),
+                        ) {
+                            Ok(t) => return Ok(t),
+                            Err(e) => errors.push(e),
                         }
                     }
                 }
-            }
-
-            // 2. Secondary: Whisper CLI when configured/available.
-            if let Some(ref binary) = whisper_opt {
-                if binary.exists() {
-                    match Self::transcribe_whisper_cli(
-                        binary,
-                        whisper_model.as_deref(),
-                        temp_wav.path(),
-                    ) {
-                        Ok(t) => return Ok(t),
-                        Err(e) => errors.push(e),
-                    }
-                }
-            }
-
-            // 3. Tertiary: One-shot ASR script execution.
-            match Self::transcribe_asr_service(
-                temp_wav.path(),
-                &engine_name,
-                python_target.as_deref(),
-            ) {
-                Ok(t) => return Ok(t),
-                Err(e) => errors.push(e),
             }
 
             Err(PicoError::SpeechRecognition(format!(
@@ -648,6 +752,33 @@ mod tests {
         let wav = PlatformSpeechRecognizer::samples_to_wav_bytes(&samples).unwrap();
         assert!(wav.starts_with(b"RIFF"));
         assert!(wav.len() > 3200);
+    }
+
+    #[test]
+    fn test_load_wav_mono_16k_roundtrip_and_stereo_resample() {
+        let tmp = tempfile::tempdir().unwrap();
+        let wav_path = tmp.path().join("stereo_48k.wav");
+        let spec = hound::WavSpec {
+            channels: 2,
+            sample_rate: 48_000,
+            bits_per_sample: 16,
+            sample_format: hound::SampleFormat::Int,
+        };
+        let mut writer = hound::WavWriter::create(&wav_path, spec).unwrap();
+        for i in 0..4_800 {
+            let val =
+                ((i as f32 * 440.0 * 2.0 * std::f32::consts::PI / 48_000.0).sin() * 12000.0) as i16;
+            writer.write_sample(val).unwrap();
+            writer.write_sample(val).unwrap();
+        }
+        writer.finalize().unwrap();
+
+        let mono_16k = load_wav_mono_16k(&wav_path).unwrap();
+        assert!(
+            (1_550..=1_650).contains(&mono_16k.len()),
+            "expected ~1600 samples at 16kHz, got {}",
+            mono_16k.len()
+        );
     }
 
     #[test]
@@ -723,9 +854,7 @@ mod tests {
             stt_engine: "whisper".into(),
             whisper_binary: Some(PathBuf::from("nonexistent_whisper_bin_xyz")),
             whisper_model: None,
-            python_binary: None,
-            explicit_python: Some(PathBuf::from("nonexistent_python_xyz")),
-            daemon: Arc::new(Mutex::new(None)),
+            engine: Arc::new(Mutex::new(None)),
         };
         let err = broken.transcribe(&[1000i16; 1600]).await;
         assert!(err.is_err());

@@ -101,9 +101,9 @@ impl PlaybackHandle {
             if self.interrupt_epoch.load(Ordering::Acquire) != my_epoch {
                 return;
             }
-            let written = {
-                let guard = self.producer.lock().unwrap();
-                guard.push_slice(&data[offset..])
+            let written = match self.producer.lock() {
+                Ok(guard) => guard.push_slice(&data[offset..]),
+                Err(_) => return,
             };
             offset += written;
             if offset < data.len() {
