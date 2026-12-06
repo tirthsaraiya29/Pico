@@ -565,6 +565,26 @@ impl PlatformSpeechRecognizer {
         &self.stt_engine
     }
 
+    /// Pre-loads the configured native ASR model in a background blocking task so the first
+    /// wake-triggered utterance transcribes with minimal latency.
+    pub fn prewarm(&self) {
+        if self.stt_engine.eq_ignore_ascii_case("mock") {
+            return;
+        }
+        let engine_name = self.stt_engine.clone();
+        let engine_arc = Arc::clone(&self.engine);
+        tokio::task::spawn_blocking(move || {
+            let Ok(mut guard) = engine_arc.lock() else {
+                return;
+            };
+            if guard.is_none() {
+                if let Ok(eng) = NativeAsrEngine::load_for_engine(&engine_name) {
+                    *guard = Some(eng);
+                }
+            }
+        });
+    }
+
     pub fn active_backend_name(&self) -> String {
         if self.stt_engine.eq_ignore_ascii_case("mock") {
             return "Mock".into();

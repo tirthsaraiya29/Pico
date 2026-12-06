@@ -259,67 +259,206 @@ mod linux_mpris {
     use std::path::Path;
     use std::process::Command;
 
-    pub fn current_track(cached_title_album: Option<(&str, &str)>) -> Option<MediaTrackInfo> {
-        let out = Command::new("playerctl")
+    fn list_mpris_services() -> Vec<String> {
+        let Ok(out) = Command::new("gdbus")
             .args([
-                "metadata",
-                "--format",
-                "{{status}}\t{{playerName}}\t{{title}}\t{{artist}}\t{{album}}\t{{mpris:artUrl}}\t{{position}}\t{{mpris:length}}",
+                "call",
+                "--session",
+                "--dest",
+                "org.freedesktop.DBus",
+                "--object-path",
+                "/org/freedesktop/DBus",
+                "--method",
+                "org.freedesktop.DBus.ListNames",
+            ])
+            .output()
+        else {
+            return Vec::new();
+        };
+        if !out.status.success() {
+            return Vec::new();
+        }
+        let text = String::from_utf8_lossy(&out.stdout);
+        let mut services = Vec::new();
+        for token in text.split('\'') {
+            if token.starts_with("org.mpris.MediaPlayer2.") {
+                services.push(token.to_string());
+            }
+        }
+        services
+    }
+
+    fn gdbus_get_prop(service: &str, prop: &str) -> Option<String> {
+        let out = Command::new("gdbus")
+            .args([
+                "call",
+                "--session",
+                "--dest",
+                service,
+                "--object-path",
+                "/org/mpris/MediaPlayer2",
+                "--method",
+                "org.freedesktop.DBus.Properties.Get",
+                "org.mpris.MediaPlayer2.Player",
+                prop,
             ])
             .output()
             .ok()?;
         if !out.status.success() {
             return None;
         }
-        let line = String::from_utf8_lossy(&out.stdout);
-        let cols: Vec<&str> = line.trim().split('\t').collect();
-        if cols.len() < 5 {
-            return None;
-        }
-        let is_playing = cols[0].eq_ignore_ascii_case("playing");
-        let source_app = cols[1].trim().to_string();
-        let title = cols[2].trim().to_string();
-        let artist = cols[3].trim().to_string();
-        let album = cols[4].trim().to_string();
-        if title.is_empty() && artist.is_empty() {
-            return None;
-        }
-        let same_track = cached_title_album.is_some_and(|(ct, ca)| ct == title && ca == album);
-        let art_url = cols.get(5).copied().unwrap_or("");
-        let thumbnail_bytes = if same_track {
-            None
-        } else {
-            art_url.strip_prefix("file://").and_then(|raw_path| {
-                let decoded = raw_path.replace("%20", " ");
-                let p = Path::new(&decoded);
-                if p.is_file() {
-                    std::fs::read(p).ok().filter(|b| b.len() <= 4 * 1024 * 1024)
-                } else {
-                    None
-                }
-            })
-        };
-        let pos_us: u64 = cols.get(6).and_then(|s| s.parse().ok()).unwrap_or(0);
-        let len_us: u64 = cols.get(7).and_then(|s| s.parse().ok()).unwrap_or(0);
+        Some(String::from_utf8_lossy(&out.stdout).into_owned())
+    }
 
-        Some(MediaTrackInfo {
-            has_session: true,
-            title,
-            artist,
-            album,
-            source_app,
-            is_playing,
-            position_secs: pos_us / 1_000_000,
-            duration_secs: len_us / 1_000_000,
-            thumbnail_bytes,
-        })
+    fn extract_gvariant_str(raw: &str, key: &str) -> Option<String> {
+        let needle = format!("'{key}': <");
+        let idx = raw.find(&needle)?;
+        let rest = &raw[idx + needle.len()..];
+        if let Some(after_quote) = rest.strip_prefix('\'') {
+            let end = after_quote.find('\'')?;
+            return Some(after_quote[..end].to_string());
+        }
+        if let Some(after_arr) = rest.strip_prefix("['") {
+            let end = after_arr.find('\'')?;
+            return Some(after_arr[..end].to_string());
+        }
+        None
+    }
+
+    pub fn current_track(cached_title_album: Option<(&str, &str)>) -> Option<MediaTrackInfo> {
+        if let Ok(out) = Command::new("playerctl")
+            .args([
+                "metadata",
+                "--format",
+                "{{status}}\t{{playerName}}\t{{title}}\t{{artist}}\t{{album}}\t{{mpris:artUrl}}\t{{position}}\t{{mpris:length}}",
+            ])
+            .output()
+        {
+            if out.status.success() {
+                let line = String::from_utf8_lossy(&out.stdout);
+                let cols: Vec<&str> = line.trim().split('\t').collect();
+                if cols.len() >= 5 {
+                    let is_playing = cols[0].eq_ignore_ascii_case("playing");
+                    let source_app = cols[1].trim().to_string();
+                    let title = cols[2].trim().to_string();
+                    let artist = cols[3].trim().to_string();
+                    let album = cols[4].trim().to_string();
+                    if !title.is_empty() || !artist.is_empty() {
+                        let same_track =
+                            cached_title_album.is_some_and(|(ct, ca)| ct == title && ca == album);
+                        let art_url = cols.get(5).copied().unwrap_or("");
+                        let thumbnail_bytes = if same_track {
+                            None
+                        } else {
+                            art_url.strip_prefix("file://").and_then(|raw_path| {
+                                let decoded = raw_path.replace("%20", " ");
+                                let p = Path::new(&decoded);
+                                if p.is_file() {
+                                    std::fs::read(p).ok().filter(|b| b.len() <= 4 * 1024 * 1024)
+                                } else {
+                                    None
+                                }
+                            })
+                        };
+                        let pos_us: u64 = cols.get(6).and_then(|s| s.parse().ok()).unwrap_or(0);
+                        let len_us: u64 = cols.get(7).and_then(|s| s.parse().ok()).unwrap_or(0);
+                        return Some(MediaTrackInfo {
+                            has_session: true,
+                            title,
+                            artist,
+                            album,
+                            source_app,
+                            is_playing,
+                            position_secs: pos_us / 1_000_000,
+                            duration_secs: len_us / 1_000_000,
+                            thumbnail_bytes,
+                        });
+                    }
+                }
+            }
+        }
+
+        // Fallback to native session D-Bus MPRIS2 via gdbus (standard on Fedora/GNOME).
+        for service in list_mpris_services() {
+            let status_raw = gdbus_get_prop(&service, "PlaybackStatus").unwrap_or_default();
+            let is_playing = status_raw.contains("'Playing'");
+            let meta_raw = gdbus_get_prop(&service, "Metadata").unwrap_or_default();
+            let title = extract_gvariant_str(&meta_raw, "xesam:title").unwrap_or_default();
+            let artist = extract_gvariant_str(&meta_raw, "xesam:artist").unwrap_or_default();
+            let album = extract_gvariant_str(&meta_raw, "xesam:album").unwrap_or_default();
+            if title.is_empty() && artist.is_empty() {
+                continue;
+            }
+            let same_track = cached_title_album.is_some_and(|(ct, ca)| ct == title && ca == album);
+            let art_url = extract_gvariant_str(&meta_raw, "mpris:artUrl").unwrap_or_default();
+            let thumbnail_bytes = if same_track {
+                None
+            } else {
+                art_url.strip_prefix("file://").and_then(|raw_path| {
+                    let decoded = raw_path.replace("%20", " ");
+                    let p = Path::new(&decoded);
+                    if p.is_file() {
+                        std::fs::read(p).ok().filter(|b| b.len() <= 4 * 1024 * 1024)
+                    } else {
+                        None
+                    }
+                })
+            };
+            let source_app = service
+                .strip_prefix("org.mpris.MediaPlayer2.")
+                .unwrap_or(&service)
+                .split('.')
+                .next()
+                .unwrap_or("Media")
+                .to_string();
+            return Some(MediaTrackInfo {
+                has_session: true,
+                title,
+                artist,
+                album,
+                source_app,
+                is_playing,
+                position_secs: 0,
+                duration_secs: 0,
+                thumbnail_bytes,
+            });
+        }
+        None
     }
 
     pub fn control(action: &str) -> Result<()> {
-        let out = Command::new("playerctl")
-            .arg(action)
+        if let Ok(out) = Command::new("playerctl").arg(action).output() {
+            if out.status.success() {
+                return Ok(());
+            }
+        }
+        let method = match action {
+            "play-pause" => "PlayPause",
+            "next" => "Next",
+            "previous" => "Previous",
+            other => {
+                return Err(PicoError::Platform(format!(
+                    "Unsupported media action: {other}"
+                )))
+            }
+        };
+        let services = list_mpris_services();
+        let Some(service) = services.first() else {
+            return Err(PicoError::NotFound("No active media player found".into()));
+        };
+        let out = Command::new("gdbus")
+            .args([
+                "call",
+                "--session",
+                "--dest",
+                service,
+                "--object-path",
+                "/org/mpris/MediaPlayer2",
+                "--method",
+                &format!("org.mpris.MediaPlayer2.Player.{method}"),
+            ])
             .output()
-            .map_err(|e| PicoError::NotFound(format!("playerctl unavailable: {}", e)))?;
+            .map_err(|e| PicoError::Platform(format!("MPRIS2 D-Bus call failed: {e}")))?;
         if out.status.success() {
             Ok(())
         } else {

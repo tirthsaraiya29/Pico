@@ -140,6 +140,7 @@ impl VoicePipeline {
         let (pcm_tx, mut pcm_rx) = mpsc::channel::<Vec<i16>>(16);
         let capture = self.start_listening_pcm_in_session(session_id, pcm_tx)?;
         let recognizer = Arc::clone(&self.recognizer);
+        recognizer.prewarm();
         let event_tx = self.event_tx.clone();
         let shutdown_flag = Arc::clone(&self.shutdown_flag);
         let shutdown_notify = Arc::clone(&self.shutdown_notify);
@@ -234,6 +235,9 @@ impl VoicePipeline {
             let mut barge_in_frames: usize = 0;
             let mut wake_restart_attempts: u32 = 0;
             let mut wake_next_restart_at: Option<Instant> = None;
+            let mut pre_wake_ring: std::collections::VecDeque<i16> =
+                std::collections::VecDeque::with_capacity(8_192);
+            const PRE_WAKE_CAP: usize = 8_000;
             const MAX_WAKE_RESTARTS: u32 = 3;
 
             loop {
@@ -306,6 +310,11 @@ impl VoicePipeline {
                                     active_until_ms: active_until,
                                     sequence,
                                 });
+                                // Seed VAD with recent pre-wake audio so "Pico, open brave" flows cleanly.
+                                if !pre_wake_ring.is_empty() {
+                                    let seed: Vec<i16> = pre_wake_ring.drain(..).collect();
+                                    let _ = vad.process_chunk(&seed);
+                                }
                             } else if !spotter.is_healthy() {
                                 dead_err = Some(
                                     spotter
@@ -373,6 +382,18 @@ impl VoicePipeline {
                     }
                 }
 
+                let wake_window_open = !wake_word_enabled
+                    || Self::now_epoch_ms() < wake_word_active_until_ms.load(Ordering::Acquire);
+                if !wake_window_open {
+                    for &s in &chunk {
+                        if pre_wake_ring.len() >= PRE_WAKE_CAP {
+                            pre_wake_ring.pop_front();
+                        }
+                        pre_wake_ring.push_back(s);
+                    }
+                    continue;
+                }
+
                 let prev_state = vad.current_state();
                 let completed_utterance = vad.process_chunk(&chunk);
                 let new_state = vad.current_state();
@@ -395,17 +416,8 @@ impl VoicePipeline {
                         timestamp: Utc::now(),
                         duration_ms,
                     });
-                    let wake_window_open = !wake_word_enabled
-                        || Self::now_epoch_ms() < wake_word_active_until_ms.load(Ordering::Acquire);
-                    if wake_window_open {
-                        if speech_tx.send(utterance_pcm).await.is_err() {
-                            break;
-                        }
-                    } else {
-                        debug!(
-                            phrase = %wake_word_phrase,
-                            "Discarded speech before local wake phrase activation"
-                        );
+                    if speech_tx.send(utterance_pcm).await.is_err() {
+                        break;
                     }
                 }
             }

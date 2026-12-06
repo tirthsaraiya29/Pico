@@ -297,7 +297,7 @@ impl Default for VoiceConfig {
     fn default() -> Self {
         Self {
             vad_threshold: 0.015,
-            silence_duration_ms: 700,
+            silence_duration_ms: 450,
             stt_engine: "auto".into(),
             tts_engine: "auto".into(),
             voice_name: None,
