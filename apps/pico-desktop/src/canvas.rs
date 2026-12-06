@@ -137,10 +137,6 @@ impl<'a> Canvas<'a> {
 
     /// Clears the drawing target to transparent pixels. Used only by the
     /// screen-edge overlays, whose window backgrounds must not obscure apps.
-    pub fn clear_transparent(&mut self) {
-        self.buf.fill(0);
-    }
-
     #[inline]
     fn blend_pixel(&mut self, px: i32, py: i32, src: Rgb, alpha: f32) {
         if px < 0 || py < 0 || px >= self.width || py >= self.height || alpha <= 0.002 {

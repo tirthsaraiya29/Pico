@@ -43,7 +43,7 @@ if ($task) {
 }
 
 # Stop only processes whose executable path belongs to this install directory.
-foreach ($processName in @("pico-cli", "pico-desktop")) {
+foreach ($processName in @("pico", "pico-gui", "pico-cli", "pico-desktop")) {
     Get-Process -Name $processName -ErrorAction SilentlyContinue | ForEach-Object {
         try {
             $processPath = $_.Path
@@ -65,7 +65,7 @@ if ($PurgeData) {
     exit 0
 }
 
-foreach ($name in @("pico-cli.exe", "pico-desktop.exe", "Pico.ps1", "Pico.cmd")) {
+foreach ($name in @("pico.exe", "pico-gui.exe", "pico-cli.exe", "pico-desktop.exe", "Pico.ps1", "Pico.cmd")) {
     Remove-Item -LiteralPath (Join-Path $InstallDir $name) -Force -ErrorAction SilentlyContinue
 }
 

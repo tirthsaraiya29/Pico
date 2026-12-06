@@ -5,6 +5,10 @@ edition.workspace = true
 authors.workspace = true
 license.workspace = true
 
+[[bin]]
+name = "pico-gui"
+path = "src/main.rs"
+
 [dependencies]
 pico-core = { workspace = true }
 pico-platform = { workspace = true }

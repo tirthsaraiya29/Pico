@@ -10,7 +10,7 @@ Instead of shipping a heavy multi-gigabyte large language model or an Electron b
 - **Voice & Audio Pipeline (`pico-audio`, `pico-voice`)**: Uses cache-aligned lock-free SPSC ring buffers, Lanczos-3 sinc sample-rate conversion tuned to the actual audio endpoint rate, explicit RIFF WAV container decoding, sample-counted VAD with 160ms pre-roll, pretrained streaming neural keyword spotting (no personal recording or enrollment), activation-window STT gating, multi-tier TTS and local ASR. Wake accuracy is not claimed until it has been measured against a labelled microphone/noise test set.
 - **Verified Cross-Platform Tooling (`pico-tools`, `pico-platform`)**: Registers 11 core workspace/system tools plus curated, non-duplicated host-OS catalog tools across Windows and Linux using native OS APIs (WASAPI, DXVA2/WMI, Win32 Clipboard, `CreateToolhelp32Snapshot`, and parameterized PowerShell / Linux `sysfs`/`wpctl`/`pactl` execution).
 - **Zero-Trust Security Enforcement (`pico-security`, `pico-memory`)**: Enforces fail-closed `PathSandbox` boundaries (UNC, ADS, DOS device names, sensitive dotfiles/credentials, symlink chains, traversal segments), SSRF DNS pinning via `resolve_to_addrs` and private/tunnel IPv4+IPv6 blocking, context-bound single-use confirmations (`request_id`, session, tool, SHA-256 argument digest, expiry), escaped SQLite `LIKE` queries, and regex-redacted audit logs.
-- **Lightweight Desktop Companion & Local IPC (`pico-desktop`, `pico-cli daemon`)**: Separates the headless assistant runtime (`pico-cli daemon`) from the thin CPU-rendered companion window (`pico-desktop`, `winit` + `softbuffer` + `ab_glyph`). Measured on Windows 11 release builds: **41.04 MB** steady-state Working Set RSS, **11.19 MB** private commit, **0.47%** single-core (`0.03%` system-wide) idle CPU, and **2.08 MB** executable size.
+- **Lightweight Desktop Companion & Local IPC (`pico-gui`, `pico`)**: Separates the headless wake-word & assistant daemon (`pico`) from the thin CPU-rendered companion window (`pico-gui`, `winit` + `softbuffer` + `ab_glyph`). Measured on Windows 11 release builds: **41.04 MB** steady-state Working Set RSS, **11.19 MB** private commit, **0.47%** single-core (`0.03%` system-wide) idle CPU, and **2.08 MB** executable size.
 
 ## Architecture Overview
 
@@ -40,42 +40,44 @@ crates/
 - **Linux**: Debian/Ubuntu, Fedora, Arch or openSUSE with a working package manager, sudo access when native dependencies are missing, and a logged-in systemd desktop session. The installer bootstraps Rust, ALSA, Wayland/XKB, CMake build dependencies and the eSpeak NG local TTS fallback.
 - Optional: local ONNX/GGML speech recognition models under `models/` (`Parakeet-TDT`, `Moonshine`, or `Whisper`) for offline neural ASR.
 
-### Build and Run
+### One-line Installation
+
+**Linux (Fedora, Ubuntu/Debian, Arch, openSUSE):**
 
 ```bash
-# Run full formatting, Clippy (-D warnings), and workspace test suite
-cargo test --workspace --all-features
-
-# Build optimized release binaries
-cargo build --workspace --release
-
-# Start the headless assistant runtime + authenticated local IPC server
-./target/release/pico-cli daemon
-
-# In another terminal, launch the lightweight floating companion (Alt+Space to toggle)
-./target/release/pico-desktop
+curl -fsSL https://raw.githubusercontent.com/tirthsaraiya29/Pico/fixes/install.sh | bash
 ```
 
-On Windows, double-click `Run-Pico.bat` or run the installer directly from PowerShell:
+**Windows 10/11 (PowerShell):**
 
 ```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
+irm https://raw.githubusercontent.com/tirthsaraiya29/Pico/fixes/install.ps1 | iex
 ```
 
-Both paths automatically bootstrap missing Rust/MSVC prerequisites, build the release binaries, and register Pico for the current user. Linux uses `bash install.sh`. The Linux installer installs a dedicated launcher at `~/.local/lib/pico/bin/pico-assistant` and deliberately leaves existing `~/.local/bin/pico`, `pico-cli`, and `pico-desktop` commands untouched. See the [installation guide](docs/INSTALLATION.md) for collision handling, custom paths, upgrades and safe uninstall.
+### Usage
 
-### CLI Commands
+```bash
+# Start the background wake-word daemon (no console output)
+pico
 
-```text
-pico-cli voice         Start hands-free microphone voice loop
-pico-cli daemon        Run assistant runtime + authenticated local IPC endpoint
-pico-cli daemon --no-voice
-                       Run IPC assistant endpoint without microphone capture
-pico-cli tools         List verified active host tools and permission tiers
-pico-cli devices       Inspect audio input/output devices
-pico-cli doctor        Verify host OS, audio devices, security policy, and core subsystems
-pico-cli learn status  Inspect continuous-learning observation dataset & checkpoint metrics
-pico-cli init-config   Generate default configs/pico.toml
+# Start with real-time logs displayed in the terminal
+pico --log
+
+# Stop the wake-word daemon and release the microphone
+pico stop
+
+# Launch the GUI companion
+pico-gui
+```
+
+### Build from Source
+
+```bash
+# Run formatting, Clippy (-D warnings), and workspace test suite
+cargo test --workspace --all-features
+
+# Build optimized release binaries (target/release/pico and target/release/pico-gui)
+cargo build --workspace --release
 ```
 
 ## Configuration Notes

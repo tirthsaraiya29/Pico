@@ -71,27 +71,18 @@ if command -v systemctl >/dev/null 2>&1 && [[ "$unit_owned" == true ]]; then
 fi
 
 # Remove the namespaced launcher only when it points to this exact Pico install.
-if [[ -L "$PATH_LAUNCHER" && "$(readlink -- "$PATH_LAUNCHER")" == "$INSTALL_ROOT/bin/pico-assistant" ]]; then
-    rm -f -- "$PATH_LAUNCHER"
-fi
-
-# Clean up only the exact legacy symlinks/scripts created by older Pico builds.
-for binary in pico-cli pico-desktop; do
-    link="$BIN_ROOT/$binary"
-    if [[ -L "$link" && "$(readlink -- "$link")" == "$INSTALL_ROOT/$binary" ]]; then
+for cmd_name in pico pico-gui pico-assistant; do
+    link="$BIN_ROOT/$cmd_name"
+    if [[ -L "$link" && "$(readlink -- "$link")" == "$INSTALL_ROOT/"* ]]; then
         rm -f -- "$link"
     fi
 done
-legacy_launcher="$BIN_ROOT/pico"
-if [[ "$legacy_launcher_owned" == true ]]; then
-    rm -f -- "$legacy_launcher"
-fi
 
 if [[ "$PURGE_DATA" == true ]]; then
     rm -rf -- "$INSTALL_ROOT" "$CONFIG_ROOT"
     echo "Pico binaries and user data removed."
 else
-    rm -f -- "$INSTALL_ROOT/pico-cli" "$INSTALL_ROOT/pico-desktop" "$INSTALL_ROOT/bin/pico-assistant"
+    rm -f -- "$INSTALL_ROOT/pico" "$INSTALL_ROOT/pico-gui" "$INSTALL_ROOT/pico-cli" "$INSTALL_ROOT/pico-desktop" "$INSTALL_ROOT/bin/pico-assistant"
     rmdir -- "$INSTALL_ROOT/bin" 2>/dev/null || true
     echo "Pico startup integration and executables removed."
     echo "Configuration and data preserved in $CONFIG_ROOT and $INSTALL_ROOT."

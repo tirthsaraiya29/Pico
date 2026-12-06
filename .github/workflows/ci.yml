@@ -100,7 +100,7 @@ jobs:
         run: |
           grep -Fq '<link rel="canonical" href="https://tirthsaraiya29.github.io/Pico/">' site/index.html
           grep -Fq '<link rel="canonical" href="https://tirthsaraiya29.github.io/Pico/">' docs/index.html
-          grep -Fq '~/.local/lib/pico/bin/pico-assistant' docs/INSTALLATION.md
+          grep -Fq 'pico-gui' docs/INSTALLATION.md
           grep -Fq 'bash install.sh' docs/INSTALLATION.md
           grep -Fq 'pico-installer-v1' install.sh
           grep -Fq 'pico-installer-v1' install.ps1

@@ -8,7 +8,22 @@ Set-StrictMode -Version Latest
 if ($env:OS -ne "Windows_NT") { throw "This installer supports Windows only." }
 $InstallDir = [System.IO.Path]::GetFullPath($InstallDir)
 $repoRoot = $PSScriptRoot
-if (-not (Test-Path -LiteralPath (Join-Path $repoRoot "Cargo.toml") -PathType Leaf)) { throw "Run this installer from the Pico source checkout." }
+if (-not $repoRoot -or -not (Test-Path -LiteralPath (Join-Path $repoRoot "Cargo.toml") -PathType Leaf)) {
+    $srcDir = Join-Path $env:LOCALAPPDATA "Pico\src"
+    $branch = if ($env:PICO_BRANCH) { $env:PICO_BRANCH } else { "fixes" }
+    if (-not (Get-Command git.exe -ErrorAction SilentlyContinue)) {
+        throw "git is required for one-line installation. Install Git for Windows or run install.ps1 from a local checkout."
+    }
+    if (Test-Path -LiteralPath (Join-Path $srcDir ".git") -PathType Container) {
+        & git.exe -C $srcDir fetch --depth 1 origin $branch
+        & git.exe -C $srcDir checkout -q $branch
+        & git.exe -C $srcDir reset --hard "origin/$branch"
+    } else {
+        New-Item -ItemType Directory -Path (Split-Path $srcDir -Parent) -Force | Out-Null
+        & git.exe clone --depth 1 --branch $branch https://github.com/tirthsaraiya29/Pico.git $srcDir
+    }
+    $repoRoot = $srcDir
+}
 
 function Refresh-UserPath {
     $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
@@ -86,7 +101,7 @@ if (Test-Path -LiteralPath $manifestPath -PathType Leaf) {
     $markedInstall = $true
 }
 $ownedLayout = $markedInstall -or $legacyInstall
-foreach ($name in @("pico-cli.exe", "pico-desktop.exe", "Pico.ps1", "Pico.cmd", "Uninstall-Pico.ps1")) {
+foreach ($name in @("pico.exe", "pico-gui.exe", "Pico.ps1", "Pico.cmd", "Uninstall-Pico.ps1")) {
     $candidate = Join-Path $InstallDir $name
     if ((Test-Path -LiteralPath $candidate) -and -not $ownedLayout) {
         throw "Refusing to overwrite an existing file not owned by Pico: $candidate. Choose another InstallDir with -InstallDir."
@@ -107,8 +122,8 @@ if ($existingTask) {
 
 $stage = Join-Path $env:TEMP ("pico-install-" + [guid]::NewGuid().ToString("N"))
 $backup = Join-Path $stage "backup"
-$binNames = @("pico-cli.exe", "pico-desktop.exe")
-$managedFiles = @("pico-cli.exe", "pico-desktop.exe")
+$binNames = @("pico.exe", "pico-gui.exe")
+$managedFiles = @("pico.exe", "pico-gui.exe")
 $installed = @()
 try {
     New-Item -ItemType Directory -Path $stage -Force | Out-Null
@@ -143,7 +158,7 @@ exit /b %errorlevel%
 
     Push-Location $InstallDir
     try {
-        & (Join-Path $stage "pico-cli.exe") --config $installedConfig wakeword setup
+        & (Join-Path $stage "pico.exe") --config $installedConfig --setup-wakeword
         if ($LASTEXITCODE -ne 0) { throw "Neural wake-word runtime validation failed." }
     } finally {
         Pop-Location
@@ -178,16 +193,14 @@ exit /b %errorlevel%
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
 $config = Join-Path $PSScriptRoot "configs\pico.toml"
-$daemon = Start-Process -FilePath (Join-Path $PSScriptRoot "pico-cli.exe") -ArgumentList @("--config", ('"' + $config + '"'), "daemon") -WorkingDirectory $PSScriptRoot -WindowStyle Hidden -PassThru
-try {
-    Start-Sleep -Milliseconds 1200
-    if ($daemon.HasExited) { throw "Pico daemon exited during startup. Run pico-cli.exe doctor for diagnostics." }
-    & (Join-Path $PSScriptRoot "pico-desktop.exe")
-    if ($LASTEXITCODE -ne 0) { throw "Pico desktop exited with code $LASTEXITCODE." }
-} finally {
-    if ($daemon -and -not $daemon.HasExited) { Stop-Process -Id $daemon.Id -ErrorAction SilentlyContinue }
-}
+& (Join-Path $PSScriptRoot "pico.exe") --config $config
+& (Join-Path $PSScriptRoot "pico-gui.exe") --hidden
 '@
+    $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
+    $pathParts = if ($userPath) { $userPath.Split(";") | Where-Object { $_ } } else { @() }
+    if ($pathParts -notcontains $InstallDir) {
+        [Environment]::SetEnvironmentVariable("Path", (($pathParts + $InstallDir) -join ";"), "User")
+    }
     $launcherPath = Join-Path $InstallDir "Pico.ps1"
     $launcherTemporary = "$launcherPath.pico-new"
     Set-Content -LiteralPath $launcherTemporary -Value $launcher -Encoding UTF8
