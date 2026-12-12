@@ -171,11 +171,11 @@ fi
 
 if has_path "$UNIT_FILE"; then
     [[ -f "$UNIT_FILE" && ! -L "$UNIT_FILE" ]] || fail "Service path is not a regular file."
-    { { grep -Fq "$VERSION" "$UNIT_FILE" || grep -Fq 'Description=Pico Local Assistant Runtime' "$UNIT_FILE"; } && grep -Fq "$INSTALL_ROOT/pico-cli" "$UNIT_FILE"; } || fail "Foreign service at $UNIT_FILE; left untouched."
+    { { grep -Fq "$VERSION" "$UNIT_FILE" || grep -Fq 'Description=Pico Local Assistant Runtime' "$UNIT_FILE"; } && { grep -Fq "$INSTALL_ROOT/pico --_worker" "$UNIT_FILE" || grep -Fq "$INSTALL_ROOT/pico-cli" "$UNIT_FILE"; }; } || fail "Foreign service at $UNIT_FILE; left untouched."
 fi
 if has_path "$AUTOSTART_FILE"; then
     [[ -f "$AUTOSTART_FILE" && ! -L "$AUTOSTART_FILE" ]] || fail "Autostart path is not a regular file."
-    { grep -Fq "$VERSION" "$AUTOSTART_FILE" && grep -Fq "$INSTALL_ROOT/bin/pico-assistant" "$AUTOSTART_FILE"; } ||
+    { grep -Fq "$VERSION" "$AUTOSTART_FILE" && { grep -Fq "$INSTALL_ROOT/pico-gui" "$AUTOSTART_FILE" || grep -Fq "$INSTALL_ROOT/bin/pico-assistant" "$AUTOSTART_FILE"; }; } ||
         { [[ "$legacy" == true ]] && grep -Fq 'Name=Pico Companion' "$AUTOSTART_FILE" && grep -Fq "$BIN_ROOT/pico" "$AUTOSTART_FILE"; } ||
         fail "Foreign autostart entry at $AUTOSTART_FILE; left untouched."
 fi
