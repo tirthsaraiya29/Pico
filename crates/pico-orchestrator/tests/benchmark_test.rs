@@ -40,7 +40,25 @@ fn get_current_process_memory_mb() -> f64 {
     }
 }
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(target_os = "linux")]
+fn get_current_process_memory_mb() -> f64 {
+    if let Ok(status) = std::fs::read_to_string("/proc/self/status") {
+        for line in status.lines() {
+            if let Some(rest) = line.strip_prefix("VmRSS:") {
+                if let Some(kb) = rest
+                    .split_whitespace()
+                    .next()
+                    .and_then(|v| v.parse::<f64>().ok())
+                {
+                    return kb / 1024.0;
+                }
+            }
+        }
+    }
+    0.0
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "linux")))]
 fn get_current_process_memory_mb() -> f64 {
     0.0
 }

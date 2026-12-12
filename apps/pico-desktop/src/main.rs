@@ -40,19 +40,19 @@ const WIN_W: i32 = 368;
 const WIN_H_FULL: i32 = 540;
 const WIN_H_COMPACT: i32 = 102;
 
-const C_BG: Rgb = Rgb::new(16, 19, 26);
-const C_CARD: Rgb = Rgb::new(24, 28, 38);
-const C_CARD_ALT: Rgb = Rgb::new(30, 35, 48);
-const C_BORDER: Rgb = Rgb::new(45, 52, 70);
-const C_FG: Rgb = Rgb::new(242, 245, 250);
-const C_MUTED: Rgb = Rgb::new(152, 162, 182);
-const C_ACCENT: Rgb = Rgb::new(79, 179, 255);
-const C_GREEN: Rgb = Rgb::new(72, 199, 142);
-const C_WARN: Rgb = Rgb::new(240, 173, 78);
-const C_DANGER: Rgb = Rgb::new(232, 92, 102);
+const C_BG: Rgb = Rgb::new(11, 13, 18);
+const C_CARD: Rgb = Rgb::new(19, 23, 34);
+const C_CARD_ALT: Rgb = Rgb::new(26, 32, 48);
+const C_BORDER: Rgb = Rgb::new(42, 50, 70);
+const C_FG: Rgb = Rgb::new(243, 245, 248);
+const C_MUTED: Rgb = Rgb::new(148, 163, 184);
+const C_ACCENT: Rgb = Rgb::new(34, 211, 238);
+const C_GREEN: Rgb = Rgb::new(52, 211, 153);
+const C_WARN: Rgb = Rgb::new(251, 191, 36);
+const C_DANGER: Rgb = Rgb::new(248, 113, 113);
 
 #[derive(Parser, Debug)]
-#[command(name = "pico-desktop", about = "Lightweight Pico Desktop Companion")]
+#[command(name = "pico-gui", about = "Pico Desktop Companion")]
 struct Args {
     /// Launch in compact single-pill mode (default)
     #[arg(long)]
@@ -63,7 +63,10 @@ struct Args {
     /// Measure actual idle RSS/CPU over 2.5 seconds and exit with JSON metrics
     #[arg(long)]
     benchmark_self: bool,
-    /// Start with the companion window visible instead of waiting for wake activation
+    /// Start hidden in the system tray instead of showing the window immediately
+    #[arg(long)]
+    hidden: bool,
+    /// Start with the companion window visible (default)
     #[arg(long)]
     show: bool,
 }
@@ -146,6 +149,7 @@ enum UiAction {
     ClearAskHistory,
     CycleWakeUiMode,
     DismissWakeUi,
+    StartDaemon,
 }
 
 struct HitBox {
@@ -270,9 +274,8 @@ impl CompanionApp {
             WIN_H_FULL as f32
         };
         let audio_state = PlatformAudio::get_state().ok();
-        // The companion stays out of the way until requested by the user or
-        // activated by the locally verified wake phrase.
-        let initially_visible = args.show || args.expanded || args.compact || args.benchmark_self;
+        let initially_visible =
+            !args.hidden || args.show || args.expanded || args.compact || args.benchmark_self;
         visible_flag.store(initially_visible, Ordering::Release);
         Self {
             args,
@@ -730,6 +733,22 @@ impl CompanionApp {
             UiAction::DismissWakeUi => {
                 self.dismiss_wake_ui(event_loop);
             }
+            UiAction::StartDaemon => {
+                let _ = std::thread::Builder::new()
+                    .name("pico-gui-start-daemon".into())
+                    .spawn(|| {
+                        let bin = if cfg!(windows) { "pico.exe" } else { "pico" };
+                        let exe_sibling = std::env::current_exe()
+                            .ok()
+                            .and_then(|p| p.parent().map(|d| d.join(bin)));
+                        let target = exe_sibling
+                            .filter(|p| p.is_file())
+                            .unwrap_or_else(|| PathBuf::from(bin));
+                        let _ = std::process::Command::new(target).status();
+                    });
+                self.set_toast("Starting Pico wake-word daemon...");
+                self.request_redraw();
+            }
         }
     }
 
@@ -831,7 +850,7 @@ impl CompanionApp {
         let monitor_position = monitor.position();
         let monitor_size = monitor.size();
         let scale = monitor.scale_factor().max(1.0);
-        let thickness_px = 10i32;
+        let thickness_px = 18i32;
         let left = monitor_position.x;
         let top = monitor_position.y;
         let width = monitor_size.width as i32;
@@ -919,29 +938,56 @@ impl CompanionApp {
         };
         let w = size.width as i32;
         let h = size.height as i32;
-        let mut canvas = Canvas::new(&mut buffer, w, h, 1.0);
-        canvas.clear_transparent();
         let elapsed = self
             .wake_animation_started
             .map(|start| start.elapsed().as_secs_f32())
             .unwrap_or(0.0);
-        let pulse = 0.52 + (elapsed * 2.1).sin().abs() * 0.24;
-        match edge.edge {
-            HaloEdge::Top => {
-                canvas.fill_rounded_rect(Rect::new(0, 0, w, h), 2.0, C_ACCENT, pulse * 0.30);
-                canvas.fill_rounded_rect(Rect::new(0, h / 2 - 1, w, 2), 1.0, C_ACCENT, 0.95);
+        let breath = 0.78 + 0.22 * (elapsed * 3.1).sin();
+
+        let aurora = |t: f32| -> Rgb {
+            let s = (t + elapsed * 0.45).rem_euclid(1.0);
+            let cyan = Rgb::new(34, 211, 238);
+            let indigo = Rgb::new(129, 140, 248);
+            let rose = Rgb::new(244, 114, 182);
+            if s < 0.333 {
+                cyan.lerp(indigo, s * 3.0)
+            } else if s < 0.666 {
+                indigo.lerp(rose, (s - 0.333) * 3.0)
+            } else {
+                rose.lerp(cyan, (s - 0.666) * 3.0)
             }
-            HaloEdge::Bottom => {
-                canvas.fill_rounded_rect(Rect::new(0, 0, w, h), 2.0, C_ACCENT, pulse * 0.22);
-                canvas.fill_rounded_rect(Rect::new(0, h / 2 - 1, w, 2), 1.0, C_ACCENT, 0.75);
-            }
-            HaloEdge::Left => {
-                canvas.fill_rounded_rect(Rect::new(0, 0, w, h), 2.0, C_ACCENT, pulse * 0.26);
-                canvas.fill_rounded_rect(Rect::new(w / 2 - 1, 0, 2, h), 1.0, C_ACCENT, 0.90);
-            }
-            HaloEdge::Right => {
-                canvas.fill_rounded_rect(Rect::new(0, 0, w, h), 2.0, C_ACCENT, pulse * 0.26);
-                canvas.fill_rounded_rect(Rect::new(w / 2 - 1, 0, 2, h), 1.0, C_ACCENT, 0.90);
+        };
+
+        for y in 0..h {
+            for x in 0..w {
+                let (along, dist_norm) = match edge.edge {
+                    HaloEdge::Top => (x as f32 / w.max(1) as f32, y as f32 / h.max(1) as f32),
+                    HaloEdge::Bottom => (
+                        1.0 - (x as f32 / w.max(1) as f32),
+                        (h - 1 - y) as f32 / h.max(1) as f32,
+                    ),
+                    HaloEdge::Left => (
+                        1.0 - (y as f32 / h.max(1) as f32),
+                        x as f32 / w.max(1) as f32,
+                    ),
+                    HaloEdge::Right => (
+                        y as f32 / h.max(1) as f32,
+                        (w - 1 - x) as f32 / w.max(1) as f32,
+                    ),
+                };
+                let falloff = (1.0 - dist_norm).clamp(0.0, 1.0).powf(2.4);
+                let rim = if dist_norm < 0.14 {
+                    1.0
+                } else {
+                    falloff * 0.85
+                };
+                let alpha = (rim * breath).clamp(0.0, 0.96);
+                let c = aurora(along);
+                let pr = ((c.r as f32) * alpha).round() as u32;
+                let pg = ((c.g as f32) * alpha).round() as u32;
+                let pb = ((c.b as f32) * alpha).round() as u32;
+                let pa = (alpha * 255.0).round() as u32;
+                buffer[(y * w + x) as usize] = (pa << 24) | (pr << 16) | (pg << 8) | pb;
             }
         }
         let _ = buffer.present();
@@ -2735,6 +2781,24 @@ impl CompanionApp {
                         action: UiAction::ToggleDaemonMute,
                         is_slider: false,
                     });
+                } else {
+                    let start_button = Rect::new(log_w - 132, 190, 108, 23);
+                    cv.fill_rounded_rect(start_button, 7.0, C_ACCENT, 1.0);
+                    cv.draw_text_clipped(
+                        fonts,
+                        "Start Daemon",
+                        start_button.x + 12,
+                        196,
+                        88,
+                        10.5,
+                        true,
+                        C_BG,
+                    );
+                    self.hit_boxes.push(HitBox {
+                        rect: start_button,
+                        action: UiAction::StartDaemon,
+                        is_slider: false,
+                    });
                 }
 
                 // Engine identity and execution surface
@@ -2754,7 +2818,7 @@ impl CompanionApp {
                 );
                 cv.draw_text_clipped(
                     fonts,
-                    "3.3M parameters   ·   Quantized INT8",
+                    "3.3M parameters  |  Quantized INT8  |  Native Rust",
                     22,
                     286,
                     log_w - 44,
@@ -3473,7 +3537,7 @@ fn spawn_background_workers(
                                 .as_ref()
                                 .is_some_and(|s| s.wake_word_enabled && s.wake_word_ready)
                             {
-                                Duration::from_millis(300)
+                                Duration::from_millis(120)
                             } else {
                                 Duration::from_secs(6)
                             };

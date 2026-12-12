@@ -1,6 +1,6 @@
 # Installing Pico
 
-Pico's source installers bootstrap the supported compiler toolchain and native dependencies, build the locked Rust workspace, provision the pinned CPython 3.12 wake-word runtime in a private per-install environment, and install the application for the current user. They are designed to be safe on machines that already have commands, application directories, service files, or user configuration with similar names.
+Pico's source installers bootstrap the supported compiler toolchain and native dependencies, build the locked Rust workspace, validate the native Sherpa-ONNX wake-word model, and install the application for the current user. They are designed to be safe on machines that already have commands, application directories, service files, or user configuration with similar names.
 
 ## One-command installation
 
@@ -14,7 +14,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
 
 Or double-click `Run-Pico.bat`.
 
-The installer uses Windows Package Manager (`winget`) to install Rustup and Visual Studio 2022 Build Tools with the C++ workload when missing. It installs stable Rust plus `rustfmt` and `clippy`, validates the minimum supported compiler version, initializes the Visual Studio developer environment so `cl.exe` and `link.exe` are available to Cargo, and builds `pico-cli.exe` and `pico-desktop.exe` using the committed lockfile.
+The installer uses Windows Package Manager (`winget`) to install Rustup and Visual Studio 2022 Build Tools with the C++ workload when missing. It installs stable Rust plus `rustfmt` and `clippy`, validates the minimum supported compiler version, initializes the Visual Studio developer environment so `cl.exe` and `link.exe` are available to Cargo, and builds `pico.exe` and `pico-gui.exe` using the committed lockfile.
 
 The default application directory is `%LOCALAPPDATA%\Programs\Pico`. A least-privilege Scheduled Task named `Pico Assistant (User)` starts Pico in the signed-in user's interactive session. It does not run as LocalSystem. Visual Studio Build Tools may request UAC elevation. `winget` / Microsoft App Installer must be available.
 
@@ -50,7 +50,7 @@ Launch the desktop companion directly:
 ~/.local/lib/pico/bin/pico-assistant
 ```
 
-**Pico deliberately does not create or overwrite `~/.local/bin/pico`, `pico-cli`, or `pico-desktop`.** This avoids collisions with an existing command or a directory already in your PATH. The launcher lives inside Pico's dedicated application directory, and the desktop entry uses its absolute path. Your existing commands are left untouched.
+The installer links `pico` and `pico-gui` into `~/.local/bin` and registers `pico` as a systemd user service (`pico-assistant.service`) with `pico-gui --hidden` in desktop autostart.
 
 Choose a different installation directory if the default already contains unrelated files:
 
@@ -75,7 +75,7 @@ The installer provisions CPython 3 and pip/venv support, installs pinned Sherpa-
 - Isolated CPython 3.12 runtime with pinned Sherpa-ONNX neural keyword spotting dependencies.
 - Pretrained wake model downloaded on first daemon startup; no personal wake samples are collected.
 - Native build dependencies from the distribution's package manager or Microsoft's Visual Studio Build Tools package. Linux also installs `espeak-ng` as the local speech-synthesis fallback.
-- `pico-cli` headless runtime and `pico-desktop` companion.
+- `pico` wake-word daemon and `pico-gui` desktop companion.
 - Per-user startup integration; Pico itself is not installed as a privileged root or SYSTEM service.
 
 The installer does not download prebuilt Pico binaries or optional speech-to-text models. The pretrained wake model is downloaded and validated during installation; personal wake-reference recordings are not required. It does not silently broaden filesystem permissions. Review `security.allowed_directories` and `security.blocked_directories` before granting additional file access.

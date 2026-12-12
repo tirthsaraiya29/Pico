@@ -434,13 +434,16 @@ fn is_app_close_intent(t: &str) -> bool {
 }
 
 fn is_arithmetic(t: &str) -> bool {
-    if t.contains("calculate")
-        || t.contains("compute")
-        || t.contains("solve")
-        || t.contains("sqrt")
-        || t.contains("math")
-        || t.contains("eval")
-    {
+    let has_math_word = t
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .any(|w| {
+            matches!(
+                w,
+                "calculate" | "compute" | "solve" | "sqrt" | "math" | "eval" | "evaluate"
+            )
+        });
+    if has_math_word {
         return true;
     }
     // Check for math expressions like "25 * 4", "100 / 2", "12 + 45"
@@ -650,6 +653,20 @@ mod tests {
         assert_eq!(
             classifier.classify("first").primary_intent,
             UserIntent::Unknown
+        );
+
+        assert_eq!(
+            classifier
+                .classify("check my computer specs")
+                .primary_intent,
+            UserIntent::SystemDiagnostic
+        );
+
+        assert_eq!(
+            classifier
+                .classify("resolve dns for example.com")
+                .primary_intent,
+            UserIntent::NetworkUtility
         );
     }
 }

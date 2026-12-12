@@ -14,21 +14,19 @@ The model supports custom English keywords, so changing the wake phrase does not
 
 ## First-run setup
 
-The Windows and Linux installers create a private Python virtual environment under the Pico installation directory and install the pinned Sherpa-ONNX CPU runtime. The installer downloads and validates the pretrained model before enabling the per-user daemon, so first login does not block on model acquisition.
+The Windows and Linux installers run `pico --setup-wakeword` to download and validate the pretrained Sherpa-ONNX model natively in Rust before enabling the per-user daemon, so first login does not block on model acquisition. No Python runtime is required.
 
 To initialise or verify the runtime manually:
 
 ### Windows
 
     Set-Location "$env:LOCALAPPDATA\Programs\Pico"
-    .\pico-cli.exe --config .\configs\pico.toml wakeword setup
-    .\pico-cli.exe --config .\configs\pico.toml wakeword status
+    .\pico.exe --config .\configs\pico.toml --setup-wakeword
 
 ### Linux
 
     cd "$HOME/.local/lib/pico"
-    ./pico-cli --config "$HOME/.config/pico/pico.toml" wakeword setup
-    ./pico-cli --config "$HOME/.config/pico/pico.toml" wakeword status
+    ./pico --config "$HOME/.config/pico/pico.toml" --setup-wakeword
 
 The model is stored below the configured wake-word model directory (default: data/wakeword/sherpa-kws). Existing legacy .rpw reference files are left untouched; old config paths ending in .rpw are mapped to a separate sherpa-kws directory.
 

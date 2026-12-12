@@ -2,7 +2,21 @@
 set -Eeuo pipefail
 umask 077
 
-ROOT="$(cd -- "$(dirname -- "$0")" && pwd -P)"
+ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]:-$0}")" && pwd -P)"
+if [[ ! -f "$ROOT/Cargo.toml" ]]; then
+    SRC_DIR="${PICO_SRC_DIR:-$HOME/.local/share/pico-src}"
+    BRANCH="${PICO_BRANCH:-fixes}"
+    command -v git >/dev/null 2>&1 || { printf 'Pico installer: git is required for one-line install.\n' >&2; exit 1; }
+    mkdir -p -- "$(dirname -- "$SRC_DIR")"
+    if [[ -d "$SRC_DIR/.git" ]]; then
+        git -C "$SRC_DIR" fetch --depth 1 origin "$BRANCH"
+        git -C "$SRC_DIR" checkout -q "$BRANCH"
+        git -C "$SRC_DIR" reset --hard "origin/$BRANCH"
+    else
+        git clone --depth 1 --branch "$BRANCH" https://github.com/tirthsaraiya29/Pico.git "$SRC_DIR"
+    fi
+    ROOT="$SRC_DIR"
+fi
 HOME_DIR="$HOME"
 XDG_CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME_DIR/.config}"
 INSTALL_ROOT="${PICO_INSTALL_DIR:-$HOME_DIR/.local/lib/pico}"
@@ -53,8 +67,6 @@ rollback() {
     restore_path "$INSTALL_ROOT/bin/pico-assistant" launcher
     restore_path "$INSTALL_ROOT/pico-desktop" desktop
     restore_path "$INSTALL_ROOT/pico-cli" cli
-    restore_path "$INSTALL_ROOT/pico-wakeword.py" wakeword
-    if [[ "$runtime_created" == true ]]; then rm -rf -- "$INSTALL_ROOT/.runtime"; fi
     if [[ "$config_created" == true ]]; then rm -f -- "$CONFIG_ROOT/pico.toml"; rmdir -- "$CONFIG_ROOT" 2>/dev/null; fi
     systemctl --user daemon-reload >/dev/null 2>&1
     if [[ "$old_enabled" == true ]]; then systemctl --user enable pico-assistant.service >/dev/null 2>&1
@@ -90,8 +102,7 @@ exec {lock_fd}>"$BIN_ROOT/.pico-installer.lock"
 flock -n "$lock_fd" || fail "Another Pico install is running."
 
 need=0
-for tool in pkg-config curl cc c++ make cmake espeak-ng python3; do command -v "$tool" >/dev/null 2>&1 || need=1; done
-python3 -m venv --help >/dev/null 2>&1 || need=1
+for tool in pkg-config curl cc c++ make cmake espeak-ng playerctl; do command -v "$tool" >/dev/null 2>&1 || need=1; done
 if command -v pkg-config >/dev/null 2>&1; then
     pkg-config --exists alsa && pkg-config --exists wayland-client && pkg-config --exists xkbcommon || need=1
 else need=1; fi
@@ -99,17 +110,16 @@ if (( need )); then
     command -v sudo >/dev/null 2>&1 || fail "sudo is required to install missing native dependencies."
     if command -v apt-get >/dev/null 2>&1; then
         sudo apt-get update
-        sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends build-essential cmake pkg-config libasound2-dev libwayland-dev libxkbcommon-dev espeak-ng curl ca-certificates python3 python3-venv python3-pip
+        sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends build-essential cmake pkg-config libasound2-dev libwayland-dev libxkbcommon-dev espeak-ng playerctl curl ca-certificates git
     elif command -v dnf >/dev/null 2>&1; then
-        sudo dnf install -y gcc gcc-c++ make cmake pkgconf-pkg-config alsa-lib-devel wayland-devel libxkbcommon-devel espeak-ng curl ca-certificates python3 python3-pip
+        sudo dnf install -y gcc gcc-c++ make cmake pkgconf-pkg-config alsa-lib-devel wayland-devel libxkbcommon-devel espeak-ng playerctl curl ca-certificates git
     elif command -v pacman >/dev/null 2>&1; then
-        sudo pacman -S --needed --noconfirm base-devel cmake pkgconf alsa wayland libxkbcommon espeak-ng curl ca-certificates python python-pip
+        sudo pacman -S --needed --noconfirm base-devel cmake pkgconf alsa wayland libxkbcommon espeak-ng playerctl curl ca-certificates git
     elif command -v zypper >/dev/null 2>&1; then
-        sudo zypper --non-interactive install gcc gcc-c++ make cmake pkg-config alsa-devel wayland-devel libxkbcommon-devel espeak-ng curl ca-certificates python3 python3-pip python3-venv
+        sudo zypper --non-interactive install gcc gcc-c++ make cmake pkg-config alsa-devel wayland-devel libxkbcommon-devel espeak-ng playerctl curl ca-certificates git
     else fail "Unsupported package manager (apt, dnf, pacman, zypper supported)."; fi
 fi
-for tool in pkg-config curl cc c++ make cmake espeak-ng python3; do command -v "$tool" >/dev/null 2>&1 || fail "Missing dependency after bootstrap: $tool"; done
-python3 -m venv --help >/dev/null 2>&1 || fail "Python venv support is unavailable."
+for tool in pkg-config curl cc c++ make cmake espeak-ng; do command -v "$tool" >/dev/null 2>&1 || fail "Missing dependency after bootstrap: $tool"; done
 pkg-config --exists alsa || fail "ALSA development files unavailable."
 pkg-config --exists wayland-client || fail "Wayland development files unavailable."
 pkg-config --exists xkbcommon || fail "XKB development files unavailable."
@@ -148,7 +158,7 @@ fi
 # Preserve all such entries. Only replace exact managed destinations when
 # ownership is established by our marker or the recognised legacy service.
 if [[ "$owned" != true && "$legacy" != true ]]; then
-    for managed in "$INSTALL_ROOT/pico-cli" "$INSTALL_ROOT/pico-desktop" "$INSTALL_ROOT/pico-wakeword.py" "$INSTALL_ROOT/bin/pico-assistant" "$INSTALL_ROOT/uninstall.sh" "$INSTALL_ROOT/$MANIFEST"; do
+    for managed in "$INSTALL_ROOT/pico" "$INSTALL_ROOT/pico-gui" "$INSTALL_ROOT/bin/pico-assistant" "$INSTALL_ROOT/uninstall.sh" "$INSTALL_ROOT/$MANIFEST"; do
         if has_path "$managed"; then
             # Never execute or blindly discard an unverified occupant. Regular
             # files and symlinks are preserved in a durable backup before the
@@ -185,30 +195,12 @@ stage="$(mktemp -d "${TMPDIR:-/tmp}/pico-install.XXXXXX")"
 mkdir -p "$stage/backup"
 printf 'Building Pico with locked release dependencies...\n'
 (cd "$ROOT" && cargo +stable build --locked --release --manifest-path "$ROOT/Cargo.toml" -p pico-cli -p pico-desktop)
-for binary in pico-cli pico-desktop; do
+for binary in pico pico-gui; do
     source="$ROOT/target/release/$binary"
     [[ -x "$source" && -f "$source" ]] || fail "Build did not produce executable: $source"
     install -m 0755 "$source" "$stage/$binary"
 done
 [[ -f "$ROOT/configs/pico.toml" ]] || fail "Default configuration missing."
-[[ -f "$ROOT/scripts/wakeword_service.py" && -f "$ROOT/scripts/wakeword-requirements.txt" ]] || fail "Neural wake-word worker or pinned requirements are missing from the source checkout."
-
-# Build the inference runtime in staging; never alter an existing user runtime.
-runtime_staged=false
-if has_path "$INSTALL_ROOT/.runtime"; then
-    runtime_python="$INSTALL_ROOT/.runtime/bin/python"
-    runtime_marker="$INSTALL_ROOT/.runtime/.pico-runtime-manifest"
-    [[ -x "$runtime_python" && -f "$runtime_marker" ]] || fail "Existing .runtime is not a verified Pico Python environment; left untouched: $INSTALL_ROOT/.runtime"
-    [[ "$(cat -- "$runtime_marker")" == "pico-wake-runtime-v1" ]] || fail "Existing .runtime has an unrecognized ownership marker; left untouched: $INSTALL_ROOT/.runtime"
-    "$runtime_python" -c "import importlib.metadata as m, numpy, sherpa_onnx; assert m.version('sherpa-onnx') == '2.0.3' and m.version('sentencepiece') == '0.2.3'" || fail "Existing wake runtime is incomplete or has incompatible pinned packages; left untouched: $INSTALL_ROOT/.runtime"
-else
-    python3 -m venv "$stage/.runtime"
-    "$stage/.runtime/bin/python" -m pip install --no-input --disable-pip-version-check -r "$ROOT/scripts/wakeword-requirements.txt"
-    printf '%s\n' 'pico-wake-runtime-v1' > "$stage/.runtime/.pico-runtime-manifest"
-    chmod 0600 "$stage/.runtime/.pico-runtime-manifest"
-    "$stage/.runtime/bin/python" "$ROOT/scripts/wakeword_service.py" --self-test --verify-model --model-dir "$INSTALL_ROOT/data/wakeword/sherpa-kws" --phrase Pico || fail "Neural wake-word runtime validation failed."
-    runtime_staged=true
-fi
 
 # Preserve unverified occupants of managed paths in a durable backup.
 if (("${#conflict_paths[@]}")); then
@@ -237,7 +229,7 @@ After=default.target
 [Service]
 Type=simple
 WorkingDirectory=$INSTALL_ROOT
-ExecStart=$INSTALL_ROOT/pico-cli --config $CONFIG_ROOT/pico.toml daemon
+ExecStart=$INSTALL_ROOT/pico --_worker --config $CONFIG_ROOT/pico.toml
 Restart=on-failure
 RestartSec=2
 TimeoutStopSec=15
@@ -259,15 +251,15 @@ cat > "$stage/pico-assistant" <<EOF
 #!/usr/bin/env bash
 # $VERSION
 set -Eeuo pipefail
-exec "$INSTALL_ROOT/pico-desktop" "\$@"
+exec "$INSTALL_ROOT/pico-gui" "\$@"
 EOF
 cat > "$stage/pico.desktop" <<EOF
 [Desktop Entry]
 # $VERSION
 Type=Application
-Name=Pico Companion
+Name=Pico
 Comment=Local voice and desktop companion
-Exec=$INSTALL_ROOT/bin/pico-assistant
+Exec=$INSTALL_ROOT/pico-gui --hidden
 Terminal=false
 X-GNOME-Autostart-enabled=true
 Categories=Utility;
@@ -276,9 +268,8 @@ EOF
 transaction_started=true
 mkdir -p "$INSTALL_ROOT/bin" "$CONFIG_ROOT" "$UNIT_DIR" "$AUTOSTART_DIR"
 if [[ ! -f "$CONFIG_ROOT/pico.toml" ]]; then install -m 0600 "$ROOT/configs/pico.toml" "$CONFIG_ROOT/pico.toml"; config_created=true; fi
-save_path "$INSTALL_ROOT/pico-cli" cli
-save_path "$INSTALL_ROOT/pico-wakeword.py" wakeword
-save_path "$INSTALL_ROOT/pico-desktop" desktop
+save_path "$INSTALL_ROOT/pico" cli
+save_path "$INSTALL_ROOT/pico-gui" desktop
 save_path "$INSTALL_ROOT/bin/pico-assistant" launcher
 save_path "$INSTALL_ROOT/uninstall.sh" uninstall
 save_path "$INSTALL_ROOT/$MANIFEST" manifest
@@ -286,13 +277,9 @@ save_path "$UNIT_FILE" unit
 save_path "$AUTOSTART_FILE" autostart
 save_path "$PATH_LAUNCHER" path
 
-atomic_install "$stage/pico-cli" "$INSTALL_ROOT/pico-cli" 0755
-atomic_install "$ROOT/scripts/wakeword_service.py" "$INSTALL_ROOT/pico-wakeword.py" 0644
-if [[ "$runtime_staged" == true ]]; then
-    mv -- "$stage/.runtime" "$INSTALL_ROOT/.runtime"
-    runtime_created=true
-fi
-atomic_install "$stage/pico-desktop" "$INSTALL_ROOT/pico-desktop" 0755
+atomic_install "$stage/pico" "$INSTALL_ROOT/pico" 0755
+(cd "$INSTALL_ROOT" && "$INSTALL_ROOT/pico" --config "$CONFIG_ROOT/pico.toml" --setup-wakeword) || fail "Neural wake-word runtime validation failed."
+atomic_install "$stage/pico-gui" "$INSTALL_ROOT/pico-gui" 0755
 atomic_install "$stage/pico-assistant" "$INSTALL_ROOT/bin/pico-assistant" 0755
 atomic_install "$ROOT/uninstall.sh" "$INSTALL_ROOT/uninstall.sh" 0755
 printf '%s\n' "$VERSION" > "$stage/manifest"
@@ -300,7 +287,8 @@ atomic_install "$stage/manifest" "$INSTALL_ROOT/$MANIFEST" 0600
 atomic_install "$stage/pico-assistant.service" "$UNIT_FILE" 0644
 atomic_install "$stage/pico.desktop" "$AUTOSTART_FILE" 0644
 
-# A namespaced command is safe; the generic ~/.local/bin/pico is never created or touched.
+ln -sf -- "$INSTALL_ROOT/pico" "$BIN_ROOT/pico"
+ln -sf -- "$INSTALL_ROOT/pico-gui" "$BIN_ROOT/pico-gui"
 tmp_link="$BIN_ROOT/.pico-assistant-link.$$"
 ln -s -- "$INSTALL_ROOT/bin/pico-assistant" "$tmp_link"
 mv -fT -- "$tmp_link" "$PATH_LAUNCHER"
@@ -311,15 +299,8 @@ systemctl --user is-active --quiet pico-assistant.service || fail "Pico service 
 
 committed=true
 printf '\nPico installed successfully.\n'
-printf 'Application directory: %s\n' "$INSTALL_ROOT"
-printf 'Command: %s\n' "$PATH_LAUNCHER"
-printf 'Direct launcher: %s/bin/pico-assistant\n' "$INSTALL_ROOT"
-printf 'Configuration: %s/pico.toml\n' "$CONFIG_ROOT"
-printf 'Rust toolchain: %s\n' "$(rustc +stable --version)"
-printf 'Runtime: pico-assistant.service (enabled at login)\n'
-printf 'Wake engine: Sherpa-ONNX neural KWS (English, CPU, no voice enrollment)\n'
-printf 'Desktop autostart: %s\n' "$AUTOSTART_FILE"
-printf 'Existing ~/.local/bin/pico was not created, replaced or removed.\n'
-printf 'Uninstall: %s/uninstall.sh [--purge-data]\n' "$INSTALL_ROOT"
-if [[ ":$PATH:" != *":$BIN_ROOT:"* ]]; then printf 'Add %s to PATH to run pico-assistant by name.\n' "$BIN_ROOT"; fi
-printf 'Existing configuration is preserved; defaults are copied only on first install.\n'
+printf 'Start wake-word daemon: pico (or pico --log for live logs)\n'
+printf 'Stop wake-word daemon:  pico stop\n'
+printf 'Launch GUI:             pico-gui\n'
+printf 'Uninstall:              %s/uninstall.sh [--purge-data]\n' "$INSTALL_ROOT"
+if [[ ":$PATH:" != *":$BIN_ROOT:"* ]]; then printf 'Add %s to PATH to run pico and pico-gui by name.\n' "$BIN_ROOT"; fi

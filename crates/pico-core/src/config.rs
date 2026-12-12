@@ -168,9 +168,6 @@ pub struct VoiceConfig {
     /// Optional explicit path to the Whisper `.bin` / ONNX model
     #[serde(default)]
     pub whisper_model: Option<PathBuf>,
-    /// Optional explicit path to the Python interpreter for local ASR scripts
-    #[serde(default)]
-    pub python_binary: Option<PathBuf>,
     /// Enable push-to-talk mode rather than continuous VAD
     pub push_to_talk: bool,
     /// Keyboard key code for push-to-talk trigger
@@ -225,7 +222,7 @@ impl Default for WakeWordConfig {
             enabled: true,
             phrase: "Pico".into(),
             model_path: PathBuf::from("data/wakeword/sherpa-kws"),
-            threshold: 0.25,
+            threshold: 0.20,
             averaged_threshold: 0.22,
             activation_window_seconds: 10,
         }
@@ -300,7 +297,7 @@ impl Default for VoiceConfig {
     fn default() -> Self {
         Self {
             vad_threshold: 0.015,
-            silence_duration_ms: 700,
+            silence_duration_ms: 450,
             stt_engine: "auto".into(),
             tts_engine: "auto".into(),
             voice_name: None,
@@ -309,7 +306,6 @@ impl Default for VoiceConfig {
             piper_model: None,
             whisper_binary: None,
             whisper_model: None,
-            python_binary: None,
             push_to_talk: false,
             ptt_key: "Space".into(),
             wake_word: WakeWordConfig::default(),
