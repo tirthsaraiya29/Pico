@@ -594,6 +594,42 @@ impl PlatformSpeechRecognizer {
         self.whisper_binary.as_deref()
     }
 
+    /// Verifies that the configured STT backend is available (mock, whisper CLI, or native ONNX ASR).
+    pub fn health_check(&self) -> Result<()> {
+        if self.stt_engine.eq_ignore_ascii_case("mock") {
+            return Ok(());
+        }
+
+        let whisper_cli_ready = self.whisper_binary.as_ref().is_some_and(|binary| binary.is_file())
+            && self.whisper_model.as_ref().is_some_and(|model| {
+                std::fs::metadata(model)
+                    .map(|metadata| metadata.is_file() && metadata.len() > 1024 * 1024)
+                    .unwrap_or(false)
+            });
+        if self.stt_engine.eq_ignore_ascii_case("whisper") && whisper_cli_ready {
+            return Ok(());
+        }
+
+        let mut guard = self.engine.lock().unwrap_or_else(|e| e.into_inner());
+        if guard.is_some() {
+            return Ok(());
+        }
+        match NativeAsrEngine::load_for_engine(&self.stt_engine) {
+            Ok(eng) => {
+                *guard = Some(eng);
+                Ok(())
+            }
+            Err(_)
+                if whisper_cli_ready
+                    && !self.stt_engine.eq_ignore_ascii_case("parakeet")
+                    && !self.stt_engine.eq_ignore_ascii_case("moonshine") =>
+            {
+                Ok(())
+            }
+            Err(err) => Err(PicoError::SpeechRecognition(err)),
+        }
+    }
+
     /// Converts 16kHz mono PCM i16 samples to a standard WAV byte buffer in-memory.
     pub fn samples_to_wav_bytes(samples: &[i16]) -> Result<Vec<u8>> {
         let mut buffer = Cursor::new(Vec::with_capacity(samples.len() * 2 + 44));
@@ -758,6 +794,16 @@ impl SpeechRecognizer for PlatformSpeechRecognizer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mock_stt_backend_health_check_succeeds_without_external_process() {
+        let config = VoiceConfig {
+            stt_engine: "mock".into(),
+            ..VoiceConfig::default()
+        };
+        let recognizer = PlatformSpeechRecognizer::from_config(&config);
+        assert!(recognizer.health_check().is_ok());
+    }
 
     #[test]
     fn test_wav_conversion() {
