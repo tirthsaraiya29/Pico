@@ -263,28 +263,28 @@ pub fn decode_wav_bytes_to_f32(wav_bytes: &[u8]) -> Result<(Vec<f32>, u32, u16)>
     let samples: Vec<f32> = match spec.sample_format {
         hound::SampleFormat::Float => reader
             .into_samples::<f32>()
-            .filter_map(|s| s.ok())
+            .map_while(|s| s.ok())
             .map(|s| s.clamp(-1.0, 1.0))
             .collect(),
         hound::SampleFormat::Int => match spec.bits_per_sample {
             8 => reader
                 .into_samples::<i8>()
-                .filter_map(|s| s.ok())
+                .map_while(|s| s.ok())
                 .map(|s| s as f32 / 128.0)
                 .collect(),
             16 => reader
                 .into_samples::<i16>()
-                .filter_map(|s| s.ok())
+                .map_while(|s| s.ok())
                 .map(|s| (s as f32 / 32768.0).clamp(-1.0, 1.0))
                 .collect(),
             24 => reader
                 .into_samples::<i32>()
-                .filter_map(|s| s.ok())
+                .map_while(|s| s.ok())
                 .map(|s| (s as f32 / 8_388_608.0).clamp(-1.0, 1.0))
                 .collect(),
             32 => reader
                 .into_samples::<i32>()
-                .filter_map(|s| s.ok())
+                .map_while(|s| s.ok())
                 .map(|s| (s as f32 / 2_147_483_648.0).clamp(-1.0, 1.0))
                 .collect(),
             other => {

@@ -1,16 +1,19 @@
 use clap::{Parser, Subcommand};
-use colored::*;
-use pico_audio::AudioDeviceManager;
 use pico_core::config::PicoConfig;
 use pico_core::events::PicoEvent;
-use pico_core::traits::SpeechSynthesizer;
+use pico_core::ipc::{
+    default_ipc_endpoint, default_ipc_token_path, read_ipc_token, send_ipc_request_sync,
+    IpcRequest, IpcResponse,
+};
 use pico_orchestrator::PicoRuntime;
-use pico_voice::{PlatformSpeechRecognizer, WakeWordSpotter};
+use pico_voice::WakeWordSpotter;
 use std::collections::VecDeque;
-use std::io::{self, Write};
-use std::path::PathBuf;
+use std::fs::{self, OpenOptions};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::sync::Arc;
 use tokio::sync::Mutex;
+use tracing::{error, info, warn};
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
 #[derive(Parser)]
@@ -18,11 +21,28 @@ use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
     name = "pico",
     author = "Tirth Saraiya",
     version = "0.1.0",
-    about = "Real-time, local-first autonomous voice assistant in Rust"
+    about = "Local-first wake-word & assistant daemon for Pico"
 )]
 struct Cli {
-    #[arg(short, long, value_name = "FILE", default_value = "configs/pico.toml")]
-    config: PathBuf,
+    /// Path to configuration file
+    #[arg(short, long, value_name = "FILE")]
+    config: Option<PathBuf>,
+
+    /// Run in foreground and stream real-time logs to the console
+    #[arg(long)]
+    log: bool,
+
+    /// Internal flag for detached background daemon worker
+    #[arg(long = "_worker", hide = true)]
+    worker: bool,
+
+    /// Download and verify the local wake-word model (used by installers)
+    #[arg(long = "setup-wakeword", hide = true)]
+    setup_wakeword: bool,
+
+    /// Print structured JSON subsystem diagnostics
+    #[arg(long, hide = true)]
+    doctor: bool,
 
     #[command(subcommand)]
     command: Option<Commands>,
@@ -30,60 +50,8 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
-    /// Start real-time hands-free voice assistant mode (Default)
-    Voice,
-    /// Run headless assistant runtime with authenticated local IPC server for companion UI
-    Daemon {
-        /// Disable microphone voice capture (IPC text prompts only)
-        #[arg(long)]
-        no_voice: bool,
-    },
-    /// List all registered tools and their schemas
-    Tools,
-    /// Enumerate audio input and output devices
-    Devices,
-    /// Manage the local wake-phrase model
-    Wakeword {
-        #[command(subcommand)]
-        action: WakewordAction,
-    },
-    /// Continuous learning controls, checkpoints, and experience dataset
-    Learn {
-        #[command(subcommand)]
-        action: Option<LearnAction>,
-    },
-    /// Run diagnostic environment health checks
-    Doctor {
-        /// Output structured JSON diagnostics
-        #[arg(long)]
-        json: bool,
-    },
-    /// Generate a fresh configuration file
-    InitConfig {
-        #[arg(short, long, default_value = "configs/pico.toml")]
-        output: PathBuf,
-    },
-}
-
-#[derive(Subcommand)]
-enum WakewordAction {
-    /// Download and initialise the local neural keyword-spotting model
-    Setup,
-    /// Show local neural wake-word runtime readiness
-    Status,
-}
-
-#[derive(Subcommand)]
-enum LearnAction {
-    /// Show current learning statistics and active model checkpoint
-    Status,
-    /// Trigger continuous learning training cycle and promotion evaluation
-    Train,
-    /// Roll back to a previous model checkpoint
-    Rollback {
-        #[arg(short, long)]
-        version: Option<String>,
-    },
+    /// Stop the running background Pico wake-word daemon
+    Stop,
 }
 
 type PendingConfirmation = (String, String, String, tokio::time::Instant);
@@ -101,457 +69,308 @@ fn take_pending_confirmation_for_session(
     queue.remove(index)
 }
 
-#[tokio::main]
-async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
-    tracing_subscriber::registry()
-        .with(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "info,pico=debug".into()),
-        )
-        .with(
-            tracing_subscriber::fmt::layer()
-                .with_target(false)
-                .without_time(),
-        )
-        .init();
-
-    let cli = Cli::parse();
-
-    // Default to Commands::Voice: commands are strictly accepted by voice
-    match cli.command.unwrap_or(Commands::Voice) {
-        Commands::InitConfig { output } => {
-            let config = PicoConfig::default();
-            if let Some(parent) = output.parent() {
-                std::fs::create_dir_all(parent)?;
-            }
-            let toml_str = toml::to_string_pretty(&config)?;
-            std::fs::write(&output, toml_str)?;
-            println!(
-                "{} Generated configuration at {}",
-                "[OK]".green().bold(),
-                output.display()
-            );
+fn state_dir() -> PathBuf {
+    #[cfg(target_os = "windows")]
+    {
+        if let Ok(local) = std::env::var("LOCALAPPDATA") {
+            return PathBuf::from(local).join("Pico");
         }
-        Commands::Tools => {
-            let config = load_or_default_config(&cli.config);
-            let runtime = PicoRuntime::new(config)?;
-            let tools = runtime.registry().all_tools();
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        if let Ok(state) = std::env::var("XDG_STATE_HOME") {
+            return PathBuf::from(state).join("pico");
+        }
+        if let Ok(home) = std::env::var("HOME") {
+            return PathBuf::from(home).join(".local/state/pico");
+        }
+    }
+    std::env::temp_dir().join("pico")
+}
 
-            println!(
-                "{}",
-                format!("Registered Tools Ecosystem ({} total):", tools.len())
-                    .cyan()
-                    .bold()
-            );
-            println!("{:-<75}", "");
-            for tool in tools {
-                println!(
-                    "  {: <32} [{:?}] - {}",
-                    tool.name().bold(),
-                    tool.permission_tier(),
-                    tool.description()
-                );
+fn pid_file_path() -> PathBuf {
+    state_dir().join("pico.pid")
+}
+
+fn log_file_path() -> PathBuf {
+    state_dir().join("pico.log")
+}
+
+fn default_config_path() -> PathBuf {
+    #[cfg(not(target_os = "windows"))]
+    {
+        if let Ok(cfg) = std::env::var("XDG_CONFIG_HOME") {
+            let p = PathBuf::from(cfg).join("pico/pico.toml");
+            if p.is_file() {
+                return p;
             }
         }
-        Commands::Devices => {
-            println!("{}", "Audio Devices Hardware Scan:".cyan().bold());
-            let inputs = AudioDeviceManager::list_input_devices().unwrap_or_default();
-            println!(
-                "\n{} ({}):",
-                "Microphones (Input)".green().bold(),
-                inputs.len()
-            );
-            for (idx, dev) in inputs.iter().enumerate() {
-                println!("  [{}] {:?}", idx, dev);
-            }
-
-            let outputs = AudioDeviceManager::list_output_devices().unwrap_or_default();
-            println!(
-                "\n{} ({}):",
-                "Speakers (Output)".green().bold(),
-                outputs.len()
-            );
-            for (idx, dev) in outputs.iter().enumerate() {
-                println!("  [{}] {:?}", idx, dev);
+        if let Ok(home) = std::env::var("HOME") {
+            let p = PathBuf::from(home).join(".config/pico/pico.toml");
+            if p.is_file() {
+                return p;
             }
         }
-        Commands::Wakeword { action } => {
-            let config = load_or_default_config(&cli.config);
-            let phrase = config.voice.wake_word.phrase.clone();
-            let model_path = WakeWordSpotter::model_path(&config.voice.wake_word);
-            match WakeWordSpotter::load(&config.voice.wake_word) {
-                Ok(spotter) => {
-                    println!(
-                        "{} Neural wake phrase '{}' is ready.",
-                        "[READY]".green().bold(),
-                        phrase
-                    );
-                    println!("  Engine: Sherpa-ONNX streaming Zipformer KWS (CPU)");
-                    println!("  Language: English");
-                    println!("  Model: {}", model_path.display());
-                    println!("  Local audio: microphone frames are never uploaded.");
-                    if matches!(action, WakewordAction::Setup) {
-                        println!("  First-run model setup completed.");
-                    }
-                    drop(spotter);
-                }
-                Err(error) => {
-                    eprintln!("{} {}", "[NOT READY]".red().bold(), error);
-                    std::process::exit(1);
-                }
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            let p = dir.join("configs/pico.toml");
+            if p.is_file() {
+                return p;
             }
         }
-        Commands::Learn { action } => {
-            let config = load_or_default_config(&cli.config);
-            let runtime = PicoRuntime::new(config)?;
-            let learning = runtime.learning();
+    }
+    PathBuf::from("configs/pico.toml")
+}
 
-            match action.unwrap_or(LearnAction::Status) {
-                LearnAction::Status => {
-                    let stats = learning.stats()?;
-                    println!("{}", "Continuous Learning Status:".cyan().bold());
-                    println!("  Total Observations:    {}", stats.total_observations);
-                    println!(
-                        "  Active Checkpoint:     {}",
-                        stats.active_version.green().bold()
-                    );
-                    println!(
-                        "  Top-1 Benchmark Acc:   {:.2}%",
-                        stats.top1_accuracy * 100.0
-                    );
-                    println!(
-                        "  Top-3 Benchmark Recall: {:.2}%",
-                        stats.top3_recall * 100.0
-                    );
-                    println!("  Available Checkpoints: {}", stats.available_checkpoints);
-                }
-                LearnAction::Train => {
-                    println!(
-                        "{}",
-                        "Triggering continuous learning evaluation and training cycle...".cyan()
-                    );
-                    let default_weights = pico_inference::ranking::RankingWeights::default();
-                    if let Some((_, new_ver, metrics)) =
-                        learning.train_and_evaluate(&default_weights)?
-                    {
-                        println!(
-                            "{} New model checkpoint promoted! Version: {}",
-                            "[PROMOTED]".green().bold(),
-                            new_ver
-                        );
-                        println!("  Top-1 Accuracy: {:.2}%", metrics.top1_accuracy * 100.0);
-                        println!("  Top-3 Recall:   {:.2}%", metrics.top3_recall * 100.0);
-                        println!("  Evaluated Samples: {}", metrics.total_samples);
-                    } else {
-                        println!(
-                            "{} Model evaluated: Did not meet promotion threshold or insufficient samples.",
-                            "[KEPT]".yellow().bold()
-                        );
-                    }
-                }
-                LearnAction::Rollback { version } => {
-                    println!("{}", "Rolling back model checkpoint...".yellow());
-                    let restored = learning.rollback(version.as_deref())?;
-                    println!(
-                        "{} Rolled back active checkpoint to: {}",
-                        "[OK]".green().bold(),
-                        restored.version
-                    );
-                }
-            }
-        }
-        Commands::Doctor { json } => {
-            let config = load_or_default_config(&cli.config);
-            let os_name = if cfg!(target_os = "windows") {
-                "Windows"
-            } else if cfg!(target_os = "linux") {
-                "Linux"
-            } else {
-                "Unix/Other"
-            };
-            let inputs = AudioDeviceManager::list_input_devices().unwrap_or_default();
-            let outputs = AudioDeviceManager::list_output_devices().unwrap_or_default();
+fn load_or_default_config(path: &Path) -> PicoConfig {
+    if path.exists() {
+        PicoConfig::load_from_file(path).unwrap_or_default()
+    } else {
+        PicoConfig::default()
+    }
+}
 
-            // Audio format conversion & resampling self-check (16k -> 48k)
-            let test_sine: Vec<f32> = (0..1600)
-                .map(|i| (i as f32 * 2.0 * std::f32::consts::PI * 440.0 / 16_000.0).sin() * 0.25)
-                .collect();
-            let resampled =
-                pico_audio::AudioResampler::process_mono_complete(16_000, 48_000, &test_sine);
-            let audio_conversion_ok = resampled.len() == 4800;
+fn is_daemon_reachable() -> bool {
+    let endpoint = default_ipc_endpoint();
+    let token_path = default_ipc_token_path();
+    let tok = read_ipc_token(&token_path);
+    matches!(
+        send_ipc_request_sync(&endpoint, tok.as_deref(), IpcRequest::Ping),
+        Ok(IpcResponse::Pong { .. })
+    )
+}
 
-            // IPC & daemon health check
-            let endpoint = pico_core::default_ipc_endpoint();
-            let token_path = pico_core::default_ipc_token_path();
-            let token_present = token_path.exists();
-            let daemon_reachable = if let Some(tok) = pico_core::read_ipc_token(&token_path) {
-                matches!(
-                    pico_core::send_ipc_request_sync(
-                        &endpoint,
-                        Some(&tok),
-                        pico_core::IpcRequest::Ping,
-                    ),
-                    Ok(pico_core::IpcResponse::Pong { .. })
-                )
-            } else {
-                false
-            };
+fn read_pid() -> Option<u32> {
+    fs::read_to_string(pid_file_path())
+        .ok()
+        .and_then(|s| s.trim().parse::<u32>().ok())
+}
 
-            // STT configuration check
-            let stt_engine = config.voice.stt_engine.clone();
-            let stt_config_valid = config.voice.validate().is_ok();
+fn write_pid(pid: u32) {
+    let path = pid_file_path();
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let _ = fs::write(path, pid.to_string());
+}
 
-            // TTS synthesis check
-            let tts_engine = config.voice.tts_engine.clone();
-            let tts_synth = pico_voice::PlatformSpeechSynthesizer::from_config(&config.voice);
-            let tts_voices = tts_synth.list_voices().len();
-            let (tts_synth_ok, tts_synthesis_error) = match tts_synth
-                .synthesize_audio("Pico diagnostic audio check")
-                .await
-            {
-                Ok(audio) => (
-                    !audio.samples.is_empty()
-                        && audio.sample_rate >= 8_000
-                        && audio.sample_rate <= 192_000
-                        && audio.channels > 0
-                        && audio.channels <= 8
-                        && audio.samples.iter().all(|sample| sample.is_finite()),
-                    None,
-                ),
-                Err(error) => (false, Some(error.to_string())),
-            };
+fn remove_pid() {
+    let _ = fs::remove_file(pid_file_path());
+}
 
-            let recognizer = PlatformSpeechRecognizer::from_config(&config.voice);
-            let (stt_runtime_ready, stt_runtime_error) = if stt_config_valid {
-                match recognizer.health_check() {
-                    Ok(()) => (true, None),
-                    Err(error) => (false, Some(error.to_string())),
+fn spawn_background_daemon(config_path: &Path) -> std::result::Result<(), String> {
+    if is_daemon_reachable() {
+        return Ok(());
+    }
+
+    let exe = std::env::current_exe().map_err(|e| format!("Cannot resolve pico binary: {e}"))?;
+    let log_path = log_file_path();
+    if let Some(parent) = log_path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let log_out = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&log_path)
+        .map_err(|e| format!("Cannot open log file {}: {e}", log_path.display()))?;
+    let log_err = log_out
+        .try_clone()
+        .map_err(|e| format!("Cannot clone log handle: {e}"))?;
+
+    let mut cmd = Command::new(&exe);
+    cmd.arg("--_worker")
+        .arg("--config")
+        .arg(config_path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::from(log_out))
+        .stderr(Stdio::from(log_err));
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        unsafe {
+            cmd.pre_exec(|| {
+                if libc_setsid() < 0 {
+                    return Err(std::io::Error::last_os_error());
                 }
-            } else {
-                (false, Some("STT configuration is invalid".to_string()))
-            };
-
-            if json {
-                let report = serde_json::json!({
-                    "platform": {
-                        "os": os_name,
-                        "arch": std::env::consts::ARCH,
-                    },
-                    "audio": {
-                        "input_devices": inputs.len(),
-                        "output_devices": outputs.len(),
-                        "resample_16k_to_48k_ok": audio_conversion_ok,
-                    },
-                    "ipc": {
-                        "endpoint": endpoint,
-                        "token_present": token_present,
-                        "daemon_reachable": daemon_reachable,
-                    },
-                    "voice": {
-                        "stt_engine": stt_engine,
-                        "stt_config_valid": stt_config_valid,
-                        "stt_runtime_ready": stt_runtime_ready,
-                        "stt_runtime_error": stt_runtime_error,
-                        "tts_engine": tts_engine,
-                        "discovered_voices": tts_voices,
-                        "tts_synthesis_pipeline_ok": tts_synth_ok,
-                        "tts_synthesis_error": tts_synthesis_error,
-                    },
-                    "security": {
-                        "strict_mode": config.security.policy_mode == "Strict",
-                        "require_confirmation_for_shell": config.security.require_confirmation_for_shell,
-                    }
-                });
-                println!("{}", serde_json::to_string_pretty(&report)?);
-            } else {
-                println!(
-                    "{}",
-                    "Pico Diagnostic Environment Health Check:".cyan().bold()
-                );
-                println!("{:-<60}", "");
-                println!(
-                    "  [OK] Host Platform:   {} ({})",
-                    os_name.green().bold(),
-                    std::env::consts::ARCH
-                );
-                if !inputs.is_empty() && !outputs.is_empty() {
-                    println!(
-                        "  [OK] Audio Subsystem: Microphones ({}), Speakers ({})",
-                        inputs.len().to_string().green(),
-                        outputs.len().to_string().green()
-                    );
-                } else {
-                    println!(
-                        "  {} Audio Subsystem: Input: {}, Output: {}",
-                        "[WARN]".yellow(),
-                        inputs.len(),
-                        outputs.len()
-                    );
-                }
-                println!(
-                    "  [{}] Audio Resampler: 16k -> 48k ({} samples)",
-                    if audio_conversion_ok {
-                        "OK".green()
-                    } else {
-                        "ERR".red()
-                    },
-                    resampled.len()
-                );
-                println!(
-                    "  [{}] IPC & Daemon:    endpoint={}, token={}, daemon={}",
-                    if daemon_reachable {
-                        "OK".green()
-                    } else {
-                        "INFO".yellow()
-                    },
-                    endpoint,
-                    token_present,
-                    if daemon_reachable {
-                        "reachable"
-                    } else {
-                        "offline"
-                    }
-                );
-                println!(
-                    "  [{}] Voice STT/TTS:   stt={} (runtime_ready={}), tts={} (voices={}, synth_ok={})",
-                    if stt_config_valid && stt_runtime_ready && tts_synth_ok {
-                        "OK".green()
-                    } else {
-                        "WARN".yellow()
-                    },
-                    stt_engine,
-                    stt_runtime_ready,
-                    tts_engine,
-                    tts_voices,
-                    tts_synth_ok
-                );
-                if let Some(error) = stt_runtime_error.as_deref() {
-                    println!("  {} STT readiness: {}", "[WARN]".yellow(), error);
-                }
-                if let Some(error) = tts_synthesis_error.as_deref() {
-                    println!("  {} TTS synthesis: {}", "[WARN]".yellow(), error);
-                }
-                println!(
-                    "  [OK] Security Policy: Strict Mode = {}, Require Shell Confirm = {}",
-                    (config.security.policy_mode == "Strict")
-                        .to_string()
-                        .green(),
-                    config
-                        .security
-                        .require_confirmation_for_shell
-                        .to_string()
-                        .green()
-                );
-                println!(
-                    "  [OK] Decision Core:   BM25 Retrieval + Multi-Feature Ranking + Calibrated Selection"
-                );
-                println!("{:-<60}", "");
-                println!(
-                    "{} All diagnostic checks completed.",
-                    "[DOCTOR]".cyan().bold()
-                );
-            }
-        }
-        Commands::Voice => {
-            run_voice_loop(&cli.config, true, false).await?;
-        }
-        Commands::Daemon { no_voice } => {
-            run_voice_loop(&cli.config, !no_voice, true).await?;
+                Ok(())
+            });
         }
     }
 
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // CREATE_NO_WINDOW | DETACHED_PROCESS
+        cmd.creation_flags(0x08000000 | 0x00000008);
+    }
+
+    let child = cmd
+        .spawn()
+        .map_err(|e| format!("Failed starting pico daemon: {e}"))?;
+    write_pid(child.id());
+
+    for _ in 0..40 {
+        if is_daemon_reachable() {
+            return Ok(());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
     Ok(())
 }
 
-async fn run_voice_loop(
-    config_path: &PathBuf,
-    enable_voice: bool,
-    enable_ipc: bool,
-) -> std::result::Result<(), Box<dyn std::error::Error>> {
-    let config = load_or_default_config(config_path);
-    let runtime = Arc::new(PicoRuntime::new(config)?);
-
-    // Voice and IPC confirmations share the runtime's single-use, session-bound approval manager.
-    let pending_confirm: SharedPendingConfirmation = Arc::new(Mutex::new(VecDeque::new()));
-
-    let ipc_handle = if enable_ipc {
-        Some(pico_orchestrator::start_ipc_server(runtime.clone(), None, None).await?)
-    } else {
-        None
-    };
-
-    println!(
-        "{}",
-        "==================================================".cyan()
-    );
-    println!(
-        "{}",
-        if enable_ipc {
-            "         PICO ASSISTANT DAEMON (LOCAL IPC)        "
-        } else {
-            "         PICO NATIVE AUTONOMOUS ASSISTANT         "
-        }
-        .cyan()
-        .bold()
-    );
-    if let Some(ref handle) = ipc_handle {
-        println!("  IPC Endpoint: {}", handle.endpoint().green());
+#[cfg(unix)]
+unsafe fn libc_setsid() -> i32 {
+    extern "C" {
+        fn setsid() -> i32;
     }
-    println!(
-        "{}",
-        if enable_voice && runtime.voice().wake_word_enabled() && runtime.voice().wake_word_ready()
-        {
-            "  [Wake Phrase Ready] Say 'Pico' to activate..."
-        } else if enable_voice && runtime.voice().wake_word_enabled() {
-            "  [Wake Phrase Setup Required] Run 'pico-cli wakeword setup'..."
-        } else if enable_voice {
-            "  [Voice Active] Listening for speech..."
-        } else {
-            "  [IPC Only] Voice capture disabled (--no-voice)."
-        }
-        .green()
-        .bold()
-    );
-    println!("{}", "  Press Ctrl+C to terminate.".dimmed());
-    println!(
-        "{}",
-        "==================================================".cyan()
-    );
+    setsid()
+}
 
-    let (speech_tx, mut speech_rx) = tokio::sync::mpsc::channel::<String>(16);
-    let _capture = if enable_voice {
-        match runtime.voice().start_listening(speech_tx) {
-            Ok(cap) => Some(cap),
-            Err(e) => {
-                eprintln!(
-                    "[WARN] Microphone unavailable ({}); continuing in IPC/text mode",
-                    e
-                );
-                None
+fn stop_daemon() -> std::result::Result<(), String> {
+    #[cfg(unix)]
+    {
+        let _ = Command::new("systemctl")
+            .args(["--user", "stop", "pico-assistant.service"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+    let pid = read_pid();
+    if let Some(p) = pid {
+        #[cfg(unix)]
+        {
+            let _ = Command::new("kill")
+                .args(["-TERM", &p.to_string()])
+                .status();
+            for _ in 0..30 {
+                let alive = Command::new("kill")
+                    .args(["-0", &p.to_string()])
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status()
+                    .map(|s| s.success())
+                    .unwrap_or(false);
+                if !alive {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
             }
         }
-    } else {
-        None
+        #[cfg(windows)]
+        {
+            let _ = Command::new("taskkill")
+                .args(["/PID", &p.to_string(), "/F"])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        }
+        remove_pid();
+    }
+    #[cfg(unix)]
+    {
+        // Clean up any stray worker or legacy pico-cli holding the mic/IPC socket.
+        let _ = Command::new("pkill")
+            .args(["-TERM", "-f", "pico --_worker|pico-cli"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+    Ok(())
+}
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let cli = Cli::parse();
+    let config_path = cli.config.unwrap_or_else(default_config_path);
+
+    if matches!(cli.command, Some(Commands::Stop)) {
+        stop_daemon()?;
+        return Ok(());
+    }
+
+    if cli.setup_wakeword {
+        let config = load_or_default_config(&config_path);
+        WakeWordSpotter::load(&config.voice.wake_word)?;
+        return Ok(());
+    }
+
+    if cli.doctor {
+        let config = load_or_default_config(&config_path);
+        let inputs = pico_audio::AudioDeviceManager::list_input_devices().unwrap_or_default();
+        let outputs = pico_audio::AudioDeviceManager::list_output_devices().unwrap_or_default();
+        let report = serde_json::json!({
+            "os": std::env::consts::OS,
+            "arch": std::env::consts::ARCH,
+            "daemon_reachable": is_daemon_reachable(),
+            "input_devices": inputs.len(),
+            "output_devices": outputs.len(),
+            "wake_word_enabled": config.voice.wake_word.enabled,
+            "stt_engine": config.voice.stt_engine,
+            "tts_engine": config.voice.tts_engine,
+        });
+        println!("{}", serde_json::to_string_pretty(&report)?);
+        return Ok(());
+    }
+
+    // Default `pico` invocation (no --log and no --_worker): detach silently and return.
+    if !cli.log && !cli.worker {
+        if let Err(err) = spawn_background_daemon(&config_path) {
+            eprintln!("{err}");
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
+
+    let filter = tracing_subscriber::EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
+    tracing_subscriber::registry()
+        .with(filter)
+        .with(tracing_subscriber::fmt::layer().with_target(false))
+        .init();
+
+    write_pid(std::process::id());
+    let res = run_daemon(&config_path).await;
+    remove_pid();
+    res
+}
+
+async fn run_daemon(config_path: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    let config = load_or_default_config(config_path);
+    let runtime = Arc::new(PicoRuntime::new(config)?);
+    let pending_confirm: SharedPendingConfirmation = Arc::new(Mutex::new(VecDeque::new()));
+    let ipc_handle = pico_orchestrator::start_ipc_server(runtime.clone(), None, None).await?;
+
+    info!(endpoint = %ipc_handle.endpoint(), "Pico wake-word daemon started");
+
+    let (speech_tx, mut speech_rx) = tokio::sync::mpsc::channel::<String>(16);
+    let _capture = match runtime.voice().start_listening(speech_tx) {
+        Ok(cap) => {
+            if runtime.voice().wake_word_enabled() && runtime.voice().wake_word_ready() {
+                info!(phrase = %runtime.voice().wake_word_phrase(), "Listening for wake phrase");
+            } else {
+                info!("Voice listener active");
+            }
+            Some(cap)
+        }
+        Err(e) => {
+            warn!(error = %e, "Microphone unavailable; running in IPC-only mode");
+            None
+        }
     };
     let voice_confirmation_enabled = _capture.is_some();
 
-    // Subscribe to runtime events to print diagnostic progress & mirror confirmations to IPC snapshot
     let mut event_rx = runtime.subscribe_events();
-    let ipc_shared = ipc_handle.as_ref().map(|h| Arc::clone(h.shared_state()));
+    let ipc_shared = Arc::clone(ipc_handle.shared_state());
     let pending_event_queue = pending_confirm.clone();
-    let has_ipc_confirmation_ui = ipc_shared.is_some();
     tokio::spawn(async move {
-        while let Ok(event) = event_rx.recv().await {
-            match event {
+        while let Ok(evt) = event_rx.recv().await {
+            match evt {
                 PicoEvent::WakeWordDetected {
                     phrase, sequence, ..
                 } => {
-                    println!(
-                        "\n{} Wake phrase '{}' matched (event {}).",
-                        "[WAKE]".green().bold(),
-                        phrase,
-                        sequence
-                    );
+                    info!(phrase = %phrase, sequence, "Wake phrase detected");
                 }
                 PicoEvent::WakeWordStatus {
                     ready,
@@ -560,99 +379,49 @@ async fn run_voice_loop(
                     ..
                 } => {
                     if ready {
-                        println!(
-                            "{} Wake phrase '{}' is ready.",
-                            "[WAKE]".green().bold(),
-                            phrase
-                        );
-                    } else if let Some(error) = error {
-                        println!(
-                            "{} Wake phrase unavailable: {}",
-                            "[WAKE]".yellow().bold(),
-                            error
-                        );
+                        info!(phrase = %phrase, "Wake phrase ready");
+                    } else if let Some(err) = error {
+                        warn!(phrase = %phrase, error = %err, "Wake phrase unavailable");
                     }
                 }
                 PicoEvent::VoiceActivityStarted { .. } => {
-                    print!(
-                        "\r{} Listening...                 ",
-                        "[VOICE]".green().bold()
-                    );
-                    let _ = io::stdout().flush();
+                    info!("Voice activity started");
                 }
-                PicoEvent::PlaybackInterrupted { reason, .. } => {
-                    println!("\n{} {}", "[BARGE-IN]".yellow().bold(), reason);
-                }
-                PicoEvent::DecisionSelected {
-                    action,
-                    confidence,
-                    latency_ms,
-                    ..
+                PicoEvent::TranscriptionFinalized {
+                    text, latency_ms, ..
                 } => {
-                    let act = action.unwrap_or_else(|| "direct_conversation".into());
-                    println!(
-                        "{} Decision: {} ({:.0}% confidence, {}ms)",
-                        "[DECIDE]".cyan().bold(),
-                        act.bold(),
-                        confidence * 100.0,
-                        latency_ms
-                    );
-                }
-                PicoEvent::ToolCallRequested { call, .. } => {
-                    println!(
-                        "{} Executing tool: {} with {}",
-                        "[TOOL]".yellow().bold(),
-                        call.name.bold(),
-                        call.arguments
-                    );
+                    info!(text = %text, latency_ms, "Transcription finalized");
                 }
                 PicoEvent::ToolExecutionFinished { result, .. } => {
                     {
                         let mut pending = pending_event_queue.lock().await;
                         pending.retain(|(request_id, _, _, _)| request_id != &result.call_id);
                     }
-                    if let Some(ref st) = ipc_shared {
-                        let mut pending = st.pending_confirmation.lock().await;
-                        if pending
-                            .as_ref()
-                            .is_some_and(|item| item.request_id == result.call_id)
-                        {
-                            *pending = None;
-                        }
+                    let mut pending = ipc_shared.pending_confirmation.lock().await;
+                    if pending
+                        .as_ref()
+                        .is_some_and(|item| item.request_id == result.call_id)
+                    {
+                        *pending = None;
                     }
-                    let tag = if result.success {
-                        "[OK]".green().bold()
-                    } else {
-                        "[ERR]".red().bold()
-                    };
-                    println!(
-                        "{} Tool {} completed in {}ms: {}",
-                        tag, result.name, result.execution_duration_ms, result.content
+                    info!(
+                        tool = %result.name,
+                        success = result.success,
+                        duration_ms = result.execution_duration_ms,
+                        "Tool executed"
                     );
                 }
-                PicoEvent::ObjectiveVerificationCompleted {
-                    tool,
-                    verified,
-                    evidence,
-                    ..
-                } => {
-                    let tag = if verified {
-                        "[VERIFIED]".green().bold()
-                    } else {
-                        "[UNVERIFIED]".yellow().bold()
-                    };
-                    println!("{} Objective for {}: {}", tag, tool, evidence);
-                }
                 PicoEvent::ToolPermissionPrompt {
-                    session_id,
                     call_id,
+                    session_id,
                     tool,
                     arguments,
                     reason,
                     ..
                 } => {
-                    if let Some(ref st) = ipc_shared {
-                        let mut lock = st.pending_confirmation.lock().await;
+                    info!(tool = %tool, reason = %reason, "Confirmation requested");
+                    {
+                        let mut lock = ipc_shared.pending_confirmation.lock().await;
                         *lock = Some(pico_core::PendingConfirmationView {
                             request_id: call_id.clone(),
                             session_id: session_id.map(|sid| sid.to_string()),
@@ -660,9 +429,8 @@ async fn run_voice_loop(
                             arguments_preview: arguments.to_string(),
                         });
                     }
-                    let mut voice_confirmation_queued = false;
                     if voice_confirmation_enabled {
-                        if let Some(session_id) = session_id {
+                        if let Some(sid) = session_id {
                             let mut queue = pending_event_queue.lock().await;
                             queue.retain(|(_, _, _, created_at)| {
                                 created_at.elapsed() < std::time::Duration::from_secs(15)
@@ -670,38 +438,18 @@ async fn run_voice_loop(
                             if queue.len() < 64 {
                                 queue.push_back((
                                     call_id,
-                                    session_id.to_string(),
-                                    tool.clone(),
+                                    sid.to_string(),
+                                    tool,
                                     tokio::time::Instant::now(),
                                 ));
-                                voice_confirmation_queued = true;
-                            } else {
-                                println!("{} Voice confirmation queue is full.", "[WARN]".yellow());
                             }
                         }
                     }
-                    if voice_confirmation_queued {
-                        println!(
-                            "\n{} Dangerous operation: {}\nReason: {}\nSay 'confirm' to proceed, or 'cancel' to abort.",
-                            "[CONFIRMATION REQUIRED]".magenta().bold(),
-                            tool.bold(),
-                            reason
-                        );
-                    } else if has_ipc_confirmation_ui {
-                        println!(
-                            "\n{} Dangerous operation: {}\nReason: {}\nApprove or decline this request in the companion UI.",
-                            "[CONFIRMATION REQUIRED]".magenta().bold(),
-                            tool.bold(),
-                            reason
-                        );
-                    } else {
-                        println!(
-                            "\n{} Dangerous operation: {}\nReason: {}\nNo confirmation interface is available; the action will time out and be denied.",
-                            "[CONFIRMATION REQUIRED]".magenta().bold(),
-                            tool.bold(),
-                            reason
-                        );
-                    }
+                }
+                PicoEvent::Error {
+                    component, message, ..
+                } => {
+                    warn!(component = %component, message = %message, "Runtime error");
                 }
                 _ => {}
             }
@@ -710,106 +458,69 @@ async fn run_voice_loop(
 
     let rt = runtime.clone();
     let pending_clone = pending_confirm.clone();
-    let ipc_paused_ref = ipc_handle.as_ref().map(|h| Arc::clone(h.shared_state()));
-
+    let ipc_paused_ref = Some(Arc::clone(ipc_handle.shared_state()));
     tokio::spawn(async move {
-        while let Some(user_speech) = speech_rx.recv().await {
+        while let Some(speech) = speech_rx.recv().await {
             if let Some(ref st) = ipc_paused_ref {
                 if st.voice_paused.load(std::sync::atomic::Ordering::Relaxed) {
                     continue;
                 }
             }
-            let clean_speech = user_speech.trim();
+
+            let clean_speech = speech.trim().to_string();
             if clean_speech.is_empty() {
                 continue;
             }
 
-            println!("\n{} \"{}\"", "Heard:".green().bold(), clean_speech);
-
-            // 1. Check if there is an active voice confirmation prompt awaiting user response
-            let active_session_id = rt.current_session_id().await.to_string();
-            let pending_tx = {
+            let active_sid = rt.current_session_id().await.to_string();
+            let pending_item = {
                 let mut lock = pending_clone.lock().await;
-                take_pending_confirmation_for_session(&mut lock, &active_session_id)
+                take_pending_confirmation_for_session(&mut lock, &active_sid)
             };
 
-            if let Some((req_id, session_id, tool_name, _created_at)) = pending_tx {
-                match pico_security::VoiceAuthorizer::evaluate_utterance(clean_speech, &tool_name) {
+            if let Some((req_id, session_id, tool_name, _)) = pending_item {
+                match pico_security::VoiceAuthorizer::evaluate_utterance(&clean_speech, &tool_name)
+                {
                     pico_security::VoiceAuthDecision::Approved => {
-                        match rt.respond_confirmation(&req_id, &session_id, true).await {
-                            Ok(()) => {
-                                if let Some(ref st) = ipc_paused_ref {
-                                    let mut pending = st.pending_confirmation.lock().await;
-                                    if pending
-                                        .as_ref()
-                                        .is_some_and(|item| item.request_id == req_id)
-                                    {
-                                        *pending = None;
-                                    }
+                        if rt
+                            .respond_confirmation(&req_id, &session_id, true)
+                            .await
+                            .is_ok()
+                        {
+                            if let Some(ref st) = ipc_paused_ref {
+                                let mut pending = st.pending_confirmation.lock().await;
+                                if pending
+                                    .as_ref()
+                                    .is_some_and(|item| item.request_id == req_id)
+                                {
+                                    *pending = None;
                                 }
-                                println!(
-                                    "{} User verbally confirmed action '{}'. Proceeding.",
-                                    "[APPROVED]".green().bold(),
-                                    tool_name
-                                );
-                                let _ = rt
-                                    .voice()
-                                    .speak("Confirmed. Proceeding with execution.")
-                                    .await;
                             }
-                            Err(error) => {
-                                println!(
-                                    "{} Confirmation is no longer pending: {}",
-                                    "[WARN]".yellow(),
-                                    error
-                                );
-                                let _ = rt
-                                    .voice()
-                                    .speak("That confirmation is no longer pending.")
-                                    .await;
-                            }
+                            info!(tool = %tool_name, "Confirmed action via voice");
                         }
                         continue;
                     }
                     pico_security::VoiceAuthDecision::Declined { reason } => {
-                        match rt.respond_confirmation(&req_id, &session_id, false).await {
-                            Ok(()) => {
-                                if let Some(ref st) = ipc_paused_ref {
-                                    let mut pending = st.pending_confirmation.lock().await;
-                                    if pending
-                                        .as_ref()
-                                        .is_some_and(|item| item.request_id == req_id)
-                                    {
-                                        *pending = None;
-                                    }
+                        if rt
+                            .respond_confirmation(&req_id, &session_id, false)
+                            .await
+                            .is_ok()
+                        {
+                            if let Some(ref st) = ipc_paused_ref {
+                                let mut pending = st.pending_confirmation.lock().await;
+                                if pending
+                                    .as_ref()
+                                    .is_some_and(|item| item.request_id == req_id)
+                                {
+                                    *pending = None;
                                 }
-                                println!(
-                                    "{} User verbally declined action '{}' ({}). Aborting.",
-                                    "[DECLINED]".red().bold(),
-                                    tool_name,
-                                    reason
-                                );
-                                let _ = rt.voice().speak("Cancelled. Operation was aborted.").await;
                             }
-                            Err(error) => {
-                                println!(
-                                    "{} Confirmation is no longer pending: {}",
-                                    "[WARN]".yellow(),
-                                    error
-                                );
-                                let _ = rt
-                                    .voice()
-                                    .speak("That confirmation is no longer pending.")
-                                    .await;
-                            }
+                            info!(tool = %tool_name, reason = %reason, "Declined action via voice");
+                            let _ = rt.voice().speak("Cancelled.").await;
                         }
                         continue;
                     }
                     pico_security::VoiceAuthDecision::Ambiguous { prompt } => {
-                        println!(
-                            "{} Ambiguous confirmation response. Repeating prompt.",
-                            "[WARN]".yellow()
-                        );
                         let _ = rt.voice().speak(&prompt).await;
                         let mut lock = pending_clone.lock().await;
                         lock.push_front((
@@ -823,16 +534,12 @@ async fn run_voice_loop(
                 }
             }
 
-            // 2. Normal user voice command turn
-            print!("{} Processing intent...", "[THINK]".cyan());
-            io::stdout().flush().ok();
-
-            match rt.process_turn(clean_speech, true).await {
+            match rt.process_turn(&clean_speech, true).await {
                 Ok(reply) => {
-                    println!("\n{} \"{}\"", "Spoke:".cyan().bold(), reply);
+                    info!(reply = %reply, "Turn completed");
                 }
                 Err(e) => {
-                    println!("\n{} {}", "[Voice turn error]".red(), e);
+                    error!(error = %e, "Voice turn error");
                     let _ = rt
                         .voice()
                         .speak("Sorry, I encountered an error executing that request.")
@@ -842,16 +549,33 @@ async fn run_voice_loop(
         }
     });
 
-    tokio::signal::ctrl_c().await?;
-    println!("\n{}", "Voice session ended.".yellow());
+    wait_for_shutdown_signal().await;
+    info!("Stopping Pico wake-word daemon");
+    drop(_capture);
+    drop(ipc_handle);
+    runtime.shutdown().await;
     Ok(())
 }
 
-fn load_or_default_config(path: &PathBuf) -> PicoConfig {
-    if path.exists() {
-        PicoConfig::load_from_file(path).unwrap_or_default()
-    } else {
-        PicoConfig::default()
+async fn wait_for_shutdown_signal() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{signal, SignalKind};
+        let mut sigterm = signal(SignalKind::terminate()).ok();
+        tokio::select! {
+            _ = tokio::signal::ctrl_c() => {}
+            _ = async {
+                if let Some(ref mut s) = sigterm {
+                    s.recv().await;
+                } else {
+                    std::future::pending::<()>().await;
+                }
+            } => {}
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = tokio::signal::ctrl_c().await;
     }
 }
 

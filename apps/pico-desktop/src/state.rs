@@ -14,8 +14,8 @@ pub enum ActiveTab {
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum WakeUiMode {
-    #[default]
     Nudge,
+    #[default]
     Halo,
 }
 
@@ -195,7 +195,7 @@ impl Default for CompanionState {
         Self {
             active_tab: ActiveTab::Media,
             compact_mode: true,
-            wake_ui_mode: WakeUiMode::Nudge,
+            wake_ui_mode: WakeUiMode::Halo,
             timers: Vec::new(),
             pomodoro: PomodoroState::default(),
             notes: Vec::new(),

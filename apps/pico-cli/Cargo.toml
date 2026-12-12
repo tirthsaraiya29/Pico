@@ -5,6 +5,10 @@ edition.workspace = true
 authors.workspace = true
 license.workspace = true
 
+[[bin]]
+name = "pico"
+path = "src/main.rs"
+
 [dependencies]
 pico-core = { workspace = true }
 pico-security = { workspace = true }
@@ -19,7 +23,6 @@ pico-memory = { workspace = true }
 pico-orchestrator = { workspace = true }
 tokio = { workspace = true }
 clap = { workspace = true }
-colored = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 serde_json = { workspace = true }

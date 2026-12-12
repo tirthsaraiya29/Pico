@@ -8,7 +8,22 @@ Set-StrictMode -Version Latest
 if ($env:OS -ne "Windows_NT") { throw "This installer supports Windows only." }
 $InstallDir = [System.IO.Path]::GetFullPath($InstallDir)
 $repoRoot = $PSScriptRoot
-if (-not (Test-Path -LiteralPath (Join-Path $repoRoot "Cargo.toml") -PathType Leaf)) { throw "Run this installer from the Pico source checkout." }
+if (-not $repoRoot -or -not (Test-Path -LiteralPath (Join-Path $repoRoot "Cargo.toml") -PathType Leaf)) {
+    $srcDir = Join-Path $env:LOCALAPPDATA "Pico\src"
+    $branch = if ($env:PICO_BRANCH) { $env:PICO_BRANCH } else { "fixes" }
+    if (-not (Get-Command git.exe -ErrorAction SilentlyContinue)) {
+        throw "git is required for one-line installation. Install Git for Windows or run install.ps1 from a local checkout."
+    }
+    if (Test-Path -LiteralPath (Join-Path $srcDir ".git") -PathType Container) {
+        & git.exe -C $srcDir fetch --depth 1 origin $branch
+        & git.exe -C $srcDir checkout -q $branch
+        & git.exe -C $srcDir reset --hard "origin/$branch"
+    } else {
+        New-Item -ItemType Directory -Path (Split-Path $srcDir -Parent) -Force | Out-Null
+        & git.exe clone --depth 1 --branch $branch https://github.com/tirthsaraiya29/Pico.git $srcDir
+    }
+    $repoRoot = $srcDir
+}
 
 function Refresh-UserPath {
     $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
@@ -70,20 +85,6 @@ if (-not (Get-Command cargo.exe -ErrorAction SilentlyContinue)) { throw "Cargo i
 $rustVersionText = (& rustc.exe --version).Split()[1]
 if ([version]$rustVersionText -lt [version]"1.88.0") { throw "Pico requires Rust 1.88 or newer. Found $rustVersionText." }
 
-# Pin the wake worker to CPython 3.12, for which the selected CPU wheels exist.
-$pythonVersion = $null
-if (Get-Command py.exe -ErrorAction SilentlyContinue) {
-    $pythonVersion = & py.exe -3.12 -c "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}')" 2>$null
-}
-if ($LASTEXITCODE -ne 0 -or -not $pythonVersion -or $pythonVersion.Trim() -ne "3.12") {
-    Invoke-WingetInstall "Python.Python.3.12"
-    Refresh-UserPath
-    $pythonVersion = & py.exe -3.12 -c "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}')" 2>$null
-}
-if ($LASTEXITCODE -ne 0 -or -not $pythonVersion -or $pythonVersion.Trim() -ne "3.12") {
-    throw "CPython 3.12 could not be verified after bootstrap. Install Python 3.12 and rerun install.ps1."
-}
-
 # Do not adopt an arbitrary directory or overwrite unrelated files. A manifest
 # marks new installs; the previous complete Pico layout is accepted for upgrades.
 $manifestPath = Join-Path $InstallDir ".pico-install-manifest"
@@ -100,7 +101,7 @@ if (Test-Path -LiteralPath $manifestPath -PathType Leaf) {
     $markedInstall = $true
 }
 $ownedLayout = $markedInstall -or $legacyInstall
-foreach ($name in @("pico-cli.exe", "pico-desktop.exe", "pico-wakeword.py", "Pico.ps1", "Pico.cmd", "Uninstall-Pico.ps1")) {
+foreach ($name in @("pico.exe", "pico-gui.exe", "Pico.ps1", "Pico.cmd", "Uninstall-Pico.ps1")) {
     $candidate = Join-Path $InstallDir $name
     if ((Test-Path -LiteralPath $candidate) -and -not $ownedLayout) {
         throw "Refusing to overwrite an existing file not owned by Pico: $candidate. Choose another InstallDir with -InstallDir."
@@ -121,10 +122,9 @@ if ($existingTask) {
 
 $stage = Join-Path $env:TEMP ("pico-install-" + [guid]::NewGuid().ToString("N"))
 $backup = Join-Path $stage "backup"
-$binNames = @("pico-cli.exe", "pico-desktop.exe")
-$managedFiles = @("pico-cli.exe", "pico-desktop.exe", "pico-wakeword.py")
+$binNames = @("pico.exe", "pico-gui.exe")
+$managedFiles = @("pico.exe", "pico-gui.exe")
 $installed = @()
-$runtimeCreated = $false
 try {
     New-Item -ItemType Directory -Path $stage -Force | Out-Null
     New-Item -ItemType Directory -Path $backup -Force | Out-Null
@@ -148,39 +148,6 @@ exit /b %errorlevel%
         if (-not (Test-Path -LiteralPath $source -PathType Leaf)) { throw "Build did not produce required executable: $source" }
         Copy-Item -LiteralPath $source -Destination (Join-Path $stage $name)
     }
-    $wakeWorkerSource = Join-Path $repoRoot "scripts\wakeword_service.py"
-    $wakeRequirements = Join-Path $repoRoot "scripts\wakeword-requirements.txt"
-    if (-not (Test-Path -LiteralPath $wakeWorkerSource -PathType Leaf) -or -not (Test-Path -LiteralPath $wakeRequirements -PathType Leaf)) {
-        throw "Neural wake-word worker or pinned requirements are missing from the source checkout."
-    }
-    Copy-Item -LiteralPath $wakeWorkerSource -Destination (Join-Path $stage "pico-wakeword.py")
-
-    # Reuse only an already-valid Pico venv. Never replace an unverified .runtime.
-    $runtimeTarget = Join-Path $InstallDir ".runtime"
-    $runtimePython = Join-Path $runtimeTarget "Scripts\python.exe"
-    $runtimeStaged = $false
-    if (Test-Path -LiteralPath $runtimeTarget) {
-        $runtimeMarker = Join-Path $runtimeTarget ".pico-runtime-manifest"
-        if (-not (Test-Path -LiteralPath $runtimePython -PathType Leaf) -or -not (Test-Path -LiteralPath $runtimeMarker -PathType Leaf)) {
-            throw "Existing .runtime is not a verified Pico Python environment; it was left untouched: $runtimeTarget"
-        }
-        if ((Get-Content -LiteralPath $runtimeMarker -Raw).Trim() -ne "pico-wake-runtime-v1") {
-            throw "Existing .runtime has an unrecognized ownership marker; it was left untouched: $runtimeTarget"
-        }
-        & $runtimePython -c "import importlib.metadata as m, numpy, sherpa_onnx; assert m.version('sherpa-onnx') == '2.0.3' and m.version('sentencepiece') == '0.2.3'"
-        if ($LASTEXITCODE -ne 0) { throw "Existing wake runtime is incomplete or incompatible; it was left untouched: $runtimeTarget" }
-    } else {
-        $stagedRuntime = Join-Path $stage ".runtime"
-        & py.exe -3.12 -m venv $stagedRuntime
-        if ($LASTEXITCODE -ne 0) { throw "Could not create the isolated Pico Python runtime." }
-        $stagedPython = Join-Path $stagedRuntime "Scripts\python.exe"
-        & $stagedPython -m pip install --no-input --disable-pip-version-check -r $wakeRequirements
-        if ($LASTEXITCODE -ne 0) { throw "Could not install the pinned offline wake-word runtime." }
-        Set-Content -LiteralPath (Join-Path $stagedRuntime ".pico-runtime-manifest") -Value "pico-wake-runtime-v1" -NoNewline -Encoding ASCII
-        & $stagedPython $wakeWorkerSource --self-test --verify-model --model-dir (Join-Path $InstallDir "data\wakeword\sherpa-kws") --phrase "Pico"
-        if ($LASTEXITCODE -ne 0) { throw "Neural wake-word runtime validation failed." }
-        $runtimeStaged = $true
-    }
     $configSource = Join-Path $repoRoot "configs\pico.toml"
     if (-not (Test-Path -LiteralPath $configSource -PathType Leaf)) { throw "Default configuration is missing: $configSource" }
     New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
@@ -188,6 +155,14 @@ exit /b %errorlevel%
     New-Item -ItemType Directory -Path $configDir -Force | Out-Null
     $installedConfig = Join-Path $configDir "pico.toml"
     if (-not (Test-Path -LiteralPath $installedConfig -PathType Leaf)) { Copy-Item -LiteralPath $configSource -Destination $installedConfig }
+
+    Push-Location $InstallDir
+    try {
+        & (Join-Path $stage "pico.exe") --config $installedConfig --setup-wakeword
+        if ($LASTEXITCODE -ne 0) { throw "Neural wake-word runtime validation failed." }
+    } finally {
+        Pop-Location
+    }
 
     Set-Content -LiteralPath "$manifestPath.pico-new" -Value "pico-installer-v1" -Encoding ASCII
     Move-Item -LiteralPath "$manifestPath.pico-new" -Destination $manifestPath -Force
@@ -204,10 +179,6 @@ exit /b %errorlevel%
             Move-Item -LiteralPath $temporary -Destination $target -Force
             $installed += $name
         }
-        if ($runtimeStaged) {
-            Move-Item -LiteralPath (Join-Path $stage ".runtime") -Destination $runtimeTarget
-            $runtimeCreated = $true
-        }
     } catch {
         foreach ($name in $installed) {
             $target = Join-Path $InstallDir $name
@@ -215,7 +186,6 @@ exit /b %errorlevel%
             if (Test-Path -LiteralPath $old -PathType Leaf) { Copy-Item -LiteralPath $old -Destination $target -Force }
             else { Remove-Item -LiteralPath $target -Force -ErrorAction SilentlyContinue }
         }
-        if ($runtimeCreated) { Remove-Item -LiteralPath $runtimeTarget -Recurse -Force -ErrorAction SilentlyContinue }
         throw
     }
 
@@ -223,16 +193,14 @@ exit /b %errorlevel%
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
 $config = Join-Path $PSScriptRoot "configs\pico.toml"
-$daemon = Start-Process -FilePath (Join-Path $PSScriptRoot "pico-cli.exe") -ArgumentList @("--config", ('"' + $config + '"'), "daemon") -WorkingDirectory $PSScriptRoot -WindowStyle Hidden -PassThru
-try {
-    Start-Sleep -Milliseconds 1200
-    if ($daemon.HasExited) { throw "Pico daemon exited during startup. Run pico-cli.exe doctor for diagnostics." }
-    & (Join-Path $PSScriptRoot "pico-desktop.exe")
-    if ($LASTEXITCODE -ne 0) { throw "Pico desktop exited with code $LASTEXITCODE." }
-} finally {
-    if ($daemon -and -not $daemon.HasExited) { Stop-Process -Id $daemon.Id -ErrorAction SilentlyContinue }
-}
+& (Join-Path $PSScriptRoot "pico.exe") --config $config
+& (Join-Path $PSScriptRoot "pico-gui.exe") --hidden
 '@
+    $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
+    $pathParts = if ($userPath) { $userPath.Split(";") | Where-Object { $_ } } else { @() }
+    if ($pathParts -notcontains $InstallDir) {
+        [Environment]::SetEnvironmentVariable("Path", (($pathParts + $InstallDir) -join ";"), "User")
+    }
     $launcherPath = Join-Path $InstallDir "Pico.ps1"
     $launcherTemporary = "$launcherPath.pico-new"
     Set-Content -LiteralPath $launcherTemporary -Value $launcher -Encoding UTF8
