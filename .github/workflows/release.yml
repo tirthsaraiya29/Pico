@@ -76,12 +76,12 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v6
+      - uses: actions/download-artifact@v8
         with:
           name: Pico
           path: release
       - name: Publish the exact validated ZIP
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ needs.version-gate.outputs.release_version }}
           name: Pico ${{ needs.version-gate.outputs.release_version }}
