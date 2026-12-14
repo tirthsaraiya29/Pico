@@ -6,6 +6,7 @@ on:
     paths:
       - "Cargo.toml"
       - "**/Cargo.toml"
+      - ".github/workflows/refresh-cargo-lock.yml"
 
 permissions:
   contents: write
