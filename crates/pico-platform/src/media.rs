@@ -186,11 +186,11 @@ mod winrt_media {
             .map(|timeline| {
                 let position = timeline
                     .Position()
-                    .map(|time| (time.Duration / 10_000_000).max(0) as u64)
+                    .map(|time| (time.duration / 10_000_000).max(0) as u64)
                     .unwrap_or(0);
                 let end = timeline
                     .EndTime()
-                    .map(|time| (time.Duration / 10_000_000).max(0) as u64)
+                    .map(|time| (time.duration / 10_000_000).max(0) as u64)
                     .unwrap_or(0);
                 (position, end)
             })
