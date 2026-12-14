@@ -120,8 +120,8 @@ jobs:
           grep -Fq 'cancelling_another_session_does_not_interrupt_active_speech' crates/pico-voice/src/pipeline.rs
           grep -Fq 'cancelling_session_invalidates_queued_speech_generation' crates/pico-voice/src/pipeline.rs
           grep -Fq 'pub fn health_check(&self) -> Result<()>' crates/pico-voice/src/stt.rs
-          grep -Fq 'Pico diagnostic audio check' apps/pico-cli/src/main.rs
-          grep -Fq 'stt_runtime_ready' apps/pico-cli/src/main.rs
+          grep -Fq 'if cli.doctor' apps/pico-cli/src/main.rs
+          grep -Fq '"stt_engine": config.voice.stt_engine' apps/pico-cli/src/main.rs
           grep -Fq 'tool_result_history_is_bounded_and_marks_truncation' crates/pico-core/src/session.rs
           grep -Fq 'session_scoped_events_retain_their_session_identity' crates/pico-core/src/events.rs
           grep -Fq 'interrupt_playback_in_session(Some(parsed))' crates/pico-orchestrator/src/coordinator.rs
