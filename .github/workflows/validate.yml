@@ -76,8 +76,8 @@ jobs:
           set -euo pipefail
           uploads="$(grep -Ec 'uses:[[:space:]]*actions/upload-artifact@' .github/workflows/build-artifacts.yml)"
           [[ "$uploads" -eq 1 ]] || { echo "::error::build-artifacts.yml must upload exactly one final artifact"; exit 1; }
-          ! grep -q 'actions/upload-artifact@' .github/workflows/release.yml
-          ! grep -q 'actions/upload-artifact@' .github/workflows/validate.yml
+          ! grep -Eq '^[[:space:]]*uses:[[:space:]]*actions/upload-artifact@' .github/workflows/release.yml
+          ! grep -Eq '^[[:space:]]*uses:[[:space:]]*actions/upload-artifact@' .github/workflows/validate.yml
           ! grep -Fq 'Pico-test.zip' .github/workflows/release.yml
           ! grep -Eq '^  workflow_dispatch:' .github/workflows/release.yml
           grep -Fq 'paths: [".version"]' .github/workflows/release.yml
