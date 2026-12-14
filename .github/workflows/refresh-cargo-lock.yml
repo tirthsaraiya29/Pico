@@ -2,7 +2,7 @@ name: Refresh Cargo.lock
 
 on:
   push:
-    branches: [ "chatgpt" ]
+    branches: [ "fix/refresh-main-cargo-lock" ]
     paths:
       - "Cargo.toml"
       - "**/Cargo.toml"
@@ -11,7 +11,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: pico-lock-refresh-chatgpt
+  group: pico-lock-refresh-main
   cancel-in-progress: false
 
 jobs:
@@ -22,7 +22,7 @@ jobs:
       - name: Checkout branch
         uses: actions/checkout@v7
         with:
-          ref: chatgpt
+          ref: fix/refresh-main-cargo-lock
           fetch-depth: 0
 
       - name: Install Linux dependencies
@@ -69,4 +69,4 @@ jobs:
           git add -u
           git add Cargo.lock
           git commit -m "chore: refresh Cargo.lock and rustfmt"
-          git push origin HEAD:chatgpt
+          git push origin HEAD:fix/refresh-main-cargo-lock
