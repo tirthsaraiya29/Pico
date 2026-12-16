@@ -4,6 +4,7 @@ mod host_com;
 pub mod playback;
 pub mod resampler;
 pub mod ringbuf;
+pub mod routing;
 
 pub use capture::AudioCapture;
 pub use devices::{AudioDeviceInfo, AudioDeviceManager};
@@ -13,6 +14,10 @@ pub use resampler::{
     AudioResampler,
 };
 pub use ringbuf::{spsc_ring_buffer, SpscConsumer, SpscProducer};
+pub use routing::{
+    detect_audio_backend, plan_decoupled_audio_routing, AudioBackendKind, AudioRoutingPlan,
+    BluetoothProfilePolicy, ClockDriftCompensator, HotplugRecoveryTracker,
+};
 
 #[cfg(test)]
 mod tests {
