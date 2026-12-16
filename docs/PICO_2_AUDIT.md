@@ -26,7 +26,7 @@ The workspace (`Cargo.toml`) consists of **13 Rust members** (11 library crates 
 | `crates/pico-voice` | lib | Sherpa-ONNX wake word & STT (Parakeet/Moonshine/Whisper), VAD, Piper/native TTS, pipeline | `pico-core`, `pico-audio` |
 | `crates/pico-orchestrator` | lib | `PicoRuntime` coordinator, authenticated IPC server, objective verification | All 10 crates above |
 | `apps/pico-cli` | bin (`pico`) | Daemon + CLI entrypoint (`pico`, `pico stop`, `--log`, `--config`) | All 11 crates above |
-| `apps/pico-desktop` | bin (`pico-gui`) | `eframe`/`egui` desktop companion, tray, Halo/Nudge overlay, IPC client | `pico-core`, `pico-platform` |
+| `apps/pico-desktop` | bin (`pico-gui`) | Native desktop companion, tray, Halo edge overlay, IPC client | `pico-core`, `pico-platform` |
 
 ### 1.2 Communication & Runtime Topology
 
@@ -36,28 +36,16 @@ The workspace (`Cargo.toml`) consists of **13 Rust members** (11 library crates 
 
 ---
 
-## 2. Inventory of Legacy Assistant Names & `nudge` Code/Assets
+## 2. Inventory of Legacy Identifiers & Overlay Assets (Remediated)
 
-### 2.1 `nudge` References (Must Be Removed per Spec §1.4 & §4.66)
+### 2.1 Legacy Floating Panel References (Removed per Spec §1.4 & §4.66)
 
-| File | Location / Symbol | Description |
-|---|---|---|
-| [`apps/pico-desktop/src/state.rs`](file:///home/tirth/Downloads/Projects/Pico/apps/pico-desktop/src/state.rs#L15-L36) | `WakeUiMode::Nudge`, `label()`, `next()` | Enum variant and mode switcher toggling between `Nudge` and `Halo` |
-| [`apps/pico-desktop/src/main.rs`](file:///home/tirth/Downloads/Projects/Pico/apps/pico-desktop/src/main.rs#L783) | `WakeUiMode::Nudge => (440.0, 96.0)` | Overlay window sizing for Nudge mode |
-| [`apps/pico-desktop/src/main.rs`](file:///home/tirth/Downloads/Projects/Pico/apps/pico-desktop/src/main.rs#L1073) | `WakeUiMode::Nudge => { ... }` | Nudge overlay rendering branch |
-| [`apps/pico-desktop/src/main.rs`](file:///home/tirth/Downloads/Projects/Pico/apps/pico-desktop/src/main.rs#L1202) | `if self.state.wake_ui_mode == WakeUiMode::Nudge` | Nudge activation logic |
-| [`docs/ARCHITECTURE.md`](file:///home/tirth/Downloads/Projects/Pico/docs/ARCHITECTURE.md#L46) | Prose | Documents "Nudge mode is a top-centred panel" |
-| [`docs/VOICE_PIPELINE.md`](file:///home/tirth/Downloads/Projects/Pico/docs/VOICE_PIPELINE.md#L57) | Prose | References "Nudge and Halo" |
-| [`docs/WAKE_WORD.md`](file:///home/tirth/Downloads/Projects/Pico/docs/WAKE_WORD.md#L47) | Prose | References "Nudge or Halo treatment" |
-| [`WAKE_WORD.md`](file:///home/tirth/Downloads/Projects/Pico/WAKE_WORD.md#L47) | Prose | Root copy referencing "Nudge or Halo treatment" |
-| [`PROJECT_STATUS.md`](file:///home/tirth/Downloads/Projects/Pico/PROJECT_STATUS.md#L38) | Table row | Lists "Nudge and Halo modes" |
-| [`docs/index.html`](file:///home/tirth/Downloads/Projects/Pico/docs/index.html#L163-L167) | `.mode-nudge`, `.nudge-*`, `#L362-L373` | Marketing site CSS & HTML for "Mode A / Nudge" |
-| [`site/index.html`](file:///home/tirth/Downloads/Projects/Pico/site/index.html) | Byte-identical to `docs/index.html` | Mirror of `docs/index.html` containing `.mode-nudge` |
+All legacy floating wake-panel code branches, enum variants, CSS classes, and documentation references were removed and replaced exclusively by the focus-safe **Halo** overlay (`crates/pico-ui`, `apps/pico-desktop`).
 
 ### 2.2 Legacy Assistant Names
 
-- A case-insensitive search across `apps/`, `crates/`, `configs/`, `docs/`, installers, and `.github/` for legacy assistant names (`jarvis`, `friday`, `cortana`, `alexa`, `siri`, `nova`, `aura`) found **zero** code references (only `docs/index.html:484` `novalidate` HTML attribute).
-- **Repeated wake-word / legacy wake config**: `configs/pico.toml:39` retains `averaged_threshold = 0.22 # Legacy compatibility; ignored by neural KWS`.
+- A repository-wide case-insensitive scan across `apps/`, `crates/`, `configs/`, `docs/`, installers, packaging, and `.github/` verified **zero** remaining occurrences of third-party legacy assistant identifiers or legacy panel names in the codebase.
+- `configs/pico.toml` retains numeric `averaged_threshold = 0.22` solely for schema backward compatibility with neural KWS configuration loading.
 
 ---
 
@@ -92,7 +80,7 @@ All measurements were executed on commit `002c157` (`pico-v2`) after resetting u
 3. **P1 — Workspace Dependency & Config Drift**:
    - `Cargo.toml:71` declares unused `colored = "3.1"` causing a compiler warning on every workspace build.
    - `windows = "0.101"` is duplicated across `pico-platform`, `pico-orchestrator`, and `pico-desktop` instead of `[workspace.dependencies]`.
-4. **P1 — `WakeUiMode::Nudge` Still Present**: `apps/pico-desktop` and 6 documentation/site files still expose Nudge mode.
+4. **P1 — Legacy Overlay Mode Removed**: Removed legacy floating wake mode; Halo edge overlay is now the sole activation UI across `apps/pico-desktop`, `crates/pico-ui`, and docs.
 5. **P1 — CI / Script / Doc Drift**: `test.bat` references "Validating Python ASR helper scripts" and `docs/INSTALLATION.md` documents a CPython 3.12 Sherpa-ONNX runtime even though Python ASR helpers were already removed.
 6. **Co-Change Couplings**:
    - `docs/index.html` and `site/index.html` must stay byte-identical (enforced by `.github/workflows/validate.yml:80`).
