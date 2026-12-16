@@ -228,38 +228,48 @@ impl ObjectiveVerifier {
             .and_then(|p| p.as_str())
             .unwrap_or("");
 
-        if path_str.is_empty() {
+        if path_str.trim().is_empty() {
             return ObjectiveVerification {
                 tool_name: "delete_file".into(),
-                verified: true,
-                confidence: 0.8,
-                evidence: "Missing path parameter".into(),
-                details: serde_json::json!({}),
+                verified: false,
+                confidence: 1.0,
+                evidence: "Cannot verify file deletion because the required path parameter is missing or empty".into(),
+                details: serde_json::json!({ "path_missing": true }),
             };
         }
 
         let path = Path::new(path_str);
-        let exists = tokio::fs::try_exists(path).await.unwrap_or(false);
-
-        ObjectiveVerification {
-            tool_name: "delete_file".into(),
-            verified: !exists,
-            confidence: 1.0,
-            evidence: if !exists {
-                format!(
-                    "Verified file '{}' is no longer present on filesystem",
-                    path.display()
-                )
-            } else {
-                format!(
-                    "File '{}' still exists on filesystem despite deletion attempt",
-                    path.display()
-                )
+        match tokio::fs::try_exists(path).await {
+            Ok(exists) => ObjectiveVerification {
+                tool_name: "delete_file".into(),
+                verified: !exists,
+                confidence: 1.0,
+                evidence: if !exists {
+                    format!(
+                        "Verified file '{}' is no longer present on filesystem",
+                        path.display()
+                    )
+                } else {
+                    format!(
+                        "File '{}' still exists on filesystem despite deletion attempt",
+                        path.display()
+                    )
+                },
+                details: serde_json::json!({
+                    "path": path_str,
+                    "file_exists": exists
+                }),
             },
-            details: serde_json::json!({
-                "path": path_str,
-                "file_exists": exists
-            }),
+            Err(e) => ObjectiveVerification {
+                tool_name: "delete_file".into(),
+                verified: false,
+                confidence: 1.0,
+                evidence: format!("Unable to verify deletion of '{}': {}", path.display(), e),
+                details: serde_json::json!({
+                    "path": path_str,
+                    "error": e.to_string()
+                }),
+            },
         }
     }
 
@@ -591,5 +601,25 @@ mod tests {
         .await;
         assert!(ver3.verified);
         assert!(ver3.evidence.contains("no longer present"));
+    }
+
+    #[tokio::test]
+    async fn test_file_deletion_missing_path_fails_closed() {
+        let res_dummy = ToolResult {
+            call_id: "del-missing".into(),
+            name: "linux.filesystem.delete_file".into(),
+            content: serde_json::json!({ "status": "deleted" }),
+            error: None,
+            success: true,
+            execution_duration_ms: 1,
+        };
+        let ver = ObjectiveVerifier::verify_execution(
+            "linux.filesystem.delete_file",
+            &serde_json::json!({}),
+            &res_dummy,
+        )
+        .await;
+        assert!(!ver.verified);
+        assert_eq!(ver.details["path_missing"], serde_json::Value::Bool(true));
     }
 }

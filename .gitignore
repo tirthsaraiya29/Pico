@@ -27,9 +27,8 @@ models/*/
 *.gguf
 *.bin
 pico_data/
-data/*.sqlite
-data/*.sqlite-wal
-data/*.sqlite-shm
+data/
+crates/*/data/
 *.sqlite
 *.sqlite-wal
 *.sqlite-shm

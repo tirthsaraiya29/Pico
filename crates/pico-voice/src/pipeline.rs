@@ -16,7 +16,7 @@ use pico_core::traits::{SpeechRecognizer, SpeechSynthesizer, VoiceInfo};
 use pico_privacy::PrivacySupervisor;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tokio::sync::{broadcast, mpsc, Mutex as AsyncMutex, Notify};
 use tracing::{debug, info, warn};
@@ -144,7 +144,7 @@ pub struct VoicePipeline {
     routing_override: Mutex<Option<AudioRoutingPlan>>,
     _playback_engine: Arc<AudioPlayback>,
     playback_handle: PlaybackHandle,
-    synthesizer: Arc<PlatformSpeechSynthesizer>,
+    synthesizer: OnceLock<Arc<PlatformSpeechSynthesizer>>,
     recognizer: Arc<PlatformSpeechRecognizer>,
     event_tx: broadcast::Sender<PicoEvent>,
     speech_gate: AsyncMutex<()>,
@@ -273,7 +273,6 @@ impl VoicePipeline {
         event_tx: broadcast::Sender<PicoEvent>,
     ) -> Self {
         let playback_handle = playback_engine.handle();
-        let synthesizer = Arc::new(PlatformSpeechSynthesizer::from_config(&config));
         let recognizer = Arc::new(PlatformSpeechRecognizer::from_config(&config));
         let wake_word_enabled = config.wake_word.enabled;
         let (wake_word_spotter, wake_word_model_error) = if wake_word_enabled {
@@ -308,7 +307,7 @@ impl VoicePipeline {
             routing_override: Mutex::new(None),
             _playback_engine: playback_engine,
             playback_handle,
-            synthesizer,
+            synthesizer: OnceLock::new(),
             recognizer,
             event_tx,
             speak_cancelled: Arc::new(AtomicBool::new(false)),
@@ -327,6 +326,23 @@ impl VoicePipeline {
             wake_word_event_sequence: Arc::new(AtomicU64::new(0)),
             wake_word_last_score_bits: Arc::new(AtomicU32::new(0.0f32.to_bits())),
         }
+    }
+
+    fn synthesizer(&self) -> &Arc<PlatformSpeechSynthesizer> {
+        self.synthesizer
+            .get_or_init(|| Arc::new(PlatformSpeechSynthesizer::from_config(&self.config)))
+    }
+
+    pub fn is_tts_initialized(&self) -> bool {
+        self.synthesizer.get().is_some()
+    }
+
+    pub fn is_stt_model_loaded(&self) -> bool {
+        self.recognizer.is_model_loaded()
+    }
+
+    pub fn recognizer(&self) -> &Arc<PlatformSpeechRecognizer> {
+        &self.recognizer
     }
 
     pub fn privacy(&self) -> &Arc<PrivacySupervisor> {
@@ -418,7 +434,6 @@ impl VoicePipeline {
         let (pcm_tx, mut pcm_rx) = mpsc::channel::<Vec<i16>>(16);
         let capture = self.start_listening_pcm_in_session(session_id, pcm_tx)?;
         let recognizer = Arc::clone(&self.recognizer);
-        recognizer.prewarm();
         let event_tx = self.event_tx.clone();
         let shutdown_flag = Arc::clone(&self.shutdown_flag);
         let shutdown_notify = Arc::clone(&self.shutdown_notify);
@@ -797,7 +812,7 @@ impl VoicePipeline {
                 break;
             }
 
-            let audio = match self.synthesizer.synthesize_audio(sentence).await {
+            let audio = match self.synthesizer().synthesize_audio(sentence).await {
                 Ok(audio) => audio,
                 Err(error) => {
                     warn!(sentence = %sentence, error = %error, "TTS synthesis failed for sentence");
@@ -942,11 +957,14 @@ impl VoicePipeline {
 
     /// Returns discovered voices for the active host platform.
     pub fn available_voices(&self) -> Vec<VoiceInfo> {
-        self.synthesizer.list_voices()
+        self.synthesizer().list_voices()
     }
 
     pub fn tts_engine(&self) -> &str {
-        self.synthesizer.engine_name()
+        self.synthesizer
+            .get()
+            .map(|s| s.engine_name())
+            .unwrap_or(self.config.tts_engine.as_str())
     }
 
     pub fn stt_engine(&self) -> &str {
@@ -994,18 +1012,11 @@ impl VoicePipeline {
         f32::from_bits(self.wake_word_last_score_bits.load(Ordering::Relaxed))
     }
 
-    /// Emits a `PicoEvent::VoiceBackendStatus` summarizing STT and TTS readiness and errors.
+    /// Emits a `PicoEvent::VoiceBackendStatus` summarizing STT and TTS readiness and errors
+    /// without eagerly initializing heavy TTS or STT model weights.
     pub fn emit_backend_status(&self) {
-        let tts_voices = self.synthesizer.list_voices();
-        let tts_ready = self.tts_engine() == "mock" || !tts_voices.is_empty();
-        let tts_error = if tts_ready {
-            None
-        } else {
-            Some(format!(
-                "TTS engine '{}' has no discovered voices",
-                self.tts_engine()
-            ))
-        };
+        let (tts_engine, tts_ready, tts_error) =
+            PlatformSpeechSynthesizer::probe_readiness(&self.config);
 
         let stt_engine = self.stt_engine().to_string();
         let (stt_ready, stt_error) = match self
@@ -1019,7 +1030,7 @@ impl VoicePipeline {
         let _ = self.event_tx.send(PicoEvent::VoiceBackendStatus {
             stt_engine,
             stt_ready,
-            tts_engine: self.tts_engine().to_string(),
+            tts_engine,
             tts_ready,
             stt_error,
             tts_error,

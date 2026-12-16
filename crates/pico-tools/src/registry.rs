@@ -129,7 +129,7 @@ impl ToolRegistry {
 
     /// Validates runtime arguments against the executable tool's declared JSON Schema.
     /// Enforced at the registry boundary because callers can invoke it directly.
-    fn validate_arguments(
+    pub fn validate_arguments(
         tool_name: &str,
         schema: &serde_json::Value,
         arguments: &serde_json::Value,
