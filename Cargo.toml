@@ -2,6 +2,7 @@
 [workspace]
 members = [
     "crates/pico-core",
+    "crates/pico-router",
     "crates/pico-security",
     "crates/pico-platform",
     "crates/pico-inference",
