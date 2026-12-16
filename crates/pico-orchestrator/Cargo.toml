@@ -7,7 +7,9 @@ license.workspace = true
 
 [dependencies]
 pico-core = { workspace = true }
+pico-router = { workspace = true }
 pico-platform = { workspace = true }
+pico-privacy = { workspace = true }
 pico-security = { workspace = true }
 pico-inference = { workspace = true }
 pico-decision = { workspace = true }
@@ -24,7 +26,11 @@ chrono = { workspace = true }
 uuid = { workspace = true }
 async-trait = { workspace = true }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+pico-platform-linux = { workspace = true }
+
 [target.'cfg(target_os = "windows")'.dependencies]
+pico-platform-windows = { workspace = true }
 windows = { version = "0.101", features = [
     "Win32_Foundation",
     "Win32_Security",

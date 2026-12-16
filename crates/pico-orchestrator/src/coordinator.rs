@@ -1,24 +1,42 @@
 use chrono::Utc;
+use pico_audio::BluetoothProfilePolicy;
 use pico_core::config::PicoConfig;
 use pico_core::error::{PicoError, Result};
 use pico_core::events::PicoEvent;
-use pico_core::session::{ClarificationState, Message, SessionId, ToolCall};
-use pico_core::traits::{CandidateScore, MemoryStore};
+use pico_core::privacy::PrivacyState;
+use pico_core::routing::{
+    match_emergency_privacy_command, CancellationHandle, DecisionModelOutput,
+    DecisionModelProvider, DecisionModelRequest, DeterministicCommandKind, ExecutionPath,
+    FallbackPolicy, InferenceBudget, MediaAction, ModelCapabilities, ModelLocality, RoutingContext,
+    RoutingOutcome, ScrollDirection,
+};
+use pico_core::session::{ClarificationState, Message, SessionId, ToolCall, ToolResult};
+use pico_core::tool_lifecycle::{
+    ExecutionContext, IdempotencyKey, PermissionGrant, ToolDescriptor, ToolId, ToolVersion,
+};
+use pico_core::traits::{CandidateScore, MemoryStore, PermissionTier};
 use pico_decision::{
-    resolve_followup, ClarificationOutcome, DecisionEngine, DecisionResult, ResponseSynthesizer,
-    ToolEntry,
+    resolve_followup, ClarificationOutcome, DecisionEngine, DecisionResult,
+    HybridDecisionOrchestrator, ResponseSynthesizer, ToolEntry,
 };
 use pico_learning::{
     EvaluationMetrics, LabelQuality, LearningManager, ModelCheckpoint, ObservationRecord,
 };
 use pico_memory::MemoryManager;
+use pico_platform::{
+    DesktopAutomationBackend, PlatformAudio, PlatformMedia, WindowMatchResolution,
+};
+use pico_privacy::PrivacySupervisor;
+use pico_router::{PicoDeterministicRouter, RouterDecision};
 use pico_security::{
     AuditLogger, ChannelConfirmationManager, ConfirmationProvider, PathSandbox, SecurityPolicy,
 };
-use pico_tools::{build_default_registry, ToolRegistry};
+use pico_tools::{
+    build_default_registry, LegacyToolVerifiedAdapter, ToolRegistry, VerifiedToolExecutor,
+};
 use pico_voice::VoicePipeline;
-use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 use tokio::sync::{broadcast, Mutex};
@@ -85,12 +103,160 @@ fn tool_os_for_host<'a>(tool_name: &str, host_os: &'a str) -> Result<&'a str> {
     Ok(host_os)
 }
 
+fn host_automation_backend() -> Result<Arc<dyn DesktopAutomationBackend>> {
+    #[cfg(target_os = "linux")]
+    {
+        Ok(Arc::new(pico_platform_linux::LinuxAutomationBackend::new()))
+    }
+    #[cfg(target_os = "windows")]
+    {
+        Ok(Arc::new(
+            pico_platform_windows::WindowsAutomationBackend::new(),
+        ))
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+    {
+        Err(PicoError::Platform(
+            "Desktop automation is supported on Windows and Linux only".into(),
+        ))
+    }
+}
+
+/// Bridges the calibrated `DecisionEngine` into `HybridDecisionOrchestrator` as a schema-checked
+/// `DecisionModelProvider` while preserving rich candidate/clarification metadata.
+struct DecisionEngineProvider {
+    decision: Arc<DecisionEngine>,
+    invocations: Arc<AtomicU64>,
+    recent_results: std::sync::Mutex<VecDeque<(String, DecisionResult)>>,
+}
+
+impl DecisionEngineProvider {
+    fn new(decision: Arc<DecisionEngine>, invocations: Arc<AtomicU64>) -> Self {
+        Self {
+            decision,
+            invocations,
+            recent_results: std::sync::Mutex::new(VecDeque::with_capacity(32)),
+        }
+    }
+
+    fn record_result(&self, request_id: String, res: DecisionResult) {
+        if let Ok(mut guard) = self.recent_results.lock() {
+            if guard.len() >= 32 {
+                guard.pop_front();
+            }
+            guard.push_back((request_id, res));
+        }
+    }
+
+    fn take_recent_by_utterance(&self, utterance: &str) -> Option<DecisionResult> {
+        let mut guard = self.recent_results.lock().ok()?;
+        let pos = guard.iter().rposition(|(u, _)| u == utterance)?;
+        guard.remove(pos).map(|(_, res)| res)
+    }
+}
+
+#[async_trait::async_trait]
+impl DecisionModelProvider for DecisionEngineProvider {
+    fn capabilities(&self) -> ModelCapabilities {
+        ModelCapabilities {
+            provider_id: "pico-decision-engine".into(),
+            model_id: "pico-calibrated-ranker".into(),
+            locality: ModelLocality::Local,
+            max_context_tokens: 4096,
+            supports_structured_json: true,
+            supports_cancellation: true,
+        }
+    }
+
+    async fn infer(
+        &self,
+        request: DecisionModelRequest,
+        cancel: CancellationHandle,
+    ) -> Result<DecisionModelOutput> {
+        if cancel.is_cancelled() {
+            return Err(PicoError::Cancelled(
+                "Decision model invocation cancelled".into(),
+            ));
+        }
+        self.invocations.fetch_add(1, Ordering::AcqRel);
+        let started = Instant::now();
+        let outcome = self.decision.decide(&request.utterance).await?;
+        let latency_ms = started.elapsed().as_millis() as u64;
+
+        let output = match &outcome {
+            DecisionResult::ActionSelected {
+                action_name,
+                arguments,
+                confidence,
+                ranked_scores,
+            } => {
+                let effective_conf = ranked_scores
+                    .first()
+                    .map(|s| s.executability_probability.max(*confidence))
+                    .unwrap_or(*confidence)
+                    .clamp(0.0, 1.0);
+                DecisionModelOutput {
+                    selected_tool_id: Some(action_name.clone()),
+                    arguments: arguments.clone(),
+                    confidence: effective_conf,
+                    requires_clarification: false,
+                    clarification_question: None,
+                    escalate_to_reasoning: false,
+                    token_usage: Default::default(),
+                    latency_ms,
+                }
+            }
+            DecisionResult::ClarificationRequired { prompt, .. } => DecisionModelOutput {
+                selected_tool_id: None,
+                arguments: serde_json::Value::Null,
+                confidence: 0.4,
+                requires_clarification: true,
+                clarification_question: Some(prompt.clone()),
+                escalate_to_reasoning: false,
+                token_usage: Default::default(),
+                latency_ms,
+            },
+            DecisionResult::DirectConversation { response } => DecisionModelOutput {
+                selected_tool_id: None,
+                arguments: serde_json::json!({ "direct_response": response }),
+                confidence: 1.0,
+                requires_clarification: false,
+                clarification_question: None,
+                escalate_to_reasoning: false,
+                token_usage: Default::default(),
+                latency_ms,
+            },
+        };
+
+        self.record_result(request.utterance, outcome);
+        Ok(output)
+    }
+
+    async fn unload(&self) -> Result<()> {
+        Ok(())
+    }
+
+    fn is_loaded(&self) -> bool {
+        true
+    }
+
+    async fn health_check(&self) -> Result<()> {
+        Ok(())
+    }
+}
+
 pub struct PicoRuntime {
     config: PicoConfig,
     session_id: Arc<Mutex<SessionId>>,
+    privacy: Arc<PrivacySupervisor>,
+    automation: Arc<dyn DesktopAutomationBackend>,
+    deterministic_router: PicoDeterministicRouter,
+    hybrid_orchestrator: Arc<HybridDecisionOrchestrator>,
+    decision_provider: Arc<DecisionEngineProvider>,
     decision: Arc<DecisionEngine>,
     learning: Arc<LearningManager>,
     registry: Arc<ToolRegistry>,
+    verified_executor: Arc<VerifiedToolExecutor>,
     confirmation_mgr: Arc<ChannelConfirmationManager>,
     memory: Arc<MemoryManager>,
     voice: Arc<VoicePipeline>,
@@ -98,16 +264,22 @@ pub struct PicoRuntime {
     active_turn_cancels: std::sync::Mutex<HashMap<SessionId, Arc<AtomicBool>>>,
     last_observation_by_session: Arc<Mutex<HashMap<SessionId, String>>>,
     clarifications: ClarificationStore,
+    decision_invocations: Arc<AtomicU64>,
+    deterministic_bypasses: Arc<AtomicU64>,
 }
 
 impl PicoRuntime {
-    /// Initializes the full Pico assistant runtime with all non-generative subsystems.
+    /// Initializes the full Pico assistant runtime with deterministic-first routing,
+    /// schema-validated hybrid orchestration, verified tool execution, and privacy supervision.
     pub fn new(config: PicoConfig) -> Result<Self> {
-        // Pico 1.0 supports Windows and Linux only. Refuse to start on unknown
-        // targets instead of silently treating them as Linux or loading a mixed catalog.
         let host_os = host_os_name()?;
 
         let (event_tx, _) = broadcast::channel::<PicoEvent>(256);
+        let privacy = Arc::new(PrivacySupervisor::new(
+            PrivacyState::MicOff,
+            config.voice.wake_word.enabled,
+        ));
+        let automation = host_automation_backend()?;
 
         let sandbox = Arc::new(PathSandbox::new(
             config.security.allowed_directories.clone(),
@@ -145,16 +317,28 @@ impl PicoRuntime {
         let confirmation_mgr = Arc::new(confirmation_mgr);
         policy.set_confirmation_provider(confirmation_mgr.clone());
 
-        let registry = Arc::new(build_default_registry(policy, sandbox, audit_logger)?);
+        let registry = Arc::new(build_default_registry(
+            policy.clone(),
+            sandbox,
+            audit_logger.clone(),
+        )?);
+        let mut verified_executor = VerifiedToolExecutor::new(policy, audit_logger);
         let decision = Arc::new(DecisionEngine::new(config.decision.clone()));
+        let deterministic_router =
+            PicoDeterministicRouter::new(config.security.policy_mode == "Strict");
+        let mut hybrid_orchestrator = HybridDecisionOrchestrator::new(
+            deterministic_router.clone(),
+            FallbackPolicy {
+                primary_provider_id: "pico-decision-engine".into(),
+                fallback_provider_ids: Vec::new(),
+                escalate_on_low_confidence: false,
+            },
+        );
 
         {
             let tool_idx = decision.tool_index();
             let mut idx = tool_idx.write().unwrap();
             for tool in registry.all_tools() {
-                // The executable registry is the source of truth. Reject any foreign
-                // platform tool before it can enter the decision model, and tag every
-                // cross-platform core tool with this process's host OS (never "all").
                 let os = tool_os_for_host(tool.name(), host_os)?;
                 let parts: Vec<&str> = tool.name().split('.').collect();
                 let cat = if (tool.name().starts_with("windows.")
@@ -189,6 +373,16 @@ impl PicoRuntime {
                     permission_tier: tool.permission_tier(),
                     parameters_schema: tool.parameters_schema(),
                 });
+
+                let adapter = LegacyToolVerifiedAdapter::new(
+                    Arc::clone(&tool),
+                    ToolVersion::new(1, 0, 0),
+                    serde_json::json!({ "type": "object" }),
+                )?;
+                let descriptor: ToolDescriptor =
+                    pico_core::tool_lifecycle::VerifiedTool::descriptor(&adapter).clone();
+                hybrid_orchestrator.register_tool(descriptor);
+                verified_executor.register(Arc::new(adapter))?;
             }
         }
 
@@ -202,15 +396,34 @@ impl PicoRuntime {
             decision.update_weights(active_chk.weights, active_chk.version);
         }
 
-        let voice = Arc::new(VoicePipeline::new(config.voice.clone(), event_tx.clone())?);
+        let decision_invocations = Arc::new(AtomicU64::new(0));
+        let decision_provider = Arc::new(DecisionEngineProvider::new(
+            Arc::clone(&decision),
+            Arc::clone(&decision_invocations),
+        ));
+        hybrid_orchestrator.register_provider(decision_provider.clone());
+
+        let voice = Arc::new(VoicePipeline::new_with_privacy(
+            config.voice.clone(),
+            config.audio.clone(),
+            Arc::clone(&privacy),
+            BluetoothProfilePolicy::PreserveA2dpStereo,
+            event_tx.clone(),
+        )?);
         voice.emit_backend_status();
 
         Ok(Self {
             config,
             session_id: sid_ref,
+            privacy,
+            automation,
+            deterministic_router,
+            hybrid_orchestrator: Arc::new(hybrid_orchestrator),
+            decision_provider,
             decision,
             learning,
             registry,
+            verified_executor: Arc::new(verified_executor),
             confirmation_mgr,
             memory,
             voice,
@@ -218,6 +431,8 @@ impl PicoRuntime {
             active_turn_cancels: std::sync::Mutex::new(HashMap::new()),
             last_observation_by_session: Arc::new(Mutex::new(HashMap::new())),
             clarifications: Arc::new(Mutex::new(HashMap::new())),
+            decision_invocations,
+            deterministic_bypasses: Arc::new(AtomicU64::new(0)),
         })
     }
 
@@ -233,7 +448,12 @@ impl PicoRuntime {
     }
 
     pub async fn set_confirmation_provider(&self, provider: Arc<dyn ConfirmationProvider>) {
-        self.registry.set_confirmation_provider(provider).await;
+        self.registry
+            .set_confirmation_provider(Arc::clone(&provider))
+            .await;
+        self.verified_executor
+            .set_confirmation_provider(provider)
+            .await;
     }
 
     pub fn subscribe_events(&self) -> broadcast::Receiver<PicoEvent> {
@@ -342,10 +562,31 @@ impl PicoRuntime {
     ) -> Result<String> {
         let t_start = Instant::now();
 
-        info!(session = %sid, text = %user_input, "Processing turn with Decision Engine");
+        info!(session = %sid, text = %user_input, "Processing turn through deterministic-first pipeline");
 
         let user_msg = Message::new_user(sid, user_input);
         self.memory.save_message(&user_msg).await?;
+
+        // Priority 1 emergency privacy/safety overrides preempt clarifications, LLM inference, and TTS.
+        if let Some(em_match) = match_emergency_privacy_command(user_input) {
+            self.deterministic_bypasses.fetch_add(1, Ordering::AcqRel);
+            let dec = RouterDecision {
+                matched: em_match.clone(),
+                trace: pico_router::DecisionTrace {
+                    priority: em_match.priority,
+                    path: ExecutionPath::EmergencyPrivacy,
+                    bypass: em_match.bypass,
+                    command_kind: "emergency.privacy".to_string(),
+                    requires_confirmation: false,
+                    latency_us: t_start.elapsed().as_micros() as u64,
+                    redacted_summary: "priority=1 route=emergency.privacy".to_string(),
+                },
+            };
+            let reply = self
+                .execute_deterministic_command(sid, user_input, &dec, t_start, &turn_cancel)
+                .await?;
+            return self.finalize_reply(sid, &reply, false).await;
+        }
 
         // 1. Check active session-scoped ClarificationState without wiping on mismatch
         let pending_opt = {
@@ -470,7 +711,6 @@ impl PicoRuntime {
                     if was_followup_reference {
                         return self.finalize_reply(sid, &message, speak_response).await;
                     }
-                    // Otherwise fall through cleanly to evaluate the new standalone request
                 }
                 ClarificationOutcome::InterruptedByNewCommand => {
                     let _ = self.event_tx.send(PicoEvent::ClarificationResolved {
@@ -478,18 +718,32 @@ impl PicoRuntime {
                         selected_action: None,
                         cancelled: true,
                     });
-                    // Fall through cleanly to evaluate the new interrupting request
                 }
             }
         }
 
-        // 2. Normal request path (including compound sequential queries)
+        // 2. 3-path production pipeline (Path A: Deterministic Router -> Path B/C: HybridDecisionOrchestrator)
         let sub_queries = split_compound_queries(user_input);
         let total_sub_queries = sub_queries.len();
         let mut step_responses: Vec<String> = Vec::new();
         let mut executed_actions: Vec<(String, serde_json::Value)> = Vec::new();
+        let mut all_deterministic = !sub_queries.is_empty();
         let max_cands = self.config.decision.max_candidates.max(1);
         let clarify_ttl = self.config.decision.clarification_timeout_seconds;
+        let routing_ctx = RoutingContext {
+            privacy_state: Some(self.privacy.current_state()),
+            ..Default::default()
+        };
+        let budget = InferenceBudget {
+            confidence_threshold: self.config.decision.confidence_threshold,
+            timeout_ms: self
+                .config
+                .security
+                .command_timeout_seconds
+                .saturating_mul(1000)
+                .max(1000),
+            ..Default::default()
+        };
 
         for (q_idx, query) in sub_queries.iter().enumerate() {
             if turn_cancel.load(Ordering::Acquire) {
@@ -509,119 +763,487 @@ impl PicoRuntime {
                 });
             }
 
+            if let Some(det) = self
+                .deterministic_router
+                .route_with_trace(query, &routing_ctx)
+            {
+                self.deterministic_bypasses.fetch_add(1, Ordering::AcqRel);
+                let reply = self
+                    .execute_deterministic_command(sid, query, &det, t_start, &turn_cancel)
+                    .await?;
+                step_responses.push(reply);
+                continue;
+            }
+
+            all_deterministic = false;
+
             let _ = self.event_tx.send(PicoEvent::DecisionStarted {
                 session_id: Some(sid),
                 request: query.to_string(),
                 candidate_count: max_cands,
             });
 
-            let decision_outcome = self.decision.decide(query).await?;
+            let cancel_handle = CancellationHandle::new();
+            let outcome = self
+                .hybrid_orchestrator
+                .route(query, routing_ctx.clone(), budget, cancel_handle)
+                .await?;
+            let rich_result = self.decision_provider.take_recent_by_utterance(query);
 
-            match decision_outcome {
-                DecisionResult::DirectConversation { response } => {
-                    let _ = self.event_tx.send(PicoEvent::DecisionSelected {
-                        session_id: Some(sid),
-                        action: None,
-                        confidence: 1.0,
-                        latency_ms: t_start.elapsed().as_millis() as u64,
-                    });
-                    step_responses.push(response);
-                }
-                DecisionResult::ClarificationRequired {
-                    kind,
-                    prompt,
-                    options,
-                    top_candidates,
-                } => {
-                    let _ = self.event_tx.send(PicoEvent::ClarificationRequested {
-                        session_id: Some(sid),
-                        question: prompt.clone(),
-                        candidates: top_candidates
-                            .iter()
-                            .map(|c| c.action_name.clone())
-                            .collect(),
-                    });
-
-                    let obs_id = uuid::Uuid::new_v4().to_string();
-                    let obs = ObservationRecord {
-                        id: obs_id.clone(),
-                        timestamp: Utc::now(),
-                        request_text: query.to_string(),
-                        primary_intent: "ambiguous".to_string(),
-                        candidate_names: top_candidates
-                            .iter()
-                            .map(|c| c.action_name.clone())
-                            .collect(),
-                        candidate_scores: top_candidates.iter().map(|c| c.probability).collect(),
-                        selected_action: "clarify".to_string(),
-                        confidence: top_candidates.first().map(|c| c.probability).unwrap_or(0.0),
-                        execution_status: "clarified".to_string(),
-                        latency_ms: t_start.elapsed().as_millis() as u64,
-                        user_feedback: None,
-                        corrected_action: None,
-                        quality: LabelQuality::Inferred,
+            match outcome {
+                RoutingOutcome::Deterministic { matched, trace } => {
+                    let det = RouterDecision {
+                        matched,
+                        trace: pico_router::DecisionTrace {
+                            priority: trace.priority,
+                            path: trace.path,
+                            bypass: trace.bypass,
+                            command_kind: "deterministic".to_string(),
+                            requires_confirmation: false,
+                            latency_us: trace.latency_ms.saturating_mul(1000),
+                            redacted_summary: trace.summary,
+                        },
                     };
-                    let learning = self.learning.clone();
-                    let _ =
-                        tokio::task::spawn_blocking(move || learning.record_observation(obs)).await;
-                    remember_session_observation(&self.last_observation_by_session, sid, obs_id)
+                    let reply = self
+                        .execute_deterministic_command(sid, query, &det, t_start, &turn_cancel)
+                        .await?;
+                    step_responses.push(reply);
+                }
+                RoutingOutcome::DecisionModel { output, .. } => {
+                    if let Some(action_name) = output.selected_tool_id {
+                        let arguments = output.arguments;
+                        if executed_actions
+                            .iter()
+                            .any(|(a, args)| a == &action_name && args == &arguments)
+                        {
+                            warn!(
+                                action = %action_name,
+                                args = ?arguments,
+                                "Loop detected: repeating identical action with identical arguments"
+                            );
+                            step_responses.push(format!(
+                                "Execution halted: action '{}' was already performed with identical arguments in this turn.",
+                                action_name
+                            ));
+                            break;
+                        }
+                        executed_actions.push((action_name.clone(), arguments.clone()));
+
+                        let ranked_scores = match rich_result {
+                            Some(DecisionResult::ActionSelected { ranked_scores, .. }) => {
+                                ranked_scores
+                            }
+                            _ => vec![CandidateScore {
+                                action_name: action_name.clone(),
+                                raw_score: output.confidence,
+                                probability: output.confidence,
+                                selection_probability: output.confidence,
+                                executability_probability: output.confidence,
+                                intent_match: 1.0,
+                                lexical_match: 0.5,
+                                semantic_match: 0.5,
+                                historical_success_rate: 0.5,
+                            }],
+                        };
+
+                        let (synthesized, succeeded) = self
+                            .execute_verified_tool_call(
+                                sid,
+                                query,
+                                &action_name,
+                                arguments,
+                                output.confidence,
+                                ranked_scores,
+                                t_start,
+                                &turn_cancel,
+                            )
+                            .await?;
+
+                        step_responses.push(synthesized);
+
+                        if !succeeded {
+                            warn!(
+                                "Step failed or failed verification; stopping compound execution."
+                            );
+                            break;
+                        }
+                    } else {
+                        let direct_text = match rich_result {
+                            Some(DecisionResult::DirectConversation { response }) => response,
+                            _ => output
+                                .arguments
+                                .get("direct_response")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("How can I assist you?")
+                                .to_string(),
+                        };
+                        let _ = self.event_tx.send(PicoEvent::DecisionSelected {
+                            session_id: Some(sid),
+                            action: None,
+                            confidence: 1.0,
+                            latency_ms: t_start.elapsed().as_millis() as u64,
+                        });
+                        step_responses.push(direct_text);
+                    }
+                }
+                RoutingOutcome::Clarification { clarification, .. } => {
+                    if let Some(DecisionResult::ClarificationRequired {
+                        kind,
+                        prompt,
+                        options,
+                        top_candidates,
+                    }) = rich_result
+                    {
+                        let _ = self.event_tx.send(PicoEvent::ClarificationRequested {
+                            session_id: Some(sid),
+                            question: prompt.clone(),
+                            candidates: top_candidates
+                                .iter()
+                                .map(|c| c.action_name.clone())
+                                .collect(),
+                        });
+
+                        let obs_id = uuid::Uuid::new_v4().to_string();
+                        let obs = ObservationRecord {
+                            id: obs_id.clone(),
+                            timestamp: Utc::now(),
+                            request_text: query.to_string(),
+                            primary_intent: "ambiguous".to_string(),
+                            candidate_names: top_candidates
+                                .iter()
+                                .map(|c| c.action_name.clone())
+                                .collect(),
+                            candidate_scores: top_candidates
+                                .iter()
+                                .map(|c| c.probability)
+                                .collect(),
+                            selected_action: "clarify".to_string(),
+                            confidence: top_candidates
+                                .first()
+                                .map(|c| c.probability)
+                                .unwrap_or(0.0),
+                            execution_status: "clarified".to_string(),
+                            latency_ms: t_start.elapsed().as_millis() as u64,
+                            user_feedback: None,
+                            corrected_action: None,
+                            quality: LabelQuality::Inferred,
+                        };
+                        let learning = self.learning.clone();
+                        let _ =
+                            tokio::task::spawn_blocking(move || learning.record_observation(obs))
+                                .await;
+                        remember_session_observation(
+                            &self.last_observation_by_session,
+                            sid,
+                            obs_id,
+                        )
                         .await;
 
-                    let cstate =
-                        ClarificationState::new(sid, query.to_string(), kind, options, clarify_ttl);
-                    store_clarification_bounded(&self.clarifications, sid, cstate).await;
-
-                    step_responses.push(prompt);
+                        let cstate = ClarificationState::new(
+                            sid,
+                            query.to_string(),
+                            kind,
+                            options,
+                            clarify_ttl,
+                        );
+                        store_clarification_bounded(&self.clarifications, sid, cstate).await;
+                        step_responses.push(prompt);
+                    } else {
+                        let _ = self.event_tx.send(PicoEvent::ClarificationRequested {
+                            session_id: Some(sid),
+                            question: clarification.question.clone(),
+                            candidates: clarification.candidate_actions.clone(),
+                        });
+                        step_responses.push(clarification.question);
+                    }
                     break;
                 }
-                DecisionResult::ActionSelected {
-                    action_name,
-                    arguments,
-                    confidence,
-                    ranked_scores,
-                } => {
-                    if executed_actions
-                        .iter()
-                        .any(|(a, args)| a == &action_name && args == &arguments)
-                    {
-                        warn!(
-                            action = %action_name,
-                            args = ?arguments,
-                            "Loop detected: repeating identical action with identical arguments"
-                        );
-                        step_responses.push(format!(
-                            "Execution halted: action '{}' was already performed with identical arguments in this turn.",
-                            action_name
-                        ));
-                        break;
-                    }
-                    executed_actions.push((action_name.clone(), arguments.clone()));
-
-                    let (synthesized, succeeded) = self
-                        .execute_verified_tool_call(
-                            sid,
-                            query,
-                            &action_name,
-                            arguments,
-                            confidence,
-                            ranked_scores,
-                            t_start,
-                            &turn_cancel,
-                        )
-                        .await?;
-
-                    step_responses.push(synthesized);
-
-                    if !succeeded {
-                        warn!("Step failed or failed verification; stopping compound execution.");
-                        break;
-                    }
+                RoutingOutcome::AdvancedReasoning { response, .. } => {
+                    step_responses.push(response.summary);
                 }
             }
         }
 
         let final_text = step_responses.join("\n\n");
-        self.finalize_reply(sid, &final_text, speak_response).await
+        let effective_speak = speak_response && !all_deterministic;
+        self.finalize_reply(sid, &final_text, effective_speak).await
+    }
+
+    async fn execute_deterministic_command(
+        &self,
+        sid: SessionId,
+        query: &str,
+        dec: &RouterDecision,
+        t_start: Instant,
+        turn_cancel: &Arc<AtomicBool>,
+    ) -> Result<String> {
+        let _ = self.event_tx.send(PicoEvent::DecisionSelected {
+            session_id: Some(sid),
+            action: Some(dec.trace.command_kind.clone()),
+            confidence: 1.0,
+            latency_ms: t_start.elapsed().as_millis() as u64,
+        });
+
+        match &dec.matched.command {
+            DeterministicCommandKind::EmergencyMuteMicrophone => {
+                self.privacy.emergency_mute("voice command mute microphone");
+                self.voice.interrupt_playback();
+                Ok("Microphone muted (emergency privacy override).".into())
+            }
+            DeterministicCommandKind::EmergencyStopListening => {
+                self.privacy.enforce_mic_off()?;
+                self.voice.interrupt_playback();
+                Ok("Stopped listening and closed microphone capture.".into())
+            }
+            DeterministicCommandKind::TypeText { text } => {
+                if let Ok(info) = self.automation.inspect_focused_control() {
+                    if !info.is_editable {
+                        return Ok(format!(
+                            "Focused control ({}) in {} is not editable; refused to type text.",
+                            info.control_role, info.app_name
+                        ));
+                    }
+                }
+                match self.automation.type_text_verified(text) {
+                    Ok(res) if res.verified => Ok(format!(
+                        "Typed {} character(s) into {}.",
+                        res.chars_requested, res.target_app
+                    )),
+                    Ok(res) => Ok(format!(
+                        "Dispatched {} character(s) to {} (text readback unavailable).",
+                        res.chars_requested, res.target_app
+                    )),
+                    Err(e) => Ok(format!("Could not type text: {}", e)),
+                }
+            }
+            DeterministicCommandKind::SearchCurrentPage { query } => {
+                match self.automation.search_in_active_page(query) {
+                    Ok(res) if res.dispatched => Ok(format!(
+                        "Searched for '{}' in {}.",
+                        res.query, res.target_app
+                    )),
+                    Ok(res) => Ok(format!(
+                        "Search for '{}' was not dispatched in {}.",
+                        res.query, res.target_app
+                    )),
+                    Err(e) => Ok(format!("In-page search failed: {}", e)),
+                }
+            }
+            DeterministicCommandKind::CopySelection => {
+                match self.automation.send_edit_shortcut("copy") {
+                    Ok(()) => Ok("Copied selection.".into()),
+                    Err(e) => Ok(format!("Copy failed: {}", e)),
+                }
+            }
+            DeterministicCommandKind::CutSelection => {
+                match self.automation.send_edit_shortcut("cut") {
+                    Ok(()) => Ok("Cut selection.".into()),
+                    Err(e) => Ok(format!("Cut failed: {}", e)),
+                }
+            }
+            DeterministicCommandKind::PasteClipboard => {
+                match self.automation.send_edit_shortcut("paste") {
+                    Ok(()) => Ok("Pasted clipboard contents.".into()),
+                    Err(e) => Ok(format!("Paste failed: {}", e)),
+                }
+            }
+            DeterministicCommandKind::SelectAll => {
+                match self.automation.send_edit_shortcut("select_all") {
+                    Ok(()) => Ok("Selected all content.".into()),
+                    Err(e) => Ok(format!("Select all failed: {}", e)),
+                }
+            }
+            DeterministicCommandKind::Undo => match self.automation.send_edit_shortcut("undo") {
+                Ok(()) => Ok("Undid last action.".into()),
+                Err(e) => Ok(format!("Undo failed: {}", e)),
+            },
+            DeterministicCommandKind::SwitchApplication { target } => {
+                match self.automation.resolve_window(target) {
+                    Ok(WindowMatchResolution::Unique(win)) => {
+                        match self.automation.focus_window(&win.window_id) {
+                            Ok(focused) => Ok(format!(
+                                "Switched to {} ({}).",
+                                focused.title, focused.process_name
+                            )),
+                            Err(e) => Ok(format!("Failed to switch to '{}': {}", target, e)),
+                        }
+                    }
+                    Ok(WindowMatchResolution::Ambiguous(wins)) => {
+                        let labels: Vec<String> = wins
+                            .iter()
+                            .take(4)
+                            .map(|w| format!("{} ({})", w.title, w.process_name))
+                            .collect();
+                        Ok(format!(
+                            "Multiple windows matched '{}': {}.",
+                            target,
+                            labels.join(", ")
+                        ))
+                    }
+                    Ok(WindowMatchResolution::NotFound) => {
+                        Ok(format!("No open window matched '{}'.", target))
+                    }
+                    Err(e) => Ok(format!("Window switch failed: {}", e)),
+                }
+            }
+            DeterministicCommandKind::MinimizeActiveWindow => {
+                match self.automation.minimize_active_window() {
+                    Ok(()) => Ok("Minimized active window.".into()),
+                    Err(e) => Ok(format!("Minimize window failed: {}", e)),
+                }
+            }
+            DeterministicCommandKind::MaximizeActiveWindow => {
+                match self.automation.maximize_active_window() {
+                    Ok(()) => Ok("Maximized active window.".into()),
+                    Err(e) => Ok(format!("Maximize window failed: {}", e)),
+                }
+            }
+            DeterministicCommandKind::RestoreActiveWindow => {
+                match self.automation.restore_active_window() {
+                    Ok(()) => Ok("Restored active window.".into()),
+                    Err(e) => Ok(format!("Restore window failed: {}", e)),
+                }
+            }
+            DeterministicCommandKind::CloseActiveWindow => {
+                if dec.matched.requires_confirmation {
+                    let (msg, _) = self
+                        .execute_verified_tool_call(
+                            sid,
+                            query,
+                            "close_application",
+                            serde_json::json!({ "name": "active_window" }),
+                            1.0,
+                            Vec::new(),
+                            t_start,
+                            turn_cancel,
+                        )
+                        .await?;
+                    Ok(msg)
+                } else {
+                    match self.automation.close_active_window() {
+                        Ok(()) => Ok("Closed active window.".into()),
+                        Err(e) => Ok(format!("Close window failed: {}", e)),
+                    }
+                }
+            }
+            DeterministicCommandKind::Scroll { direction, lines } => {
+                let delta = match direction {
+                    ScrollDirection::Down | ScrollDirection::Right => -(*lines as i32),
+                    ScrollDirection::Up | ScrollDirection::Left => *lines as i32,
+                };
+                match self.automation.scroll_active_surface(delta) {
+                    Ok(()) => Ok(format!("Scrolled {:?}.", direction)),
+                    Err(e) => Ok(format!("Scroll failed: {}", e)),
+                }
+            }
+            DeterministicCommandKind::OpenSettings => {
+                let _ = self.event_tx.send(PicoEvent::StatusUpdate {
+                    session_id: Some(sid),
+                    status: "open_settings".into(),
+                });
+                Ok("Opened Pico settings.".into())
+            }
+            DeterministicCommandKind::LaunchApplication { target } => {
+                let (msg, _) = self
+                    .execute_verified_tool_call(
+                        sid,
+                        query,
+                        "open_application",
+                        serde_json::json!({ "application": target }),
+                        1.0,
+                        Vec::new(),
+                        t_start,
+                        turn_cancel,
+                    )
+                    .await?;
+                Ok(msg)
+            }
+            DeterministicCommandKind::MediaControl { action } => {
+                let res = match action {
+                    MediaAction::VolumeUp => PlatformAudio::get_state().and_then(|st| {
+                        let target = st.volume_percent.saturating_add(5).min(100);
+                        PlatformAudio::set_volume(target)
+                            .map(|updated| format!("Volume set to {}%.", updated.volume_percent))
+                    }),
+                    MediaAction::VolumeDown => PlatformAudio::get_state().and_then(|st| {
+                        let target = st.volume_percent.saturating_sub(5);
+                        PlatformAudio::set_volume(target)
+                            .map(|updated| format!("Volume set to {}%.", updated.volume_percent))
+                    }),
+                    MediaAction::MuteToggle => PlatformAudio::toggle_mute().map(|updated| {
+                        if updated.muted {
+                            "Audio muted.".into()
+                        } else {
+                            "Audio unmuted.".into()
+                        }
+                    }),
+                    MediaAction::PlayPause => {
+                        PlatformMedia::toggle_play_pause().map(|_| "Toggled media playback.".into())
+                    }
+                    MediaAction::Next => {
+                        PlatformMedia::next_track().map(|_| "Skipped to next track.".into())
+                    }
+                    MediaAction::Previous => PlatformMedia::previous_track()
+                        .map(|_| "Returned to previous track.".into()),
+                    MediaAction::Stop => {
+                        if PlatformMedia::current_track().is_some_and(|t| t.is_playing) {
+                            PlatformMedia::toggle_play_pause()
+                                .map(|_| "Paused active media playback.".into())
+                        } else {
+                            Ok("No active media playback to stop.".into())
+                        }
+                    }
+                };
+                match res {
+                    Ok(msg) => Ok(msg),
+                    Err(e) => Ok(format!("Media control failed: {}", e)),
+                }
+            }
+            DeterministicCommandKind::Custom {
+                action_id,
+                arguments,
+            } => {
+                if action_id == "browser.extract_page_content" {
+                    return match self.automation.extract_active_page_content() {
+                        Ok(page) => Ok(format!(
+                            "Extracted {} characters from {} ({}): {}",
+                            page.content.chars().count(),
+                            page.target_app,
+                            page.source,
+                            page.content.chars().take(400).collect::<String>()
+                        )),
+                        Err(e) => Ok(format!("Could not extract active page content: {}", e)),
+                    };
+                }
+                let mapped_tool = match action_id.as_str() {
+                    "display.brightness_up" | "display.brightness_down" => "display.set_brightness",
+                    other => other,
+                };
+                let args = if mapped_tool == "display.set_brightness" {
+                    let delta = arguments
+                        .get("delta")
+                        .and_then(|v| v.as_i64())
+                        .unwrap_or(10);
+                    let cur = pico_platform::PlatformDisplay::get_brightness().unwrap_or(50) as i64;
+                    serde_json::json!({ "level": (cur + delta).clamp(0, 100) })
+                } else {
+                    arguments.clone()
+                };
+                let (msg, _) = self
+                    .execute_verified_tool_call(
+                        sid,
+                        query,
+                        mapped_tool,
+                        args,
+                        1.0,
+                        Vec::new(),
+                        t_start,
+                        turn_cancel,
+                    )
+                    .await?;
+                Ok(msg)
+            }
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -636,9 +1258,13 @@ impl PicoRuntime {
         t_start: Instant,
         turn_cancel: &Arc<AtomicBool>,
     ) -> Result<(String, bool)> {
-        // Re-validate tool existence & schema before dispatch
-        let tool_opt = self.registry.get_tool(action_name);
-        if tool_opt.is_none() {
+        let Ok(tool_id) = ToolId::new(action_name) else {
+            return Ok((
+                ResponseSynthesizer::format_failure(action_name, "Tool identifier is invalid."),
+                false,
+            ));
+        };
+        let Some(verified_tool) = self.verified_executor.get(&tool_id) else {
             return Ok((
                 ResponseSynthesizer::format_failure(
                     action_name,
@@ -646,8 +1272,8 @@ impl PicoRuntime {
                 ),
                 false,
             ));
-        }
-        let schema = tool_opt.as_ref().unwrap().parameters_schema();
+        };
+        let schema = verified_tool.descriptor().input_schema.clone();
         if let Some(req_arr) = schema.get("required").and_then(|r| r.as_array()) {
             let missing: Vec<String> = req_arr
                 .iter()
@@ -698,11 +1324,53 @@ impl PicoRuntime {
         });
 
         let session_key = sid.to_string();
-        let result = tokio::select! {
-            result = self.registry.execute_call_in_session(Some(&session_key), &call_id, action_name, arguments.clone()) => result,
+        let cancel_handle = CancellationHandle::new();
+        let exec_ctx = ExecutionContext {
+            idempotency_key: IdempotencyKey::new(&call_id)?,
+            timeout_ms: self
+                .config
+                .security
+                .command_timeout_seconds
+                .saturating_mul(1000)
+                .max(1000),
+            cancel: cancel_handle.clone(),
+            grant: PermissionGrant {
+                max_tier: PermissionTier::Restricted,
+                granted_capabilities: HashSet::new(),
+                user_confirmed: true,
+                privacy_muted: self.privacy.current_state() == PrivacyState::EmergencyMuted,
+            },
+        };
+        let step_started = Instant::now();
+        let exec_res = tokio::select! {
+            result = self.verified_executor.execute_step_in_session(Some(&session_key), &tool_id, arguments.clone(), &exec_ctx) => result,
             _ = wait_until_cancelled(turn_cancel.clone()) => {
+                cancel_handle.cancel();
                 return Err(PicoError::Cancelled("Tool execution was cancelled by user".into()));
             }
+        };
+
+        let result = match exec_res {
+            Ok((content, receipt)) => ToolResult {
+                call_id: call_id.clone(),
+                name: action_name.to_string(),
+                content,
+                error: None,
+                success: receipt.status == pico_core::tool_lifecycle::ReceiptStatus::Succeeded,
+                execution_duration_ms: receipt.duration_ms,
+            },
+            Err(structured) => ToolResult {
+                call_id: call_id.clone(),
+                name: action_name.to_string(),
+                content: serde_json::json!({
+                    "error": structured.message,
+                    "code": structured.code,
+                    "suggested_action": structured.recovery.suggested_action,
+                }),
+                error: Some(structured.message),
+                success: false,
+                execution_duration_ms: step_started.elapsed().as_millis() as u64,
+            },
         };
 
         let _ = self.event_tx.send(PicoEvent::ToolExecutionFinished {
@@ -969,6 +1637,30 @@ impl PicoRuntime {
     pub fn config(&self) -> &PicoConfig {
         &self.config
     }
+
+    pub fn privacy(&self) -> &Arc<PrivacySupervisor> {
+        &self.privacy
+    }
+
+    pub fn verified_executor(&self) -> &Arc<VerifiedToolExecutor> {
+        &self.verified_executor
+    }
+
+    pub fn hybrid_orchestrator(&self) -> &Arc<HybridDecisionOrchestrator> {
+        &self.hybrid_orchestrator
+    }
+
+    pub fn deterministic_router(&self) -> &PicoDeterministicRouter {
+        &self.deterministic_router
+    }
+
+    pub fn decision_model_invocations(&self) -> u64 {
+        self.decision_invocations.load(Ordering::Acquire)
+    }
+
+    pub fn deterministic_bypass_count(&self) -> u64 {
+        self.deterministic_bypasses.load(Ordering::Acquire)
+    }
 }
 
 /// Remembers the latest learning observation independently for each conversation session.
@@ -1139,5 +1831,82 @@ mod host_platform_ingestion_tests {
     fn foreign_platform_tools_are_rejected_before_indexing() {
         assert!(tool_os_for_host("linux.filesystem.list_directory", "windows").is_err());
         assert!(tool_os_for_host("windows.filesystem.list_directory", "linux").is_err());
+    }
+}
+
+#[cfg(test)]
+mod milestone2_orchestration_tests {
+    use super::*;
+
+    fn test_runtime() -> PicoRuntime {
+        let mut config = PicoConfig::default();
+        config.voice.wake_word.enabled = false;
+        config.voice.stt_engine = "mock".into();
+        config.voice.tts_engine = "mock".into();
+        config.security.audit_log_path = std::path::PathBuf::new();
+        config.memory.database_path = std::env::temp_dir().join(format!(
+            "pico_m2_mem_{}.sqlite",
+            uuid::Uuid::new_v4().simple()
+        ));
+        config.learning.database_path = std::env::temp_dir().join(format!(
+            "pico_m2_learn_{}.sqlite",
+            uuid::Uuid::new_v4().simple()
+        ));
+        PicoRuntime::new(config).expect("Runtime initialization failed")
+    }
+
+    #[tokio::test]
+    async fn deterministic_commands_bypass_hybrid_orchestrator_and_tts_init() {
+        let rt = test_runtime();
+        assert!(!rt.voice().is_tts_initialized());
+        assert_eq!(rt.decision_model_invocations(), 0);
+        assert_eq!(rt.deterministic_bypass_count(), 0);
+
+        // Priority 1 emergency privacy command: must bypass DecisionEngine/HybridOrchestrator and TTS.
+        rt.privacy().trigger_hotkey_listen().unwrap();
+        let mute_reply = rt.process_turn("mute microphone", true).await.unwrap();
+        assert!(mute_reply.to_lowercase().contains("muted"));
+        assert_eq!(rt.privacy().current_state(), PrivacyState::EmergencyMuted);
+        assert_eq!(rt.decision_model_invocations(), 0);
+        assert_eq!(rt.deterministic_bypass_count(), 1);
+        assert!(!rt.voice().is_tts_initialized());
+
+        // Priority 2 deterministic command (`open settings`): also bypasses model and TTS init.
+        let settings_reply = rt.process_turn("open settings", true).await.unwrap();
+        assert!(settings_reply.to_lowercase().contains("settings"));
+        assert_eq!(rt.decision_model_invocations(), 0);
+        assert_eq!(rt.deterministic_bypass_count(), 2);
+        assert!(!rt.voice().is_tts_initialized());
+
+        // Clear emergency mute before invoking non-deterministic tool path.
+        rt.privacy().clear_emergency_mute().unwrap();
+
+        // Non-deterministic turn (`Calculate 6 * 7`) routes through HybridDecisionOrchestrator + VerifiedToolExecutor.
+        let calc_reply = rt.process_turn("Calculate 6 * 7", false).await.unwrap();
+        assert!(calc_reply.contains("42"));
+        assert_eq!(rt.decision_model_invocations(), 1);
+        assert_eq!(rt.deterministic_bypass_count(), 2);
+    }
+
+    #[tokio::test]
+    async fn verified_executor_enforces_privacy_mute_and_schema_in_production_turns() {
+        let rt = test_runtime();
+        assert!(rt.verified_executor().len() >= 20);
+
+        // Emergency mute blocks tool execution through VerifiedToolExecutor PermissionGrant.
+        rt.privacy().emergency_mute("test lock");
+        let muted_reply = rt.process_turn("Calculate 9 + 1", false).await.unwrap();
+        assert!(
+            muted_reply.to_lowercase().contains("privacy mute")
+                || muted_reply.to_lowercase().contains("failed")
+                || muted_reply.to_lowercase().contains("could not"),
+            "EmergencyMuted must block tool execution via VerifiedToolExecutor, got: {}",
+            muted_reply
+        );
+
+        // Clear emergency mute and verify normal execution succeeds through VerifiedToolExecutor.
+        rt.privacy().clear_emergency_mute().unwrap();
+        let ok_reply = rt.process_turn("Calculate 9 + 1", false).await.unwrap();
+        assert!(ok_reply.contains("10"), "Expected 10, got: {}", ok_reply);
     }
 }

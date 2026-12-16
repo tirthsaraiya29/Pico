@@ -8,7 +8,7 @@ use pico_core::tool_lifecycle::{
     ToolDescriptor, ToolErrorCode, ToolId, ToolVersion, TransactionalTool, VerifiedTool,
 };
 use pico_core::traits::Tool;
-use pico_security::{AuditLogger, SecurityPolicy};
+use pico_security::{AuditLogger, ConfirmationProvider, SecurityPolicy};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -47,8 +47,21 @@ impl VerifiedToolExecutor {
         Ok(())
     }
 
+    pub async fn set_confirmation_provider(&self, provider: Arc<dyn ConfirmationProvider>) {
+        let mut policy = self.security_policy.write().await;
+        policy.set_confirmation_provider(provider);
+    }
+
     pub fn get(&self, id: &ToolId) -> Option<&Arc<dyn VerifiedTool>> {
         self.tools.get(id)
+    }
+
+    pub fn len(&self) -> usize {
+        self.tools.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.tools.is_empty()
     }
 
     pub fn descriptors(&self) -> Vec<&ToolDescriptor> {
@@ -58,6 +71,17 @@ impl VerifiedToolExecutor {
     /// Executes a single registered tool through the full 11-step verified lifecycle.
     pub async fn execute_step(
         &self,
+        id: &ToolId,
+        arguments: serde_json::Value,
+        ctx: &ExecutionContext,
+    ) -> std::result::Result<(serde_json::Value, ExecutionReceipt), StructuredToolError> {
+        self.execute_step_in_session(None, id, arguments, ctx).await
+    }
+
+    /// Session-attributed variant of [`Self::execute_step`].
+    pub async fn execute_step_in_session(
+        &self,
+        session_id: Option<&str>,
         id: &ToolId,
         arguments: serde_json::Value,
         ctx: &ExecutionContext,
@@ -112,6 +136,20 @@ impl VerifiedToolExecutor {
                 },
             });
         }
+        if let Err(err_msg) = crate::registry::ToolRegistry::validate_arguments(
+            id.as_str(),
+            &desc.input_schema,
+            &arguments,
+        ) {
+            return Err(StructuredToolError {
+                code: ToolErrorCode::InvalidArguments,
+                message: err_msg,
+                recovery: RecoveryHint {
+                    retryable: false,
+                    suggested_action: "Fix arguments to match the tool input_schema.".to_string(),
+                },
+            });
+        }
 
         // Step 5: Independent permission verification (never trusting model output).
         if let Err(err) = ctx.grant.permits(&desc.permission) {
@@ -128,7 +166,12 @@ impl VerifiedToolExecutor {
         {
             let policy = self.security_policy.read().await;
             if let Err(err) = policy
-                .verify_permission(id.as_str(), desc.permission.tier, &arguments)
+                .verify_permission_for_session(
+                    session_id,
+                    id.as_str(),
+                    desc.permission.tier,
+                    &arguments,
+                )
                 .await
             {
                 return Err(StructuredToolError {

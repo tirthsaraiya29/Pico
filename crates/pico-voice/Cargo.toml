@@ -8,6 +8,8 @@ license.workspace = true
 [dependencies]
 pico-core = { workspace = true }
 pico-audio = { workspace = true }
+pico-privacy = { workspace = true }
+pico-stt = { workspace = true }
 tokio = { workspace = true }
 async-trait = { workspace = true }
 tracing = { workspace = true }

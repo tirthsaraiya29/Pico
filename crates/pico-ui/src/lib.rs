@@ -309,9 +309,175 @@ impl HaloController {
     }
 }
 
+/// Physical screen coordinates and scale factor of a connected display monitor.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DisplayMonitorGeometry {
+    pub index: usize,
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+    pub scale_factor: f64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HaloEdgeKind {
+    Top,
+    Bottom,
+    Left,
+    Right,
+}
+
+/// Screen-edge overlay window placement for one edge on one display.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MonitorEdgeOverlayRect {
+    pub monitor_index: usize,
+    pub edge: HaloEdgeKind,
+    pub physical_x: i32,
+    pub physical_y: i32,
+    pub physical_width: u32,
+    pub physical_height: u32,
+    pub logical_x: f64,
+    pub logical_y: f64,
+    pub logical_width: f64,
+    pub logical_height: f64,
+}
+
+/// Computes non-overlapping top/bottom/left/right edge overlay rectangles across all
+/// connected displays, or only `target_monitor_index` when that index exists.
+pub fn compute_multi_monitor_edge_rects(
+    monitors: &[DisplayMonitorGeometry],
+    target_monitor_index: Option<usize>,
+    thickness_logical_px: i32,
+) -> Vec<MonitorEdgeOverlayRect> {
+    if monitors.is_empty() {
+        return Vec::new();
+    }
+
+    let selected: Vec<&DisplayMonitorGeometry> = match target_monitor_index {
+        Some(idx) if monitors.iter().any(|m| m.index == idx) => {
+            monitors.iter().filter(|m| m.index == idx).collect()
+        }
+        _ => monitors.iter().collect(),
+    };
+
+    let mut rects = Vec::with_capacity(selected.len() * 4);
+    for monitor in selected {
+        let scale = monitor.scale_factor.max(1.0);
+        let width = monitor.width as i32;
+        let height = monitor.height as i32;
+        if width <= 4 || height <= 4 {
+            continue;
+        }
+        let t = ((thickness_logical_px as f64 * scale).round() as i32)
+            .max(4)
+            .min(width / 3)
+            .min(height / 3);
+        let left = monitor.x as f64 / scale;
+        let top = monitor.y as f64 / scale;
+        let logical_w = width as f64 / scale;
+        let t_logical = t as f64 / scale;
+        let inner_h_phys = (height - 2 * t).max(1);
+        let inner_h = inner_h_phys as f64 / scale;
+
+        rects.push(MonitorEdgeOverlayRect {
+            monitor_index: monitor.index,
+            edge: HaloEdgeKind::Top,
+            physical_x: monitor.x,
+            physical_y: monitor.y,
+            physical_width: width as u32,
+            physical_height: t as u32,
+            logical_x: left,
+            logical_y: top,
+            logical_width: logical_w,
+            logical_height: t_logical,
+        });
+        rects.push(MonitorEdgeOverlayRect {
+            monitor_index: monitor.index,
+            edge: HaloEdgeKind::Bottom,
+            physical_x: monitor.x,
+            physical_y: monitor.y + height - t,
+            physical_width: width as u32,
+            physical_height: t as u32,
+            logical_x: left,
+            logical_y: (monitor.y + height - t) as f64 / scale,
+            logical_width: logical_w,
+            logical_height: t_logical,
+        });
+        rects.push(MonitorEdgeOverlayRect {
+            monitor_index: monitor.index,
+            edge: HaloEdgeKind::Left,
+            physical_x: monitor.x,
+            physical_y: monitor.y + t,
+            physical_width: t as u32,
+            physical_height: inner_h_phys as u32,
+            logical_x: left,
+            logical_y: (monitor.y + t) as f64 / scale,
+            logical_width: t_logical,
+            logical_height: inner_h,
+        });
+        rects.push(MonitorEdgeOverlayRect {
+            monitor_index: monitor.index,
+            edge: HaloEdgeKind::Right,
+            physical_x: monitor.x + width - t,
+            physical_y: monitor.y + t,
+            physical_width: t as u32,
+            physical_height: inner_h_phys as u32,
+            logical_x: (monitor.x + width - t) as f64 / scale,
+            logical_y: (monitor.y + t) as f64 / scale,
+            logical_width: t_logical,
+            logical_height: inner_h,
+        });
+    }
+    rects
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn multi_monitor_edge_rects_cover_all_displays_and_respect_scale_and_target() {
+        let monitors = vec![
+            DisplayMonitorGeometry {
+                index: 0,
+                x: 0,
+                y: 0,
+                width: 1920,
+                height: 1080,
+                scale_factor: 1.0,
+            },
+            DisplayMonitorGeometry {
+                index: 1,
+                x: 1920,
+                y: 0,
+                width: 3840,
+                height: 2160,
+                scale_factor: 2.0,
+            },
+        ];
+
+        let all_rects = compute_multi_monitor_edge_rects(&monitors, None, 12);
+        assert_eq!(all_rects.len(), 8);
+        // Display 0: 1920x1080 @ 1.0x -> logical 1920x1080, edge thickness 12
+        assert_eq!(all_rects[0].monitor_index, 0);
+        assert_eq!(all_rects[0].edge, HaloEdgeKind::Top);
+        assert!((all_rects[0].logical_width - 1920.0).abs() < 0.01);
+        assert!((all_rects[0].logical_height - 12.0).abs() < 0.01);
+        // Display 1: 3840x2160 @ 2.0x -> logical origin (960, 0), logical size 1920x1080, thickness 12
+        assert_eq!(all_rects[4].monitor_index, 1);
+        assert!((all_rects[4].logical_x - 960.0).abs() < 0.01);
+        assert!((all_rects[4].logical_width - 1920.0).abs() < 0.01);
+        assert!((all_rects[4].logical_height - 12.0).abs() < 0.01);
+
+        let targeted = compute_multi_monitor_edge_rects(&monitors, Some(1), 12);
+        assert_eq!(targeted.len(), 4);
+        assert!(targeted.iter().all(|r| r.monitor_index == 1));
+
+        // Out-of-range target falls back to all active displays instead of disappearing.
+        let fallback = compute_multi_monitor_edge_rects(&monitors, Some(9), 12);
+        assert_eq!(fallback.len(), 8);
+    }
 
     #[test]
     fn halo_never_steals_focus_and_maps_all_privacy_states() {

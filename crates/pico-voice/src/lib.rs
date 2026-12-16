@@ -6,10 +6,12 @@ pub mod wake_word;
 
 pub use pipeline::VoicePipeline;
 pub use stt::{PlatformSpeechRecognizer, SpeechNormalizer, WindowsSpeechRecognizer};
+#[cfg(test)]
+pub use tts::MockSpeechSynthesizer;
 pub use tts::{
-    decode_wav_to_synthesized, encode_synthesized_to_wav, MockSpeechSynthesizer,
-    NativeLinuxSynthesizer, NativeWindowsSynthesizer, PiperSynthesizer, PlatformSpeechSynthesizer,
-    SpeechPreprocessor, WindowsSpeechSynthesizer,
+    decode_wav_to_synthesized, encode_synthesized_to_wav, NativeLinuxSynthesizer,
+    NativeWindowsSynthesizer, PiperSynthesizer, PlatformSpeechSynthesizer, SpeechPreprocessor,
+    WindowsSpeechSynthesizer,
 };
 pub use vad::{VadProcessor, VadState};
 pub use wake_word::{strip_wake_phrase, WakeWordMatch, WakeWordSpotter};

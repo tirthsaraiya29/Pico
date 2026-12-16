@@ -10,7 +10,7 @@ $InstallDir = [System.IO.Path]::GetFullPath($InstallDir)
 $repoRoot = $PSScriptRoot
 if (-not $repoRoot -or -not (Test-Path -LiteralPath (Join-Path $repoRoot "Cargo.toml") -PathType Leaf)) {
     $srcDir = Join-Path $env:LOCALAPPDATA "Pico\src"
-    $branch = if ($env:PICO_BRANCH) { $env:PICO_BRANCH } else { "fixes" }
+    $branch = if ($env:PICO_BRANCH) { $env:PICO_BRANCH } else { "main" }
     if (-not (Get-Command git.exe -ErrorAction SilentlyContinue)) {
         throw "git is required for one-line installation. Install Git for Windows or run install.ps1 from a local checkout."
     }

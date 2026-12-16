@@ -5,7 +5,7 @@ umask 077
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]:-$0}")" && pwd -P)"
 if [[ ! -f "$ROOT/Cargo.toml" ]]; then
     SRC_DIR="${PICO_SRC_DIR:-$HOME/.local/share/pico-src}"
-    BRANCH="${PICO_BRANCH:-fixes}"
+    BRANCH="${PICO_BRANCH:-main}"
     command -v git >/dev/null 2>&1 || { printf 'Pico installer: git is required for one-line install.\n' >&2; exit 1; }
     mkdir -p -- "$(dirname -- "$SRC_DIR")"
     if [[ -d "$SRC_DIR/.git" ]]; then

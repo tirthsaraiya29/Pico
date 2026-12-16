@@ -981,13 +981,15 @@ impl SpeechSynthesizer for PiperSynthesizer {
     }
 }
 
-/// Deterministic test/CI synthesizer producing audible sine-tone waveforms with an explicit format.
+/// Deterministic test synthesizer producing audible sine-tone waveforms with an explicit format.
+#[cfg(test)]
 #[derive(Clone)]
 pub struct MockSpeechSynthesizer {
     voice: String,
     rate: f32,
 }
 
+#[cfg(test)]
 impl MockSpeechSynthesizer {
     pub fn new(voice: Option<String>, rate: f32) -> Self {
         Self {
@@ -997,6 +999,7 @@ impl MockSpeechSynthesizer {
     }
 }
 
+#[cfg(test)]
 #[async_trait]
 impl SpeechSynthesizer for MockSpeechSynthesizer {
     fn engine_name(&self) -> &str {
@@ -1037,16 +1040,21 @@ impl SpeechSynthesizer for MockSpeechSynthesizer {
     }
 }
 
-#[allow(dead_code)]
 enum ResolvedBackend {
     Piper(PiperSynthesizer),
+    #[cfg(target_os = "windows")]
     Windows(NativeWindowsSynthesizer),
+    #[cfg(target_os = "linux")]
     Linux(NativeLinuxSynthesizer),
+    #[cfg(test)]
     Mock(MockSpeechSynthesizer),
-    Unavailable { requested: String, reason: String },
+    Unavailable {
+        requested: String,
+        reason: String,
+    },
 }
 
-/// Cross-platform Speech Synthesizer routing cleanly across Piper, WinRT OneCore, SAPI5, eSpeak NG, and Mock.
+/// Cross-platform Speech Synthesizer routing cleanly across Piper, WinRT OneCore, SAPI5, eSpeak NG, and test-only Mock.
 pub struct PlatformSpeechSynthesizer {
     tts_engine: String,
     backend: ResolvedBackend,
@@ -1071,10 +1079,16 @@ impl PlatformSpeechSynthesizer {
         let piper_opt = PiperSynthesizer::discover(config);
 
         let backend = match requested.as_str() {
+            #[cfg(test)]
             "mock" => ResolvedBackend::Mock(MockSpeechSynthesizer::new(
                 config.voice_name.clone(),
                 config.speech_rate,
             )),
+            #[cfg(not(test))]
+            "mock" => ResolvedBackend::Unavailable {
+                requested: "mock".into(),
+                reason: "Mock TTS synthesizer is disabled in production builds".into(),
+            },
             "piper" => match piper_opt {
                 Some(p) => {
                     info!(model = %p.model.display(), rate = p.sample_rate, "Configured neural Piper TTS");
@@ -1175,6 +1189,7 @@ impl PlatformSpeechSynthesizer {
         cached_voices.extend(NativeWindowsSynthesizer::list_voices());
         #[cfg(target_os = "linux")]
         cached_voices.extend(NativeLinuxSynthesizer::list_voices());
+        #[cfg(test)]
         if matches!(backend, ResolvedBackend::Mock(_)) {
             cached_voices.push(VoiceInfo {
                 name: config
@@ -1197,9 +1212,23 @@ impl PlatformSpeechSynthesizer {
         &self.tts_engine
     }
 
+    /// Probes TTS availability from config without initializing or caching a runtime synthesizer.
+    pub fn probe_readiness(config: &VoiceConfig) -> (String, bool, Option<String>) {
+        let synth = Self::from_config(config);
+        let engine = synth.engine_name().to_string();
+        let ready = engine == "mock" || !synth.list_voices().is_empty();
+        let err = if ready {
+            None
+        } else {
+            Some(format!("TTS engine '{}' has no discovered voices", engine))
+        };
+        (engine, ready, err)
+    }
+
     pub fn declared_output_format(&self) -> AudioFormat {
         let rate = match &self.backend {
             ResolvedBackend::Piper(p) => p.sample_rate,
+            #[cfg(test)]
             ResolvedBackend::Mock(_) => 22_050,
             _ => 16_000,
         };
@@ -1216,8 +1245,11 @@ impl SpeechSynthesizer for PlatformSpeechSynthesizer {
     fn engine_name(&self) -> &str {
         match &self.backend {
             ResolvedBackend::Piper(_) => "piper",
+            #[cfg(target_os = "windows")]
             ResolvedBackend::Windows(w) => w.engine_tag(),
+            #[cfg(target_os = "linux")]
             ResolvedBackend::Linux(_) => "espeak",
+            #[cfg(test)]
             ResolvedBackend::Mock(_) => "mock",
             ResolvedBackend::Unavailable { requested, .. } => requested.as_str(),
         }
@@ -1230,8 +1262,11 @@ impl SpeechSynthesizer for PlatformSpeechSynthesizer {
     async fn synthesize_audio(&self, text: &str) -> Result<SynthesizedAudio> {
         match &self.backend {
             ResolvedBackend::Piper(p) => p.synthesize_audio(text).await,
+            #[cfg(target_os = "windows")]
             ResolvedBackend::Windows(w) => w.synthesize_audio(text).await,
+            #[cfg(target_os = "linux")]
             ResolvedBackend::Linux(l) => l.synthesize_audio(text).await,
+            #[cfg(test)]
             ResolvedBackend::Mock(m) => m.synthesize_audio(text).await,
             ResolvedBackend::Unavailable { reason, .. } => {
                 Err(PicoError::SpeechSynthesis(reason.clone()))

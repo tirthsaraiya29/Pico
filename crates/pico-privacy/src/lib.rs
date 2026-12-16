@@ -105,6 +105,14 @@ impl PrivacySupervisor {
         self.machine.current_state()
     }
 
+    pub fn is_capture_permitted(&self) -> bool {
+        self.machine.allows_audio_capture()
+    }
+
+    pub fn state_machine(&self) -> &Arc<PrivacyStateMachine> {
+        &self.machine
+    }
+
     pub fn set_software_wake_opt_in(&self, enabled: bool) {
         self.software_wake_opted_in
             .store(enabled, Ordering::Release);

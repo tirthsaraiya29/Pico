@@ -1,54 +1,144 @@
 use crate::resampler::AudioConverter;
 use crate::ringbuf::spsc_ring_buffer;
+use crate::routing::{is_bluetooth_device_name, is_hfp_hsp_mic_name, AudioRoutingPlan};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use pico_core::error::{PicoError, Result};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use pico_privacy::CaptureLease;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use tokio::sync::mpsc as tokio_mpsc;
 use tracing::{error, info};
 
+#[inline]
+fn should_accept_frames(active: &AtomicBool, lease: &CaptureLease) -> bool {
+    if !active.load(Ordering::Acquire) {
+        return false;
+    }
+    if !lease.is_still_valid() {
+        active.store(false, Ordering::Release);
+        return false;
+    }
+    true
+}
+
+fn validate_capture_start(routing: &AudioRoutingPlan, lease: &CaptureLease) -> Result<()> {
+    if !lease.is_still_valid() {
+        return Err(PicoError::Security(
+            "Microphone capture rejected: CaptureLease is invalid or privacy state forbids capture"
+                .into(),
+        ));
+    }
+    if routing.a2dp_preserved
+        && routing
+            .input_device
+            .as_deref()
+            .is_some_and(is_hfp_hsp_mic_name)
+    {
+        return Err(PicoError::Audio(
+            "Bluetooth A2DP protection: refusing to open HFP/HSP headset microphone".into(),
+        ));
+    }
+    Ok(())
+}
+
+struct CaptureRuntimeState {
+    is_capturing: AtomicBool,
+    stream_failed: AtomicBool,
+    stream_id: AtomicU64,
+    worker_stop: AtomicBool,
+    lease: Mutex<CaptureLease>,
+}
+
 /// Captures live audio on OS thread using a zero-lock, zero-allocation SPSC ring buffer
 /// inside the hardware callback and converts on a dedicated consumer worker to 16 kHz mono PCM i16.
+///
+/// Every capture stream is bound to an active [`CaptureLease`] issued by `PrivacySupervisor`
+/// and an [`AudioRoutingPlan`] that preserves Bluetooth A2DP stereo output.
 pub struct AudioCapture {
-    is_capturing: Arc<AtomicBool>,
-    stream_failed: Arc<AtomicBool>,
-    stream_id: u64,
-    worker_stop: Arc<AtomicBool>,
-    resume_flush: Arc<AtomicBool>,
-    worker_handle: Option<std::thread::JoinHandle<()>>,
+    state: Arc<CaptureRuntimeState>,
+    routing: AudioRoutingPlan,
+    sample_sender: tokio_mpsc::Sender<Vec<i16>>,
+    worker_handle: Mutex<Option<std::thread::JoinHandle<()>>>,
 }
 
 impl AudioCapture {
+    /// Starts live hardware capture bound to an active [`CaptureLease`] and [`AudioRoutingPlan`].
     pub fn start(
-        device_name: Option<&str>,
+        routing: &AudioRoutingPlan,
+        lease: CaptureLease,
         sample_sender: tokio_mpsc::Sender<Vec<i16>>,
     ) -> Result<Self> {
-        let dev_name_opt = device_name.map(|s| s.to_string());
-        let (stream_id, (is_capturing, stream_failed, sample_rate, channels, consumer)) =
+        validate_capture_start(routing, &lease)?;
+
+        let state = Arc::new(CaptureRuntimeState {
+            is_capturing: AtomicBool::new(false),
+            stream_failed: AtomicBool::new(false),
+            stream_id: AtomicU64::new(0),
+            worker_stop: AtomicBool::new(false),
+            lease: Mutex::new(lease.clone()),
+        });
+
+        let capture = Self {
+            state,
+            routing: routing.clone(),
+            sample_sender,
+            worker_handle: Mutex::new(None),
+        };
+        capture.spawn_stream_and_worker(lease)?;
+        Ok(capture)
+    }
+
+    fn spawn_stream_and_worker(&self, lease: CaptureLease) -> Result<()> {
+        validate_capture_start(&self.routing, &lease)?;
+
+        let dev_name_opt = self.routing.input_device.clone();
+        let preserve_a2dp = self.routing.a2dp_preserved;
+        let lease_cb = lease.clone();
+        let lease_epoch = lease.epoch();
+        let is_capturing = Arc::new(AtomicBool::new(true));
+        let active_cb = Arc::clone(&is_capturing);
+        let stream_failed = Arc::new(AtomicBool::new(false));
+        let failed_cb = Arc::clone(&stream_failed);
+
+        let (stream_id, (sample_rate, channels, consumer)) =
             crate::host_com::spawn_stream(move |host| {
                 let device = if let Some(ref target_name) = dev_name_opt {
-                    match host.input_devices() {
-                        Ok(mut devs) => devs
-                            .find(|device| {
-                                device
-                                    .to_string()
-                                    .to_lowercase()
-                                    .contains(&target_name.to_lowercase())
-                            })
-                            .or_else(|| host.default_input_device()),
-                        Err(_) => host.default_input_device(),
+                    let needle = target_name.to_lowercase();
+                    let matched = host.input_devices().ok().and_then(|mut devs| {
+                        devs.find(|device| device.to_string().to_lowercase().contains(&needle))
+                    });
+                    match matched {
+                        Some(dev) => Some(dev),
+                        None if preserve_a2dp => host.default_input_device().filter(|d| {
+                            let name = d.to_string();
+                            !is_hfp_hsp_mic_name(&name) && !is_bluetooth_device_name(&name)
+                        }),
+                        None => host.default_input_device(),
                     }
                 } else {
-                    host.default_input_device()
+                    host.default_input_device().filter(|d| {
+                        if !preserve_a2dp {
+                            return true;
+                        }
+                        let name = d.to_string();
+                        !is_hfp_hsp_mic_name(&name)
+                    })
                 };
 
                 let Some(device) = device else {
                     return Err(PicoError::Audio(
-                        "No default audio input device found".to_string(),
+                        "No eligible audio input device found".to_string(),
                     ));
                 };
 
                 let dev_name = device.to_string();
+                if preserve_a2dp && is_hfp_hsp_mic_name(&dev_name) {
+                    return Err(PicoError::Audio(format!(
+                        "Bluetooth A2DP protection: refusing to open HFP/HSP microphone '{}'",
+                        dev_name
+                    )));
+                }
+
                 let default_config = device
                     .default_input_config()
                     .map_err(|e| PicoError::Audio(format!("Failed to get input config: {}", e)))?;
@@ -61,12 +151,7 @@ impl AudioCapture {
                 // Capture RT callback writes raw normalized f32 directly into lock-free ring (no alloc/mutex)
                 let ring_cap = (sample_rate as usize * channels as usize * 4).max(16384);
                 let (producer, consumer) = spsc_ring_buffer::<f32>(ring_cap);
-                let is_capturing = Arc::new(AtomicBool::new(true));
-                let active_cb = is_capturing.clone();
-                let stream_failed = Arc::new(AtomicBool::new(false));
-                let failed_cb = stream_failed.clone();
-                let error_active_cb = is_capturing.clone();
-
+                let error_active_cb = Arc::clone(&active_cb);
                 let err_fn = move |err| {
                     failed_cb.store(true, Ordering::Release);
                     error_active_cb.store(false, Ordering::Release);
@@ -74,81 +159,100 @@ impl AudioCapture {
                 };
 
                 let stream = match sample_format {
-                    cpal::SampleFormat::F32 => device.build_input_stream(
-                        config,
-                        move |data: &[f32], _: &cpal::InputCallbackInfo| {
-                            if active_cb.load(Ordering::Relaxed) {
-                                let _ = producer.push_slice(data);
-                            }
-                        },
-                        err_fn,
-                        None,
-                    ),
-                    cpal::SampleFormat::I16 => device.build_input_stream(
-                        config,
-                        move |data: &[i16], _: &cpal::InputCallbackInfo| {
-                            if active_cb.load(Ordering::Relaxed) {
-                                // Push directly via fixed stack chunk (0 heap allocation)
-                                let mut tmp = [0.0f32; 512];
-                                for ch in data.chunks(512) {
-                                    for (dst, &s) in tmp.iter_mut().zip(ch.iter()) {
-                                        *dst = (s as f32) / 32768.0;
-                                    }
-                                    let _ = producer.push_slice(&tmp[..ch.len()]);
+                    cpal::SampleFormat::F32 => {
+                        let cb_active = Arc::clone(&active_cb);
+                        let cb_lease = lease_cb.clone();
+                        device.build_input_stream(
+                            config,
+                            move |data: &[f32], _: &cpal::InputCallbackInfo| {
+                                if should_accept_frames(&cb_active, &cb_lease) {
+                                    let _ = producer.push_slice(data);
                                 }
-                            }
-                        },
-                        err_fn,
-                        None,
-                    ),
-                    cpal::SampleFormat::I32 => device.build_input_stream(
-                        config,
-                        move |data: &[i32], _: &cpal::InputCallbackInfo| {
-                            if active_cb.load(Ordering::Relaxed) {
-                                let mut tmp = [0.0f32; 512];
-                                for ch in data.chunks(512) {
-                                    for (dst, &s) in tmp.iter_mut().zip(ch.iter()) {
-                                        *dst = (s as f32) / 2_147_483_648.0;
+                            },
+                            err_fn,
+                            None,
+                        )
+                    }
+                    cpal::SampleFormat::I16 => {
+                        let cb_active = Arc::clone(&active_cb);
+                        let cb_lease = lease_cb.clone();
+                        device.build_input_stream(
+                            config,
+                            move |data: &[i16], _: &cpal::InputCallbackInfo| {
+                                if should_accept_frames(&cb_active, &cb_lease) {
+                                    let mut tmp = [0.0f32; 512];
+                                    for ch in data.chunks(512) {
+                                        for (dst, &s) in tmp.iter_mut().zip(ch.iter()) {
+                                            *dst = (s as f32) / 32768.0;
+                                        }
+                                        let _ = producer.push_slice(&tmp[..ch.len()]);
                                     }
-                                    let _ = producer.push_slice(&tmp[..ch.len()]);
                                 }
-                            }
-                        },
-                        err_fn,
-                        None,
-                    ),
-                    cpal::SampleFormat::U8 => device.build_input_stream(
-                        config,
-                        move |data: &[u8], _: &cpal::InputCallbackInfo| {
-                            if active_cb.load(Ordering::Relaxed) {
-                                let mut tmp = [0.0f32; 512];
-                                for ch in data.chunks(512) {
-                                    for (dst, &s) in tmp.iter_mut().zip(ch.iter()) {
-                                        *dst = (s as f32 - 128.0) / 128.0;
+                            },
+                            err_fn,
+                            None,
+                        )
+                    }
+                    cpal::SampleFormat::I32 => {
+                        let cb_active = Arc::clone(&active_cb);
+                        let cb_lease = lease_cb.clone();
+                        device.build_input_stream(
+                            config,
+                            move |data: &[i32], _: &cpal::InputCallbackInfo| {
+                                if should_accept_frames(&cb_active, &cb_lease) {
+                                    let mut tmp = [0.0f32; 512];
+                                    for ch in data.chunks(512) {
+                                        for (dst, &s) in tmp.iter_mut().zip(ch.iter()) {
+                                            *dst = (s as f32) / 2_147_483_648.0;
+                                        }
+                                        let _ = producer.push_slice(&tmp[..ch.len()]);
                                     }
-                                    let _ = producer.push_slice(&tmp[..ch.len()]);
                                 }
-                            }
-                        },
-                        err_fn,
-                        None,
-                    ),
-                    cpal::SampleFormat::U16 => device.build_input_stream(
-                        config,
-                        move |data: &[u16], _: &cpal::InputCallbackInfo| {
-                            if active_cb.load(Ordering::Relaxed) {
-                                let mut tmp = [0.0f32; 512];
-                                for ch in data.chunks(512) {
-                                    for (dst, &s) in tmp.iter_mut().zip(ch.iter()) {
-                                        *dst = (s as f32 - 32768.0) / 32768.0;
+                            },
+                            err_fn,
+                            None,
+                        )
+                    }
+                    cpal::SampleFormat::U8 => {
+                        let cb_active = Arc::clone(&active_cb);
+                        let cb_lease = lease_cb.clone();
+                        device.build_input_stream(
+                            config,
+                            move |data: &[u8], _: &cpal::InputCallbackInfo| {
+                                if should_accept_frames(&cb_active, &cb_lease) {
+                                    let mut tmp = [0.0f32; 512];
+                                    for ch in data.chunks(512) {
+                                        for (dst, &s) in tmp.iter_mut().zip(ch.iter()) {
+                                            *dst = (s as f32 - 128.0) / 128.0;
+                                        }
+                                        let _ = producer.push_slice(&tmp[..ch.len()]);
                                     }
-                                    let _ = producer.push_slice(&tmp[..ch.len()]);
                                 }
-                            }
-                        },
-                        err_fn,
-                        None,
-                    ),
+                            },
+                            err_fn,
+                            None,
+                        )
+                    }
+                    cpal::SampleFormat::U16 => {
+                        let cb_active = Arc::clone(&active_cb);
+                        let cb_lease = lease_cb.clone();
+                        device.build_input_stream(
+                            config,
+                            move |data: &[u16], _: &cpal::InputCallbackInfo| {
+                                if should_accept_frames(&cb_active, &cb_lease) {
+                                    let mut tmp = [0.0f32; 512];
+                                    for ch in data.chunks(512) {
+                                        for (dst, &s) in tmp.iter_mut().zip(ch.iter()) {
+                                            *dst = (s as f32 - 32768.0) / 32768.0;
+                                        }
+                                        let _ = producer.push_slice(&tmp[..ch.len()]);
+                                    }
+                                }
+                            },
+                            err_fn,
+                            None,
+                        )
+                    }
                     other => {
                         return Err(PicoError::Audio(format!(
                             "Unsupported audio input sample format: {:?}",
@@ -168,85 +272,155 @@ impl AudioCapture {
                     sample_rate,
                     channels,
                     format = ?sample_format,
-                    "Hardware audio capture initialized (lock-free SPSC)"
+                    a2dp_preserved = preserve_a2dp,
+                    lease_epoch,
+                    "Hardware audio capture initialized (lock-free SPSC + CaptureLease)"
                 );
-                Ok((
-                    stream,
-                    (is_capturing, stream_failed, sample_rate, channels, consumer),
-                ))
+                Ok((stream, (sample_rate, channels, consumer)))
             })?;
 
-        let worker_stop = Arc::new(AtomicBool::new(false));
-        let worker_stop_rx = worker_stop.clone();
-        let active_worker = is_capturing.clone();
-        let resume_flush = Arc::new(AtomicBool::new(false));
-        let resume_flush_rx = resume_flush.clone();
+        self.state.stream_id.store(stream_id, Ordering::Release);
+        self.state.worker_stop.store(false, Ordering::Release);
+        self.state.stream_failed.store(false, Ordering::Release);
+        self.state.is_capturing.store(true, Ordering::Release);
+
+        let state = Arc::clone(&self.state);
+        let sample_sender = self.sample_sender.clone();
+        let worker_lease = lease;
 
         let worker_handle = std::thread::spawn(move || {
             let mut converter = AudioConverter::new(sample_rate, channels);
             let frame_samples = ((sample_rate as usize / 50).max(128)) * (channels as usize);
             let mut raw_buf = vec![0.0f32; frame_samples];
 
-            while !worker_stop_rx.load(Ordering::Acquire) {
-                if !active_worker.load(Ordering::Acquire) {
-                    std::thread::sleep(std::time::Duration::from_millis(20));
-                    continue;
-                }
-                if resume_flush_rx.swap(false, Ordering::AcqRel) {
+            while !state.worker_stop.load(Ordering::Acquire) {
+                if !worker_lease.is_still_valid() || stream_failed.load(Ordering::Acquire) {
+                    state.is_capturing.store(false, Ordering::Release);
                     while consumer.pop_slice(&mut raw_buf) > 0 {}
-                    converter = AudioConverter::new(sample_rate, channels);
+                    let sid = state.stream_id.swap(0, Ordering::AcqRel);
+                    if sid != 0 {
+                        if let Err(err) = crate::host_com::destroy_stream_sync(sid) {
+                            error!(
+                                "Failed to destroy revoked audio capture stream {}: {}",
+                                sid, err
+                            );
+                        }
+                    }
+                    break;
+                }
+
+                if !is_capturing.load(Ordering::Acquire)
+                    || !state.is_capturing.load(Ordering::Acquire)
+                {
+                    std::thread::sleep(std::time::Duration::from_millis(15));
                     continue;
                 }
+
                 let popped = consumer.pop_slice(&mut raw_buf);
                 if popped == 0 {
                     std::thread::sleep(std::time::Duration::from_millis(5));
                     continue;
                 }
+
                 let pcm_16k = converter.convert_f32_to_16k_i16(&raw_buf[..popped]);
-                if !pcm_16k.is_empty() && sample_sender.try_send(pcm_16k).is_err() {
-                    // Backpressure: drop only if downstream consumer is paused/full
+                if !pcm_16k.is_empty() && worker_lease.is_still_valid() {
+                    let _ = sample_sender.try_send(pcm_16k);
                 }
             }
         });
 
-        Ok(Self {
-            is_capturing,
-            stream_failed,
-            stream_id,
-            worker_stop,
-            resume_flush,
-            worker_handle: Some(worker_handle),
-        })
+        let mut handle_guard = self.worker_handle.lock().unwrap_or_else(|e| e.into_inner());
+        *handle_guard = Some(worker_handle);
+        Ok(())
     }
 
+    /// Destroys the underlying OS capture handle and recreates it only when `new_lease` is valid.
+    pub fn recreate_with_lease(&self, new_lease: CaptureLease) -> Result<()> {
+        validate_capture_start(&self.routing, &new_lease)?;
+        self.stop();
+        {
+            let mut guard = self.state.lease.lock().unwrap_or_else(|e| e.into_inner());
+            *guard = new_lease.clone();
+        }
+        self.spawn_stream_and_worker(new_lease)
+    }
+
+    /// Pauses by explicitly destroying the OS capture handle, or recreates it on resume only
+    /// if the held [`CaptureLease`] remains valid.
     pub fn set_paused(&self, paused: bool) -> Result<()> {
-        if self.stream_failed.load(Ordering::Acquire) {
+        if self.state.stream_failed.load(Ordering::Acquire) {
             return Err(PicoError::Audio("Audio capture stream has failed".into()));
         }
-        let should_capture = !paused;
-        if self.is_capturing.load(Ordering::Acquire) == should_capture {
+        if paused {
+            self.stop();
             return Ok(());
         }
-        if !paused {
-            self.resume_flush.store(true, Ordering::Release);
+        let lease = self
+            .state
+            .lease
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        if !lease.is_still_valid() {
+            return Err(PicoError::Security(
+                "Cannot resume audio capture: CaptureLease is revoked or privacy state forbids capture"
+                    .into(),
+            ));
         }
-        crate::host_com::set_stream_paused(self.stream_id, paused)?;
-        self.is_capturing.store(should_capture, Ordering::Release);
+        if self.state.stream_id.load(Ordering::Acquire) == 0 {
+            self.recreate_with_lease(lease)?;
+        } else {
+            self.state.is_capturing.store(true, Ordering::Release);
+        }
         Ok(())
     }
 
     pub fn has_failed(&self) -> bool {
-        self.stream_failed.load(Ordering::Acquire)
+        self.state.stream_failed.load(Ordering::Acquire)
+    }
+
+    pub fn has_live_stream(&self) -> bool {
+        let sid = self.state.stream_id.load(Ordering::Acquire);
+        sid != 0 && crate::host_com::is_stream_active(sid)
     }
 
     pub fn is_capturing(&self) -> bool {
-        self.is_capturing.load(Ordering::Acquire)
+        let lease_valid = self
+            .state
+            .lease
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_still_valid();
+        self.state.is_capturing.load(Ordering::Acquire)
+            && self.state.stream_id.load(Ordering::Acquire) != 0
+            && lease_valid
     }
 
+    pub fn routing_plan(&self) -> &AudioRoutingPlan {
+        &self.routing
+    }
+
+    /// Immediately stops capture, halts the worker, and destroys the OS CPAL capture handle.
     pub fn stop(&self) {
-        if self.is_capturing.swap(false, Ordering::AcqRel) {
-            if let Err(error) = crate::host_com::set_stream_paused(self.stream_id, true) {
-                error!("Failed to stop hardware audio capture cleanly: {}", error);
+        self.state.is_capturing.store(false, Ordering::Release);
+        self.state.worker_stop.store(true, Ordering::Release);
+        let sid = self.state.stream_id.swap(0, Ordering::AcqRel);
+        if sid != 0 {
+            if let Err(error) = crate::host_com::destroy_stream_sync(sid) {
+                error!(
+                    "Failed to destroy hardware audio capture stream {}: {}",
+                    sid, error
+                );
+            }
+        }
+        let handle = self
+            .worker_handle
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
+        if let Some(handle) = handle {
+            if handle.thread().id() != std::thread::current().id() {
+                let _ = handle.join();
             }
         }
     }
@@ -255,10 +429,142 @@ impl AudioCapture {
 impl Drop for AudioCapture {
     fn drop(&mut self) {
         self.stop();
-        crate::host_com::drop_stream(self.stream_id);
-        self.worker_stop.store(true, Ordering::Release);
-        if let Some(handle) = self.worker_handle.take() {
-            let _ = handle.join();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::routing::AudioBackendKind;
+    use pico_core::privacy::PrivacyState;
+    use pico_privacy::PrivacySupervisor;
+
+    fn test_routing_plan(input_device: Option<String>, a2dp_preserved: bool) -> AudioRoutingPlan {
+        AudioRoutingPlan {
+            backend: AudioBackendKind::Headless,
+            input_device,
+            output_device: None,
+            input_sample_rate: 16_000,
+            output_sample_rate: 48_000,
+            a2dp_preserved,
         }
+    }
+
+    #[tokio::test]
+    async fn capture_rejects_micoff_and_emergency_muted_leases() {
+        let sup = PrivacySupervisor::new(PrivacyState::MicOff, true);
+        assert!(sup.acquire_capture_lease().is_err());
+
+        sup.arm_software_wake().unwrap();
+        let valid_then_micoff = sup.acquire_capture_lease().unwrap();
+        sup.enforce_mic_off().unwrap();
+
+        let (tx, _rx) = tokio_mpsc::channel(4);
+        let plan = test_routing_plan(None, true);
+        let err = AudioCapture::start(&plan, valid_then_micoff, tx)
+            .err()
+            .expect("revoked MicOff lease must fail");
+        assert!(matches!(err, PicoError::Security(_)));
+
+        sup.trigger_hotkey_listen().unwrap();
+        let valid_then_emergency = sup.acquire_capture_lease().unwrap();
+        sup.emergency_mute("voice mute command");
+
+        let (tx2, _rx2) = tokio_mpsc::channel(4);
+        let err2 = AudioCapture::start(&plan, valid_then_emergency, tx2)
+            .err()
+            .expect("revoked EmergencyMuted lease must fail");
+        assert!(matches!(err2, PicoError::Security(_)));
+    }
+
+    #[tokio::test]
+    async fn capture_refuses_hfp_mic_when_a2dp_preserved() {
+        let sup = PrivacySupervisor::new(PrivacyState::MicOff, true);
+        sup.trigger_hotkey_listen().unwrap();
+        let lease = sup.acquire_capture_lease().unwrap();
+
+        let (tx, _rx) = tokio_mpsc::channel(4);
+        let hfp_plan = test_routing_plan(Some("WH-1000XM5 Hands-Free (HFP)".into()), true);
+        let err = AudioCapture::start(&hfp_plan, lease, tx)
+            .err()
+            .expect("HFP mic must be refused when A2DP is preserved");
+        assert!(matches!(err, PicoError::Audio(_)));
+    }
+
+    #[test]
+    fn frame_gate_halts_immediately_when_lease_epoch_expires() {
+        let sup = PrivacySupervisor::new(PrivacyState::MicOff, true);
+        sup.arm_software_wake().unwrap();
+        let lease = sup.acquire_capture_lease().unwrap();
+        let active = AtomicBool::new(true);
+
+        assert!(should_accept_frames(&active, &lease));
+        sup.enforce_mic_off().unwrap();
+        assert!(!should_accept_frames(&active, &lease));
+        assert!(!active.load(Ordering::Acquire));
+
+        // Even re-arming does not resurrect the old epoch lease.
+        sup.arm_software_wake().unwrap();
+        active.store(true, Ordering::Release);
+        assert!(!should_accept_frames(&active, &lease));
+    }
+
+    #[tokio::test]
+    async fn live_capture_handle_is_destroyed_on_stop_micoff_and_emergency_mute() {
+        let Ok(inputs) = crate::devices::AudioDeviceManager::list_input_devices() else {
+            return;
+        };
+        let Some(non_hfp) = inputs
+            .into_iter()
+            .find(|d| !is_hfp_hsp_mic_name(&d.name) && !is_bluetooth_device_name(&d.name))
+        else {
+            return;
+        };
+
+        let sup = PrivacySupervisor::new(PrivacyState::MicOff, true);
+        sup.arm_software_wake().unwrap();
+        let lease1 = sup.acquire_capture_lease().unwrap();
+        let plan = test_routing_plan(Some(non_hfp.name), true);
+        let (tx, _rx) = tokio_mpsc::channel(16);
+
+        let Ok(capture) = AudioCapture::start(&plan, lease1, tx) else {
+            return;
+        };
+        assert!(capture.has_live_stream());
+        assert!(capture.is_capturing());
+
+        // Stop destroys the OS handle immediately.
+        capture.stop();
+        assert!(!capture.has_live_stream());
+        assert!(!capture.is_capturing());
+
+        // Recreate with a new valid lease works.
+        let lease2 = sup.acquire_capture_lease().unwrap();
+        capture.recreate_with_lease(lease2).unwrap();
+        assert!(capture.has_live_stream());
+
+        // MicOff revokes the lease and worker destroys the OS handle automatically.
+        sup.enforce_mic_off().unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while capture.has_live_stream() && std::time::Instant::now() < deadline {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        assert!(!capture.has_live_stream());
+        assert!(!capture.is_capturing());
+
+        // Resuming without a fresh valid lease must fail.
+        assert!(capture.set_paused(false).is_err());
+
+        // Emergency mute also destroys a freshly created stream.
+        sup.trigger_hotkey_listen().unwrap();
+        let lease3 = sup.acquire_capture_lease().unwrap();
+        capture.recreate_with_lease(lease3).unwrap();
+        assert!(capture.has_live_stream());
+        sup.emergency_mute("test emergency mute");
+        let deadline2 = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while capture.has_live_stream() && std::time::Instant::now() < deadline2 {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        assert!(!capture.has_live_stream());
     }
 }

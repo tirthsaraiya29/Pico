@@ -11,6 +11,7 @@ use sherpa_onnx::{
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use tracing::{debug, info};
 
@@ -421,6 +422,79 @@ impl NativeAsrEngine {
         })
     }
 
+    fn probe_parakeet_files() -> std::result::Result<&'static str, String> {
+        let dir = Self::find_model_dir(&["parakeet", "nemo"])
+            .ok_or_else(|| "Parakeet model directory not found under models/".to_string())?;
+        let _ = Self::find_first_matching(&dir, "encoder")
+            .ok_or_else(|| format!("Parakeet encoder*.onnx missing in {}", dir.display()))?;
+        let _ = Self::find_first_matching(&dir, "decoder")
+            .ok_or_else(|| format!("Parakeet decoder*.onnx missing in {}", dir.display()))?;
+        let _ = Self::find_first_matching(&dir, "joiner")
+            .ok_or_else(|| format!("Parakeet joiner*.onnx missing in {}", dir.display()))?;
+        if !dir.join("tokens.txt").is_file() {
+            return Err(format!("Parakeet tokens.txt missing in {}", dir.display()));
+        }
+        Ok("Parakeet-TDT-0.6B")
+    }
+
+    fn probe_moonshine_files() -> std::result::Result<&'static str, String> {
+        let dir = Self::find_model_dir(&["moonshine"])
+            .ok_or_else(|| "Moonshine model directory not found under models/".to_string())?;
+        let _ = Self::find_first_matching(&dir, "preprocess")
+            .ok_or_else(|| format!("Moonshine preprocess*.onnx missing in {}", dir.display()))?;
+        let _ = Self::find_first_matching(&dir, "encode")
+            .ok_or_else(|| format!("Moonshine encode*.onnx missing in {}", dir.display()))?;
+        let _ = Self::find_first_matching(&dir, "uncached_decode").ok_or_else(|| {
+            format!(
+                "Moonshine uncached_decode*.onnx missing in {}",
+                dir.display()
+            )
+        })?;
+        let _ = Self::find_first_matching(&dir, "cached_decode")
+            .ok_or_else(|| format!("Moonshine cached_decode*.onnx missing in {}", dir.display()))?;
+        if !dir.join("tokens.txt").is_file() {
+            return Err(format!("Moonshine tokens.txt missing in {}", dir.display()));
+        }
+        Ok("Moonshine-Tiny-ONNX")
+    }
+
+    fn probe_whisper_files() -> std::result::Result<&'static str, String> {
+        let dir = Self::find_model_dir(&["whisper"])
+            .ok_or_else(|| "Whisper ONNX model directory not found under models/".to_string())?;
+        let _ = Self::find_first_matching(&dir, "encoder")
+            .ok_or_else(|| format!("Whisper encoder*.onnx missing in {}", dir.display()))?;
+        let _ = Self::find_first_matching(&dir, "decoder")
+            .ok_or_else(|| format!("Whisper decoder*.onnx missing in {}", dir.display()))?;
+        if !dir.join("tokens.txt").is_file() {
+            return Err(format!("Whisper tokens.txt missing in {}", dir.display()));
+        }
+        Ok("Whisper-ONNX")
+    }
+
+    fn probe_available(engine: &str) -> std::result::Result<&'static str, String> {
+        match engine.to_lowercase().as_str() {
+            "parakeet" | "tdt" => Self::probe_parakeet_files(),
+            "moonshine" => Self::probe_moonshine_files(),
+            "whisper" => Self::probe_whisper_files(),
+            "auto" | "local" | "system" | "native_sapi" => {
+                if Self::probe_parakeet_files().is_ok() {
+                    return Ok("Parakeet-TDT-0.6B");
+                }
+                if Self::probe_moonshine_files().is_ok() {
+                    return Ok("Moonshine-Tiny-ONNX");
+                }
+                if Self::probe_whisper_files().is_ok() {
+                    return Ok("Whisper-ONNX");
+                }
+                Err(
+                    "No local ONNX ASR model (parakeet, moonshine, or whisper) found under models/"
+                        .into(),
+                )
+            }
+            other => Err(format!("Unsupported native ASR engine '{other}'")),
+        }
+    }
+
     fn load_for_engine(engine: &str) -> std::result::Result<Self, String> {
         match engine.to_lowercase().as_str() {
             "parakeet" | "tdt" => Self::load_parakeet(),
@@ -460,13 +534,28 @@ impl NativeAsrEngine {
     }
 }
 
+const DEFAULT_STT_IDLE_UNLOAD_MS: u64 = 120_000;
+
+fn now_epoch_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
 /// Cross-platform native Rust Speech Recognition Engine supporting Sherpa-ONNX
 /// (Parakeet-TDT, Moonshine, Whisper-ONNX), whisper.cpp CLI, and Mock mode.
+///
+/// Heavy ONNX weights are loaded lazily on demand and unloaded after idle TTL via
+/// [`pico_stt::LazyModelLifecycle`] so background RSS remains bounded.
 pub struct PlatformSpeechRecognizer {
     stt_engine: String,
     whisper_binary: Option<PathBuf>,
     whisper_model: Option<PathBuf>,
     engine: Arc<Mutex<Option<NativeAsrEngine>>>,
+    lifecycle: Arc<pico_stt::LazyModelLifecycle>,
+    idle_unload_ms: u64,
+    reaper_running: Arc<AtomicBool>,
 }
 
 pub type WindowsSpeechRecognizer = PlatformSpeechRecognizer;
@@ -479,6 +568,11 @@ impl PlatformSpeechRecognizer {
             whisper_binary,
             whisper_model,
             engine: Arc::new(Mutex::new(None)),
+            lifecycle: Arc::new(pico_stt::LazyModelLifecycle::new(
+                DEFAULT_STT_IDLE_UNLOAD_MS,
+            )),
+            idle_unload_ms: DEFAULT_STT_IDLE_UNLOAD_MS,
+            reaper_running: Arc::new(AtomicBool::new(false)),
         }
     }
 
@@ -495,7 +589,20 @@ impl PlatformSpeechRecognizer {
             whisper_binary,
             whisper_model,
             engine: Arc::new(Mutex::new(None)),
+            lifecycle: Arc::new(pico_stt::LazyModelLifecycle::new(
+                DEFAULT_STT_IDLE_UNLOAD_MS,
+            )),
+            idle_unload_ms: DEFAULT_STT_IDLE_UNLOAD_MS,
+            reaper_running: Arc::new(AtomicBool::new(false)),
         }
+    }
+
+    /// Configures a custom idle-unload TTL (in milliseconds) for lazy ASR model lifecycle.
+    pub fn with_idle_unload_ms(mut self, idle_unload_ms: u64) -> Self {
+        let effective = idle_unload_ms.max(1000);
+        self.idle_unload_ms = effective;
+        self.lifecycle = Arc::new(pico_stt::LazyModelLifecycle::new(effective));
+        self
     }
 
     fn discover_whisper_binary(_engine: &str) -> Option<PathBuf> {
@@ -558,14 +665,17 @@ impl PlatformSpeechRecognizer {
         &self.stt_engine
     }
 
-    /// Pre-loads the configured native ASR model in a background blocking task so the first
-    /// wake-triggered utterance transcribes with minimal latency.
+    /// Pre-loads the configured native ASR model in a background blocking task and starts
+    /// the idle-TTL unloading monitor.
     pub fn prewarm(&self) {
         if self.stt_engine.eq_ignore_ascii_case("mock") {
             return;
         }
         let engine_name = self.stt_engine.clone();
         let engine_arc = Arc::clone(&self.engine);
+        let lifecycle = Arc::clone(&self.lifecycle);
+        let reaper_running = Arc::clone(&self.reaper_running);
+        let idle_unload_ms = self.idle_unload_ms;
         tokio::task::spawn_blocking(move || {
             let Ok(mut guard) = engine_arc.lock() else {
                 return;
@@ -573,8 +683,76 @@ impl PlatformSpeechRecognizer {
             if guard.is_none() {
                 if let Ok(eng) = NativeAsrEngine::load_for_engine(&engine_name) {
                     *guard = Some(eng);
+                    lifecycle.mark_used(now_epoch_ms());
                 }
             }
+        });
+        Self::spawn_idle_reaper_if_needed(
+            Arc::clone(&self.engine),
+            Arc::clone(&self.lifecycle),
+            reaper_running,
+            idle_unload_ms,
+        );
+    }
+
+    pub fn is_model_loaded(&self) -> bool {
+        self.lifecycle.is_loaded() || self.engine.lock().map(|g| g.is_some()).unwrap_or(false)
+    }
+
+    /// Unloads heavy in-memory ASR model weights if the idle TTL has elapsed at `now_ms`.
+    pub fn unload_if_idle(&self, now_ms: u64) -> bool {
+        if self.lifecycle.maybe_unload_idle(now_ms) {
+            if let Ok(mut guard) = self.engine.lock() {
+                if guard.take().is_some() {
+                    info!(engine = %self.stt_engine, "Unloaded idle ASR model to reclaim memory");
+                }
+            }
+            return true;
+        }
+        false
+    }
+
+    /// Immediately drops any loaded ASR model weights from memory.
+    pub fn unload_model(&self) {
+        if let Ok(mut guard) = self.engine.lock() {
+            *guard = None;
+        }
+        let _ = self.lifecycle.maybe_unload_idle(u64::MAX);
+    }
+
+    fn spawn_idle_reaper_if_needed(
+        engine_arc: Arc<Mutex<Option<NativeAsrEngine>>>,
+        lifecycle: Arc<pico_stt::LazyModelLifecycle>,
+        reaper_running: Arc<AtomicBool>,
+        idle_unload_ms: u64,
+    ) {
+        if reaper_running
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            return;
+        }
+        let Ok(handle) = tokio::runtime::Handle::try_current() else {
+            reaper_running.store(false, Ordering::Release);
+            return;
+        };
+        let poll_ms = (idle_unload_ms / 2).clamp(250, 15_000);
+        handle.spawn(async move {
+            loop {
+                tokio::time::sleep(std::time::Duration::from_millis(poll_ms)).await;
+                if !lifecycle.is_loaded() {
+                    break;
+                }
+                if lifecycle.maybe_unload_idle(now_epoch_ms()) {
+                    if let Ok(mut guard) = engine_arc.lock() {
+                        if guard.take().is_some() {
+                            info!("Unloaded idle ASR model after TTL expiry");
+                        }
+                    }
+                    break;
+                }
+            }
+            reaper_running.store(false, Ordering::Release);
         });
     }
 
@@ -594,7 +772,8 @@ impl PlatformSpeechRecognizer {
         self.whisper_binary.as_deref()
     }
 
-    /// Verifies that the configured STT backend is available (mock, whisper CLI, or native ONNX ASR).
+    /// Verifies that the configured STT backend files/binaries are available without eagerly
+    /// loading multi-hundred-megabyte ONNX weights into RAM.
     pub fn health_check(&self) -> Result<()> {
         if self.stt_engine.eq_ignore_ascii_case("mock") {
             return Ok(());
@@ -613,15 +792,11 @@ impl PlatformSpeechRecognizer {
             return Ok(());
         }
 
-        let mut guard = self.engine.lock().unwrap_or_else(|e| e.into_inner());
-        if guard.is_some() {
+        if self.engine.lock().is_ok_and(|g| g.is_some()) {
             return Ok(());
         }
-        match NativeAsrEngine::load_for_engine(&self.stt_engine) {
-            Ok(eng) => {
-                *guard = Some(eng);
-                Ok(())
-            }
+        match NativeAsrEngine::probe_available(&self.stt_engine) {
+            Ok(_) => Ok(()),
             Err(_)
                 if whisper_cli_ready
                     && !self.stt_engine.eq_ignore_ascii_case("parakeet")
@@ -709,6 +884,9 @@ impl SpeechRecognizer for PlatformSpeechRecognizer {
         let whisper_model = self.whisper_model.clone();
         let engine_name = self.stt_engine.clone();
         let engine_arc = Arc::clone(&self.engine);
+        let lifecycle = Arc::clone(&self.lifecycle);
+        let reaper_running = Arc::clone(&self.reaper_running);
+        let idle_unload_ms = self.idle_unload_ms;
         let pcm_owned = pcm_samples.to_vec();
 
         let raw_result = tokio::task::spawn_blocking(move || -> Result<String> {
@@ -749,6 +927,7 @@ impl SpeechRecognizer for PlatformSpeechRecognizer {
                     }
                 }
                 if let Some(ref eng) = *guard {
+                    lifecycle.mark_used(now_epoch_ms());
                     let f32_samples: Vec<f32> =
                         pcm_owned.iter().map(|&s| s as f32 / 32768.0).collect();
                     debug!(
@@ -789,6 +968,15 @@ impl SpeechRecognizer for PlatformSpeechRecognizer {
         })
         .await
         .map_err(|e| PicoError::SpeechRecognition(format!("STT task panicked: {}", e)))??;
+
+        if self.lifecycle.is_loaded() {
+            Self::spawn_idle_reaper_if_needed(
+                Arc::clone(&self.engine),
+                Arc::clone(&self.lifecycle),
+                reaper_running,
+                idle_unload_ms,
+            );
+        }
 
         Ok(SpeechNormalizer::normalize(&raw_result))
     }
@@ -917,8 +1105,32 @@ mod tests {
             whisper_binary: Some(PathBuf::from("nonexistent_whisper_bin_xyz")),
             whisper_model: None,
             engine: Arc::new(Mutex::new(None)),
+            lifecycle: Arc::new(pico_stt::LazyModelLifecycle::new(5_000)),
+            idle_unload_ms: 5_000,
+            reaper_running: Arc::new(AtomicBool::new(false)),
         };
         let err = broken.transcribe(&[1000i16; 1600]).await;
         assert!(err.is_err());
+    }
+
+    #[test]
+    fn stt_lazy_lifecycle_starts_unloaded_and_unloads_on_idle_ttl() {
+        let cfg = VoiceConfig {
+            stt_engine: "auto".into(),
+            ..VoiceConfig::default()
+        };
+        let rec = PlatformSpeechRecognizer::from_config(&cfg).with_idle_unload_ms(5_000);
+        // Startup and health check must NOT load ONNX weights into memory.
+        assert!(!rec.is_model_loaded());
+        let _ = rec.health_check();
+        assert!(!rec.is_model_loaded());
+
+        // Simulate model activation and verify idle TTL unloading.
+        rec.lifecycle.mark_used(1_000);
+        assert!(rec.is_model_loaded());
+        assert!(!rec.unload_if_idle(4_000));
+        assert!(rec.is_model_loaded());
+        assert!(rec.unload_if_idle(6_500));
+        assert!(!rec.is_model_loaded());
     }
 }

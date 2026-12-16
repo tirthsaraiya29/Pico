@@ -10,6 +10,7 @@ pub enum ActiveTab {
     Stash,
     Voice,
     Ask,
+    Settings,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
