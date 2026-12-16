@@ -10,6 +10,7 @@ pub(crate) mod process_output;
 pub mod registry;
 pub mod system_tools;
 pub mod utility_tools;
+pub mod verified_executor;
 
 pub use audio_tools::{GetMasterVolumeTool, MuteAudioTool, SetMasterVolumeTool};
 pub use catalog::{
@@ -27,6 +28,7 @@ pub use system_tools::{
     OpenApplicationTool,
 };
 pub use utility_tools::{CalculatorTool, ClipboardTool, FetchWebContentTool, ManageTimerTool};
+pub use verified_executor::{LegacyToolVerifiedAdapter, VerifiedToolExecutor};
 
 use pico_core::error::Result;
 use pico_security::{AuditLogger, PathSandbox, SecurityPolicy};
