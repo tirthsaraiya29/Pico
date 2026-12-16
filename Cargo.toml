@@ -16,6 +16,7 @@ members = [
     "crates/pico-wake",
     "crates/pico-stt",
     "crates/pico-tts",
+    "crates/pico-ui",
     "crates/pico-voice",
     "crates/pico-memory",
     "crates/pico-orchestrator",
@@ -40,6 +41,7 @@ pico-inference = { path = "crates/pico-inference" }
 pico-decision = { path = "crates/pico-decision" }
 pico-learning = { path = "crates/pico-learning" }
 pico-tools = { path = "crates/pico-tools" }
+pico-ui = { path = "crates/pico-ui" }
 pico-audio = { path = "crates/pico-audio" }
 pico-voice = { path = "crates/pico-voice" }
 pico-memory = { path = "crates/pico-memory" }

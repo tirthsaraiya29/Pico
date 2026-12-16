@@ -12,29 +12,6 @@ pub enum ActiveTab {
     Ask,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub enum WakeUiMode {
-    Nudge,
-    #[default]
-    Halo,
-}
-
-impl WakeUiMode {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Nudge => "Nudge",
-            Self::Halo => "Halo",
-        }
-    }
-
-    pub fn next(self) -> Self {
-        match self {
-            Self::Nudge => Self::Halo,
-            Self::Halo => Self::Nudge,
-        }
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TimerEntry {
     pub id: String,
@@ -180,8 +157,6 @@ pub struct CompanionNotification {
 pub struct CompanionState {
     pub active_tab: ActiveTab,
     pub compact_mode: bool,
-    #[serde(default)]
-    pub wake_ui_mode: WakeUiMode,
     pub timers: Vec<TimerEntry>,
     pub pomodoro: PomodoroState,
     pub notes: Vec<NoteEntry>,
@@ -195,7 +170,6 @@ impl Default for CompanionState {
         Self {
             active_tab: ActiveTab::Media,
             compact_mode: true,
-            wake_ui_mode: WakeUiMode::Halo,
             timers: Vec::new(),
             pomodoro: PomodoroState::default(),
             notes: Vec::new(),

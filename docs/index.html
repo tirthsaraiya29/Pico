@@ -157,14 +157,9 @@
 
     .wake-layout { display: grid; grid-template-columns: .82fr 1.18fr; gap: 48px; align-items: center; }
     .wake-copy p { color: var(--muted); font-size: 14px; line-height: 1.8; max-width: 480px; }
-    .mode-stack { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+    .mode-stack { display: grid; grid-template-columns: 1fr; gap: 14px; }
     .mode-card { min-height: 330px; border: 1px solid var(--line); border-radius: 22px; overflow: hidden; background: linear-gradient(160deg, #18201b, #0e1310); position: relative; padding: 18px; }
     .mode-top { display: flex; justify-content: space-between; color: var(--dim); font: 9px var(--mono); text-transform: uppercase; letter-spacing: .12em; }
-    .mode-nudge { position: absolute; top: 92px; left: 50%; transform: translateX(-50%); width: calc(100% - 34px); height: 88px; border: 1px solid rgba(198,243,107,.4); border-radius: 17px; background: linear-gradient(130deg, rgba(198,243,107,.11), rgba(148,214,199,.04)); box-shadow: 0 20px 50px rgba(0,0,0,.3), 0 0 35px rgba(198,243,107,.07); display: flex; align-items: center; padding: 15px; gap: 13px; }
-    .nudge-pulse { width: 35px; height: 35px; flex: 0 0 35px; border: 1px solid rgba(198,243,107,.7); border-radius: 50%; display: grid; place-items: center; color: var(--acid); box-shadow: 0 0 24px rgba(198,243,107,.16); }
-    .nudge-copy strong { display: block; font-size: 12px; letter-spacing: -.03em; }
-    .nudge-copy small { display: block; margin-top: 4px; color: var(--dim); font: 9px var(--mono); }
-    .nudge-close { margin-left: auto; color: var(--dim); font: 10px var(--mono); border: 1px solid var(--line); padding: 5px 7px; border-radius: 7px; }
     .mode-note { position: absolute; bottom: 20px; left: 20px; right: 20px; color: var(--muted); font-size: 12px; }
     .mode-note b { display: block; color: var(--text); font-size: 15px; margin-bottom: 5px; }
     .halo-stage { position: absolute; inset: 60px 14px 80px; display: grid; place-items: center; }
@@ -359,23 +354,14 @@
         <div class="wake-copy reveal">
           <div class="kicker">02 / Voice surface</div>
           <h2>Speak once.<br>Stay in flow.</h2>
-          <p>A local wake phrase opens a short command window. The same audio worker feeds the detector and VAD; speech is withheld from STT until a match. The companion can answer with a small top nudge or a quiet circular listening treatment.</p>
+          <p>A local wake phrase opens a short command window. The same audio worker feeds the detector and VAD; speech is withheld from STT until a match. The companion answers with a quiet, focus-safe circular Halo treatment.</p>
           <p>Pico uses a pretrained streaming Zipformer keyword spotter. No voice samples or personal training are required; the configured English wake phrase is tokenized locally. Audio stays on-device, and the model is downloaded over HTTPS during installation. The threshold is a tuning control, not a 100% accuracy guarantee.</p>
           <div class="privacy-line"><b>PRIVATE / LOCAL</b><span>Microphone access remains in the signed-in user session. The wake detector does not open a second capture stream or inspect the screen.</span></div>
           <div class="install-links"><a href="https://github.com/tirthsaraiya29/Pico/blob/main/docs/WAKE_WORD.md">Neural wake-word guide ↗</a><a href="https://github.com/tirthsaraiya29/Pico/blob/main/docs/VOICE_PIPELINE.md">Voice architecture ↗</a></div>
         </div>
         <div class="mode-stack reveal">
           <article class="mode-card">
-            <div class="mode-top"><span>Mode A / Nudge</span><span>Top edge</span></div>
-            <div class="mode-nudge">
-              <div class="nudge-pulse">◉</div>
-              <div class="nudge-copy"><strong>I'm listening</strong><small>LOCAL ACTIVATION / READY</small></div>
-              <span class="nudge-close">×</span>
-            </div>
-            <div class="mode-note"><b>Quietly present.</b>A compact panel appears near the top of the screen, then restores the previous window state.</div>
-          </article>
-          <article class="mode-card">
-            <div class="mode-top"><span>Mode B / Halo</span><span>Full edge</span></div>
+            <div class="mode-top"><span>Halo</span><span>Focus-safe overlay</span></div>
             <div class="halo-stage"><div class="halo-core">PICO</div></div>
             <div class="mode-note"><b>One clear signal.</b>A restrained ring with subtle perimeter highlights, drawn as a lightweight desktop overlay.</div>
           </article>

@@ -19,8 +19,9 @@ use pico_platform::{
     get_battery_status, BatteryStatus, MediaTrackInfo, PlatformApps, PlatformAudio,
     PlatformClipboard, PlatformMedia, PlatformSysInfo, SystemStats,
 };
+use pico_ui::{HaloController, HaloState};
 use softbuffer::{Context, Surface};
-use state::{ActiveTab, CompanionState, PomodoroPhase, WakeUiMode};
+use state::{ActiveTab, CompanionState, PomodoroPhase};
 use std::num::NonZeroU32;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -147,7 +148,6 @@ enum UiAction {
     ToggleDaemonMute,
     InterruptDaemonSpeech(String),
     ClearAskHistory,
-    CycleWakeUiMode,
     DismissWakeUi,
     StartDaemon,
 }
@@ -245,6 +245,7 @@ struct CompanionApp {
     tray_handle: Option<TrayHandle>,
     bench_started: Option<Instant>,
     wake_ui_until: Option<Instant>,
+    halo: HaloController,
     wake_animation_started: Option<Instant>,
     last_wake_sequence: u64,
     wake_saved_visible: bool,
@@ -326,6 +327,7 @@ impl CompanionApp {
             tray_handle,
             bench_started: None,
             wake_ui_until: None,
+            halo: HaloController::default(),
             wake_animation_started: None,
             last_wake_sequence: 0,
             wake_saved_visible: false,
@@ -724,13 +726,8 @@ impl CompanionApp {
                 self.ask_messages.clear();
                 self.request_redraw();
             }
-            UiAction::CycleWakeUiMode => {
-                self.state.wake_ui_mode = self.state.wake_ui_mode.next();
-                self.save_state();
-                self.set_toast(format!("Wake display: {}", self.state.wake_ui_mode.label()));
-                self.request_redraw();
-            }
             UiAction::DismissWakeUi => {
+                self.halo.dismiss();
                 self.dismiss_wake_ui(event_loop);
             }
             UiAction::StartDaemon => {
@@ -779,10 +776,7 @@ impl CompanionApp {
         self.visible = true;
         self.visible_flag.store(true, Ordering::Relaxed);
 
-        let (width, height) = match self.state.wake_ui_mode {
-            WakeUiMode::Nudge => (440.0, 96.0),
-            WakeUiMode::Halo => (360.0, 184.0),
-        };
+        let (width, height) = self.halo.overlay_logical_size();
 
         if let Some(window) = self.window.as_ref() {
             let _ = window.request_inner_size(LogicalSize::new(width, height));
@@ -793,19 +787,19 @@ impl CompanionApp {
                 let size = monitor.size();
                 let position = monitor.position();
                 let scale = monitor.scale_factor();
-                let px_width = (width * scale).round() as i32;
-                let x = position.x + ((size.width as i32 - px_width) / 2).max(0);
-                let y = position.y + (16.0 * scale).round() as i32;
+                let (x, y) = self.halo.compute_anchor_position(
+                    position.x,
+                    position.y,
+                    size.width as i32,
+                    size.height as i32,
+                    scale,
+                );
                 window.set_outer_position(PhysicalPosition::new(x, y));
             }
             window.set_visible(true);
         }
 
-        if self.state.wake_ui_mode == WakeUiMode::Halo {
-            self.create_edge_halos(event_loop);
-        } else {
-            self.edge_halos.clear();
-        }
+        self.create_edge_halos(event_loop);
         self.request_redraw();
         for edge in &self.edge_halos {
             edge.window.request_redraw();
@@ -1069,102 +1063,70 @@ impl CompanionApp {
         {
             let started = self.wake_animation_started.unwrap_or_else(Instant::now);
             let elapsed = started.elapsed().as_secs_f32();
-            match self.state.wake_ui_mode {
-                WakeUiMode::Nudge => {
-                    cv.clear(C_BG);
-                    let panel = Rect::new(8, 6, log_w - 16, log_h - 12);
-                    cv.fill_rounded_gradient(panel, 24.0, C_CARD, C_CARD_ALT, 0.98);
-                    cv.stroke_rounded_rect(panel, 24.0, C_ACCENT, 1.1);
-                    cv.fill_rounded_rect(Rect::new(20, 22, 3, log_h - 44), 1.5, C_ACCENT, 0.9);
-                    let pulse = 0.45 + 0.35 * (elapsed * 2.4).sin().abs();
-                    cv.stroke_circle(54.0, log_h as f32 / 2.0, 18.0, C_ACCENT, 2.0, pulse);
-                    cv.stroke_arc(
-                        54.0,
-                        log_h as f32 / 2.0,
-                        18.0,
-                        0.25 + 0.65 * pulse,
-                        C_GREEN,
-                        2.0,
-                        0.9,
-                    );
-                    cv.draw_text_clipped(fonts, "PICO", 84, 23, 140, 19.0, true, C_FG);
-                    cv.draw_text_clipped(fonts, "I'm listening", 84, 49, 190, 12.0, false, C_MUTED);
-                    let dismiss = Rect::new(log_w - 82, 33, 58, 30);
-                    cv.fill_rounded_rect(dismiss, 9.0, C_CARD_ALT, 1.0);
-                    cv.draw_text_clipped(
-                        fonts,
-                        "Close",
-                        dismiss.x + 12,
-                        dismiss.y + 8,
-                        40,
-                        11.0,
-                        false,
-                        C_FG,
-                    );
-                    self.hit_boxes.push(HitBox {
-                        rect: dismiss,
-                        action: UiAction::DismissWakeUi,
-                        is_slider: false,
-                    });
-                }
-                WakeUiMode::Halo => {
-                    cv.clear(C_BG);
-                    let panel = Rect::new(6, 6, log_w - 12, log_h - 12);
-                    cv.fill_rounded_rect(panel, 28.0, C_CARD, 0.96);
-                    cv.stroke_rounded_rect(panel, 28.0, C_BORDER, 1.0);
-                    let cx = log_w as f32 / 2.0;
-                    let cy = 78.0;
-                    let pulse = 0.5 + 0.5 * (elapsed * 1.75).sin();
-                    cv.stroke_circle(
-                        cx,
-                        cy,
-                        43.0 + pulse * 2.5,
-                        C_ACCENT,
-                        1.5,
-                        0.32 + pulse * 0.18,
-                    );
-                    cv.stroke_circle(cx, cy, 36.0, C_CARD_ALT, 1.0, 0.95);
-                    cv.stroke_arc(cx, cy, 36.0, 0.28 + pulse * 0.48, C_ACCENT, 3.0, 0.95);
-                    cv.stroke_arc(cx, cy, 29.0, 0.35 + pulse * 0.2, C_GREEN, 1.8, 0.62);
-                    cv.draw_text_clipped(
-                        fonts,
-                        "PICO",
-                        (cx - 27.0) as i32,
-                        71,
-                        62,
-                        13.0,
-                        true,
-                        C_FG,
-                    );
-                    cv.draw_text_clipped(
-                        fonts,
-                        "LISTENING",
-                        14,
-                        137,
-                        log_w - 28,
-                        10.5,
-                        true,
-                        C_MUTED,
-                    );
-                    let dismiss = Rect::new(log_w - 62, 14, 42, 24);
-                    cv.fill_rounded_rect(dismiss, 8.0, C_CARD_ALT, 0.95);
-                    cv.draw_text_clipped(
-                        fonts,
-                        "End",
-                        dismiss.x + 9,
-                        dismiss.y + 6,
-                        28,
-                        10.0,
-                        false,
-                        C_FG,
-                    );
-                    self.hit_boxes.push(HitBox {
-                        rect: dismiss,
-                        action: UiAction::DismissWakeUi,
-                        is_slider: false,
-                    });
-                }
-            }
+            let pulse = self.halo.pulse_phase(elapsed);
+            let ring_color = match &self.halo.state {
+                HaloState::Speaking { .. } => C_GREEN,
+                HaloState::Muted { .. } | HaloState::Error { .. } => C_DANGER,
+                _ => C_ACCENT,
+            };
+            let badge = match &self.halo.state {
+                HaloState::Idle => "LISTENING",
+                other => other.status_badge(),
+            };
+
+            cv.clear(C_BG);
+            let panel = Rect::new(6, 6, log_w - 12, log_h - 12);
+            cv.fill_rounded_rect(panel, 24.0, C_CARD, 0.96);
+            cv.stroke_rounded_rect(panel, 24.0, C_BORDER, 1.0);
+            let cx = log_w as f32 / 2.0;
+            let cy = (log_h as f32 * 0.44).max(52.0);
+            cv.stroke_circle(
+                cx,
+                cy,
+                34.0 + pulse * 2.0,
+                ring_color,
+                1.5,
+                0.30 + pulse * 0.16,
+            );
+            cv.stroke_circle(cx, cy, 28.0, C_CARD_ALT, 1.0, 0.95);
+            cv.stroke_arc(cx, cy, 28.0, 0.28 + pulse * 0.48, ring_color, 2.8, 0.95);
+            cv.draw_text_clipped(
+                fonts,
+                "PICO",
+                (cx - 20.0) as i32,
+                (cy - 6.0) as i32,
+                48,
+                12.0,
+                true,
+                C_FG,
+            );
+            cv.draw_text_clipped(
+                fonts,
+                badge,
+                14,
+                log_h - 32,
+                log_w - 28,
+                10.0,
+                true,
+                C_MUTED,
+            );
+            let dismiss = Rect::new(log_w - 58, 12, 42, 22);
+            cv.fill_rounded_rect(dismiss, 7.0, C_CARD_ALT, 0.95);
+            cv.draw_text_clipped(
+                fonts,
+                "End",
+                dismiss.x + 10,
+                dismiss.y + 5,
+                28,
+                10.0,
+                false,
+                C_FG,
+            );
+            self.hit_boxes.push(HitBox {
+                rect: dismiss,
+                action: UiAction::DismissWakeUi,
+                is_slider: false,
+            });
             let _ = buffer.present();
             return;
         }
@@ -1192,21 +1154,10 @@ impl CompanionApp {
             if daemon_up { C_GREEN } else { C_MUTED },
         );
 
-        let wake_mode_btn = Rect::new(log_w - 110, 10, 22, 22);
         let compact_btn = Rect::new(log_w - 84, 10, 22, 22);
         let hide_btn = Rect::new(log_w - 58, 10, 22, 22);
         let close_btn = Rect::new(log_w - 32, 10, 22, 22);
         for (idx, (r, lbl, col, act)) in [
-            (
-                wake_mode_btn,
-                if self.state.wake_ui_mode == WakeUiMode::Nudge {
-                    "N"
-                } else {
-                    "H"
-                },
-                C_ACCENT,
-                UiAction::CycleWakeUiMode,
-            ),
             (
                 compact_btn,
                 if self.state.compact_mode { "+" } else { "-" },
@@ -2862,31 +2813,14 @@ impl CompanionApp {
                 }
                 cv.draw_text_clipped(
                     fonts,
-                    "One microphone stream · wake opens the command window",
+                    "One microphone stream · wake opens the Halo command window",
                     22,
                     412,
-                    log_w - 150,
+                    log_w - 44,
                     10.0,
                     false,
                     C_MUTED,
                 );
-                let mode_button = Rect::new(log_w - 120, 407, 96, 22);
-                cv.fill_rounded_rect(mode_button, 7.0, C_CARD_ALT, 1.0);
-                cv.draw_text_clipped(
-                    fonts,
-                    &format!("UI: {}", self.state.wake_ui_mode.label()),
-                    mode_button.x + 9,
-                    413,
-                    82,
-                    10.0,
-                    true,
-                    C_ACCENT,
-                );
-                self.hit_boxes.push(HitBox {
-                    rect: mode_button,
-                    action: UiAction::CycleWakeUiMode,
-                    is_slider: false,
-                });
 
                 // Privacy and operational note
                 let privacy = Rect::new(10, 449, log_w - 20, 44);

@@ -12,6 +12,7 @@ path = "src/main.rs"
 [dependencies]
 pico-core = { workspace = true }
 pico-platform = { workspace = true }
+pico-ui = { workspace = true }
 clap = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

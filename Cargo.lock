@@ -2309,6 +2309,7 @@ dependencies = [
  "image",
  "pico-core",
  "pico-platform",
+ "pico-ui",
  "serde",
  "serde_json",
  "softbuffer",
@@ -2482,6 +2483,14 @@ dependencies = [
  "pico-core",
  "serde",
  "tokio",
+]
+
+[[package]]
+name = "pico-ui"
+version = "0.1.0"
+dependencies = [
+ "pico-core",
+ "serde",
 ]
 
 [[package]]
