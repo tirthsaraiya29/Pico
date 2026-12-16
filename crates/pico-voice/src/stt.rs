@@ -600,7 +600,10 @@ impl PlatformSpeechRecognizer {
             return Ok(());
         }
 
-        let whisper_cli_ready = self.whisper_binary.as_ref().is_some_and(|binary| binary.is_file())
+        let whisper_cli_ready = self
+            .whisper_binary
+            .as_ref()
+            .is_some_and(|binary| binary.is_file())
             && self.whisper_model.as_ref().is_some_and(|model| {
                 std::fs::metadata(model)
                     .map(|metadata| metadata.is_file() && metadata.len() > 1024 * 1024)

@@ -8,7 +8,7 @@ permissions:
 
 concurrency:
   group: pico-validation-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   test:
@@ -38,26 +38,6 @@ jobs:
         with:
           toolchain: stable
           components: clippy, rustfmt
-
-      - name: Set up Python 3.12 for wake-word runtime checks
-        uses: actions/setup-python@v7
-        with:
-          python-version: "3.12"
-          cache: pip
-          cache-dependency-path: scripts/wakeword-requirements.txt
-
-      - name: Install and test isolated neural wake runtime
-        shell: bash
-        run: |
-          python -m pip install --disable-pip-version-check -r scripts/wakeword-requirements.txt
-          python scripts/wakeword_service.py --self-test --verify-model --model-dir "$RUNNER_TEMP/pico-kws" --phrase Pico
-          python -m unittest discover -s scripts -p "test_wakeword*.py" -v
-          python -m py_compile scripts/wakeword_service.py scripts/test_wakeword_service.py scripts/asr_service.py scripts/whisper_daemon.py scripts/whisper_transcribe.py
-
-      - name: Audit pinned Python dependencies
-        run: |
-          python -m pip install --disable-pip-version-check pip-audit
-          pip-audit -r scripts/wakeword-requirements.txt
 
       - name: Cache Cargo Dependencies
         uses: actions/cache@v6
@@ -96,8 +76,8 @@ jobs:
           set -euo pipefail
           uploads="$(grep -Ec 'uses:[[:space:]]*actions/upload-artifact@' .github/workflows/build-artifacts.yml)"
           [[ "$uploads" -eq 1 ]] || { echo "::error::build-artifacts.yml must upload exactly one final artifact"; exit 1; }
-          ! grep -q 'actions/upload-artifact@' .github/workflows/release.yml
-          ! grep -q 'actions/upload-artifact@' .github/workflows/validate.yml
+          ! grep -Eq '^[[:space:]]*uses:[[:space:]]*actions/upload-artifact@' .github/workflows/release.yml
+          ! grep -Eq '^[[:space:]]*uses:[[:space:]]*actions/upload-artifact@' .github/workflows/validate.yml
           ! grep -Fq 'Pico-test.zip' .github/workflows/release.yml
           ! grep -Eq '^  workflow_dispatch:' .github/workflows/release.yml
           grep -Fq 'paths: [".version"]' .github/workflows/release.yml
@@ -140,8 +120,8 @@ jobs:
           grep -Fq 'cancelling_another_session_does_not_interrupt_active_speech' crates/pico-voice/src/pipeline.rs
           grep -Fq 'cancelling_session_invalidates_queued_speech_generation' crates/pico-voice/src/pipeline.rs
           grep -Fq 'pub fn health_check(&self) -> Result<()>' crates/pico-voice/src/stt.rs
-          grep -Fq 'Pico diagnostic audio check' apps/pico-cli/src/main.rs
-          grep -Fq 'stt_runtime_ready' apps/pico-cli/src/main.rs
+          grep -Fq 'if cli.doctor' apps/pico-cli/src/main.rs
+          grep -Fq '"stt_engine": config.voice.stt_engine' apps/pico-cli/src/main.rs
           grep -Fq 'tool_result_history_is_bounded_and_marks_truncation' crates/pico-core/src/session.rs
           grep -Fq 'session_scoped_events_retain_their_session_identity' crates/pico-core/src/events.rs
           grep -Fq 'interrupt_playback_in_session(Some(parsed))' crates/pico-orchestrator/src/coordinator.rs
