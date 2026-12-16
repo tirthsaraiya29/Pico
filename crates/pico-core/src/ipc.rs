@@ -83,7 +83,116 @@ pub struct IpcEnvelope {
     pub protocol: u32,
     #[serde(default)]
     pub token: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nonce: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timestamp_ms: Option<i64>,
     pub request: IpcRequest,
+}
+
+impl IpcEnvelope {
+    /// Creates a versioned IPC envelope with a fresh cryptographic-grade UUIDv4 nonce and timestamp.
+    pub fn new_authenticated(token: Option<String>, request: IpcRequest) -> Self {
+        Self {
+            protocol: IPC_PROTOCOL_VERSION,
+            token,
+            nonce: Some(uuid::Uuid::new_v4().to_string()),
+            timestamp_ms: Some(chrono::Utc::now().timestamp_millis()),
+            request,
+        }
+    }
+}
+
+/// Bounded replay-protection and authentication verifier for local IPC envelopes.
+#[derive(Debug)]
+pub struct IpcReplayGuard {
+    max_skew_ms: i64,
+    max_nonces: usize,
+    seen: std::sync::Mutex<(
+        std::collections::VecDeque<String>,
+        std::collections::HashSet<String>,
+    )>,
+}
+
+impl Default for IpcReplayGuard {
+    fn default() -> Self {
+        Self::new(30_000, 4096)
+    }
+}
+
+impl IpcReplayGuard {
+    pub fn new(max_skew_ms: i64, max_nonces: usize) -> Self {
+        Self {
+            max_skew_ms: max_skew_ms.max(1000),
+            max_nonces: max_nonces.max(16),
+            seen: std::sync::Mutex::new((
+                std::collections::VecDeque::new(),
+                std::collections::HashSet::new(),
+            )),
+        }
+    }
+
+    /// Verifies protocol version, constant-time bearer token, timestamp freshness, and nonce uniqueness.
+    pub fn verify(&self, env: &IpcEnvelope, expected_token: &str) -> Result<()> {
+        if env.protocol != IPC_PROTOCOL_VERSION {
+            return Err(PicoError::Serialization(format!(
+                "Unsupported IPC protocol version {} (expected {})",
+                env.protocol, IPC_PROTOCOL_VERSION
+            )));
+        }
+
+        let supplied = env.token.as_deref().unwrap_or("");
+        if !constant_time_eq(supplied.as_bytes(), expected_token.as_bytes()) {
+            return Err(PicoError::Security(
+                "Invalid IPC authentication token".into(),
+            ));
+        }
+
+        let nonce = env
+            .nonce
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| PicoError::Security("Missing IPC replay-protection nonce".into()))?;
+
+        let ts = env
+            .timestamp_ms
+            .ok_or_else(|| PicoError::Security("Missing IPC timestamp_ms".into()))?;
+        let now = chrono::Utc::now().timestamp_millis();
+        if (now - ts).abs() > self.max_skew_ms {
+            return Err(PicoError::Security(format!(
+                "IPC request timestamp outside allowed {}ms skew window",
+                self.max_skew_ms
+            )));
+        }
+
+        let mut guard = self.seen.lock().expect("ipc replay guard mutex poisoned");
+        if guard.1.contains(nonce) {
+            return Err(PicoError::Security(format!(
+                "IPC replay detected for nonce '{}'",
+                nonce
+            )));
+        }
+        if guard.0.len() >= self.max_nonces {
+            if let Some(evicted) = guard.0.pop_front() {
+                guard.1.remove(&evicted);
+            }
+        }
+        guard.0.push_back(nonce.to_string());
+        guard.1.insert(nonce.to_string());
+        Ok(())
+    }
+}
+
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (&x, &y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -229,11 +338,7 @@ pub fn send_ipc_request_sync(
     token: Option<&str>,
     request: IpcRequest,
 ) -> Result<IpcResponse> {
-    let env = IpcEnvelope {
-        protocol: IPC_PROTOCOL_VERSION,
-        token: token.map(|t| t.to_string()),
-        request,
-    };
+    let env = IpcEnvelope::new_authenticated(token.map(|t| t.to_string()), request);
     let payload = encode_ipc_line(&env)?;
 
     #[cfg(target_os = "windows")]
@@ -316,20 +421,45 @@ mod tests {
 
     #[test]
     fn test_ipc_envelope_validation_and_bounds() {
-        let env = IpcEnvelope {
-            protocol: IPC_PROTOCOL_VERSION,
-            token: Some("abc".into()),
-            request: IpcRequest::Ping,
-        };
+        let env = IpcEnvelope::new_authenticated(Some("abc".into()), IpcRequest::Ping);
         let encoded = encode_ipc_line(&env).unwrap();
         let line = String::from_utf8(encoded).unwrap();
         let decoded = decode_ipc_envelope(&line).unwrap();
         assert_eq!(decoded.protocol, IPC_PROTOCOL_VERSION);
+        assert!(decoded.nonce.is_some());
+        assert!(decoded.timestamp_ms.is_some());
 
         let bad_ver = r#"{"protocol":99,"request":{"kind":"Ping"}}"#;
         assert!(decode_ipc_envelope(bad_ver).is_err());
 
         let oversized = "x".repeat(MAX_IPC_FRAME_BYTES + 16);
         assert!(decode_ipc_envelope(&oversized).is_err());
+    }
+
+    #[test]
+    fn test_ipc_replay_guard_enforces_token_nonce_and_freshness() {
+        let guard = IpcReplayGuard::new(5_000, 32);
+        let env = IpcEnvelope::new_authenticated(Some("secret-token".into()), IpcRequest::Ping);
+
+        // First verification succeeds
+        assert!(guard.verify(&env, "secret-token").is_ok());
+        // Replay with same nonce is rejected
+        assert!(guard.verify(&env, "secret-token").is_err());
+
+        // Wrong token is rejected
+        let bad_tok = IpcEnvelope::new_authenticated(Some("wrong".into()), IpcRequest::Ping);
+        assert!(guard.verify(&bad_tok, "secret-token").is_err());
+
+        // Missing nonce is rejected
+        let mut no_nonce =
+            IpcEnvelope::new_authenticated(Some("secret-token".into()), IpcRequest::Ping);
+        no_nonce.nonce = None;
+        assert!(guard.verify(&no_nonce, "secret-token").is_err());
+
+        // Stale timestamp is rejected
+        let mut stale =
+            IpcEnvelope::new_authenticated(Some("secret-token".into()), IpcRequest::Ping);
+        stale.timestamp_ms = Some(chrono::Utc::now().timestamp_millis() - 60_000);
+        assert!(guard.verify(&stale, "secret-token").is_err());
     }
 }
