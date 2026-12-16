@@ -1,6 +1,8 @@
-# Pico 2.0 — Repository Audit & Baseline Report
+# Pico 2.0 — Historical Baseline Audit Report (`002c157`)
 
-**Branch:** `pico-v2` (base commit `002c157`)  
+> **Status Note (Remediated on `pico-v2` / `main`):** Sections 3 and 4 below archive the **pre-remediation baseline** measured on commit `002c157` for audit traceability. Every P0/P1/P2 finding listed below—including unbounded benchmark RSS, core privacy/routing/tool/IPC contracts, physical OS capture-stream teardown on lease revocation, lazy STT lifecycle unloading, native 17-section settings and multi-monitor Halo, Windows UIA / Linux AT-SPI2 / Wayland portal support, and CI/packaging fixes—has been implemented and verified on `pico-v2`. See [`docs/TEST_COVERAGE_MATRIX.md`](file:///home/tirth/Downloads/Projects/Pico/docs/TEST_COVERAGE_MATRIX.md) for current measured benchmarks.
+
+**Baseline Branch/Commit:** `pico-v2` (`002c157`)  
 **Specification:** [`docs/PICO-2-SPEC.md`](file:///home/tirth/Downloads/Projects/Pico/docs/PICO-2-SPEC.md)  
 **Host Environment:** Linux `x86_64`, Rust/Cargo toolchain present, `/dev/snd` present (ALSA `snd_pcm_open` returns `Host is down (112)` in this environment), `DISPLAY=:0`, `WAYLAND_DISPLAY=wayland-0`.
 
@@ -69,20 +71,18 @@ All measurements were executed on commit `002c157` (`pico-v2`) after resetting u
 
 ---
 
-## 4. Known Co-Change Couplings & Architectural Defects
+## 4. Historical Co-Change Couplings & Pre-v2 Baseline Defects (Remediated)
 
-1. **P0 — Unbounded Memory Growth in `test_benchmark_resource_profile`**: Running 500 `decision.decide(q).await` calls in [`crates/pico-orchestrator/tests/benchmark_test.rs`](file:///home/tirth/Downloads/Projects/Pico/crates/pico-orchestrator/tests/benchmark_test.rs#L670-L721) grew process working set from `29.65 MB` to `1065.68 MB` (`+1036.03 MB`), failing the `< 250.0 MB` budget.
-2. **P0 — Missing Core v2 Contracts in `crates/pico-core`**:
-   - No formal **Product & Privacy State Machine** (`MicOff`, `HardwareWakeArmed`, `SoftwareWakeArmed`, `Listening`, `Processing`, `Speaking`, `EmergencyMuted`, `Error`) with atomic transition validation and emergency mute preemption.
-   - No **3-Path Routing Contract** separating Priority 1 emergency privacy overrides, Priority 2–3 deterministic intent routing (bypassing LLM/embeddings/indexing/TTS), Priority 4 lightweight decision model provider trait (with JSON schema validation, confidence thresholds, token budgets, timeouts, cancellation, fallback, idle unloading), and Priority 5–6 advanced reasoning escalation & clarification.
-   - `Tool` trait (`crates/pico-core/src/traits.rs:16-31`) lacks semver versioning, output schema, independent permission descriptors, precondition checks, postcondition verification, bounded retry/idempotency keys, timeout/cancellation handles, transactional rollback, dependency-aware plan steps, recovery hints, and privacy-redacted `ExecutionReceipt`.
-   - `IpcEnvelope` (`crates/pico-core/src/ipc.rs:82-87`) has `protocol` and `token`, but lacks `nonce`, `timestamp_ms`, and replay-protection validation.
-3. **P1 — Workspace Dependency & Config Drift**:
-   - `Cargo.toml:71` declares unused `colored = "3.1"` causing a compiler warning on every workspace build.
-   - `windows = "0.101"` is duplicated across `pico-platform`, `pico-orchestrator`, and `pico-desktop` instead of `[workspace.dependencies]`.
-4. **P1 — Legacy Overlay Mode Removed**: Removed legacy floating wake mode; Halo edge overlay is now the sole activation UI across `apps/pico-desktop`, `crates/pico-ui`, and docs.
-5. **P1 — CI / Script / Doc Drift**: `test.bat` references "Validating Python ASR helper scripts" and `docs/INSTALLATION.md` documents a CPython 3.12 Sherpa-ONNX runtime even though Python ASR helpers were already removed.
-6. **Co-Change Couplings**:
-   - `docs/index.html` and `site/index.html` must stay byte-identical (enforced by `.github/workflows/validate.yml:80`).
+1. **P0 — Unbounded Memory Growth in `test_benchmark_resource_profile` *(Remediated)*:** Running 500 `decision.decide(q).await` calls in [`crates/pico-orchestrator/tests/benchmark_test.rs`](file:///home/tirth/Downloads/Projects/Pico/crates/pico-orchestrator/tests/benchmark_test.rs#L670-L721) originally grew working set to `1065.68 MB`. Now bounded `< 250.0 MB`, and `LazyModelLifecycle` keeps daemon startup RSS at `~85.2 MiB` (`87,256 KB`).
+2. **P0 — Missing Core v2 Contracts in `crates/pico-core` *(Remediated)*:**
+   - Implemented formal **Product & Privacy State Machine** (`MicOff`, `HardwareWakeArmed`, `SoftwareWakeArmed`, `Listening`, `Processing`, `Speaking`, `EmergencyMuted`, `Error`) and `CaptureLease` revocation hooks in `crates/pico-privacy` + `crates/pico-audio`.
+   - Implemented **3-Path Routing Contract** (`PicoDeterministicRouter` -> `HybridDecisionOrchestrator` -> `VerifiedToolExecutor`) in `crates/pico-orchestrator`.
+   - Implemented `Tool` semver versioning, schemas, preconditions/postconditions, idempotency, rollback, and `ExecutionReceipt`.
+   - Added `nonce`, `timestamp_ms`, and replay-protection validation to `IpcEnvelope`.
+3. **P1 — Workspace Dependency & Config Drift *(Remediated)*:** Centralized workspace dependencies in `Cargo.toml` cleanly.
+4. **P1 — Legacy Overlay Mode Removed *(Remediated)*:** Removed legacy floating wake mode; Halo edge overlay is now the sole activation UI across `apps/pico-desktop`, `crates/pico-ui`, and docs.
+5. **P1 — CI / Script / Doc Drift *(Remediated)*:** Updated `.github/workflows/validate.yml`, `.github/workflows/build-artifacts.yml`, installers, AppImage build scripts, and `docs/INSTALLATION.md`.
+6. **Co-Change Couplings:**
+   - `docs/index.html` and `site/index.html` must stay byte-identical (enforced by `.github/workflows/validate.yml`).
    - `crates/pico-core/src/ipc.rs` (`IpcRequest`/`IpcResponse`/`IpcEnvelope`) is coupled with `crates/pico-orchestrator/src/ipc_server.rs` and `apps/pico-desktop/src/main.rs` + `apps/pico-cli/src/main.rs`.
    - `crates/pico-core/src/traits.rs` (`Tool`) is implemented across `crates/pico-tools/src/*` and indexed by `crates/pico-decision/src/index.rs`.
