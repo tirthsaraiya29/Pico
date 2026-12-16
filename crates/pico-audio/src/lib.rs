@@ -6,7 +6,7 @@ pub mod resampler;
 pub mod ringbuf;
 pub mod routing;
 
-pub use capture::AudioCapture;
+pub use capture::{AudioCapture, CaptureHandleState};
 pub use devices::{AudioDeviceInfo, AudioDeviceManager};
 pub use playback::{AudioPlayback, PlaybackHandle};
 pub use resampler::{

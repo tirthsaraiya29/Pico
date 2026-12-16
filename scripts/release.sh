@@ -1,6 +1,22 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+SKIP_APPIMAGE=false
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --skip-appimage) SKIP_APPIMAGE=true ;;
+    -h|--help)
+      echo "Usage: $0 [--skip-appimage]"
+      exit 0
+      ;;
+    *)
+      echo "Unknown option: $1" >&2
+      exit 1
+      ;;
+  esac
+  shift
+done
+
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO_ROOT"
 
@@ -31,8 +47,8 @@ fi
 
 tar -C "$DIST_DIR" -czf "${DIST_DIR}/${BUNDLE_NAME}.tar.gz" "$BUNDLE_NAME"
 
-if [[ "$ARCH" == "x86_64" || "$ARCH" == "aarch64" ]]; then
-  bash packaging/linux/appimage/build-appimage.sh "${REPO_ROOT}/target/release" "$ARCH" "${DIST_DIR}/Pico-${ARCH}.AppImage" || true
+if [ "$SKIP_APPIMAGE" != true ] && [[ "$ARCH" == "x86_64" || "$ARCH" == "aarch64" ]]; then
+  bash packaging/linux/appimage/build-appimage.sh "${REPO_ROOT}/target/release" "$ARCH" "${DIST_DIR}/Pico-${ARCH}.AppImage"
 fi
 
 (

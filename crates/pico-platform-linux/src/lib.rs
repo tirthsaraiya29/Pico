@@ -4,6 +4,7 @@ use pico_platform::automation::{
     PageContentResult, PageSearchResult, ServiceManagerKind, TypingResult, WindowDescriptor,
 };
 use pico_platform::PlatformClipboard;
+use std::collections::{HashSet, VecDeque};
 use std::process::Command;
 use std::sync::Arc;
 
@@ -44,6 +45,14 @@ pub struct WaylandPortalStatus {
     pub remote_desktop_version: Option<u32>,
     pub global_shortcuts_available: bool,
     pub global_shortcuts_version: Option<u32>,
+}
+
+/// Authorized XDG Desktop Portal `RemoteDesktop` session handle for keyboard dispatch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WaylandRemoteDesktopSession {
+    pub session_handle: String,
+    pub request_handle: String,
+    pub authorized_devices: u32,
 }
 
 /// Command runner abstraction enabling deterministic tests for AT-SPI2, X11, and Portal calls.
@@ -181,6 +190,22 @@ fn net_wm_state_has(xprop_out: &str, atom: &str) -> bool {
     xprop_out.contains(atom)
 }
 
+fn extract_portal_field_string(output: &str, field: &str) -> Option<String> {
+    let key = format!("'{}'", field);
+    let idx = output.find(&key)?;
+    let after = &output[idx + key.len()..];
+    let q1 = after.find('\'')?;
+    let rest = &after[q1 + 1..];
+    let q2 = rest.find('\'')?;
+    Some(rest[..q2].to_string())
+}
+
+fn extract_portal_field_u32(output: &str, field: &str) -> Option<u32> {
+    let key = format!("'{}'", field);
+    let idx = output.find(&key)?;
+    parse_gdbus_u32(&output[idx + key.len()..])
+}
+
 /// Native Linux desktop automation backend (AT-SPI2, X11 postconditions, XDG Portal).
 #[derive(Clone)]
 pub struct LinuxAutomationBackend {
@@ -234,7 +259,7 @@ impl LinuxAutomationBackend {
             DisplayServer::Wayland => {
                 let portals = self.probe_wayland_portals();
                 Err(PicoError::Platform(format!(
-                    "Wayland session restricts '{}': compositor requires explicit XDG Desktop Portal authorization (RemoteDesktop={}, GlobalShortcuts={})",
+                    "WaylandRestriction: '{}' requires explicit XDG Desktop Portal authorization (RemoteDesktop={}, GlobalShortcuts={})",
                     capability, portals.remote_desktop_available, portals.global_shortcuts_available
                 )))
             }
@@ -285,7 +310,8 @@ impl LinuxAutomationBackend {
     pub fn start_wayland_remote_desktop_session(&self, session_token: &str) -> Result<String> {
         if self.display_server == DisplayServer::Headless {
             return Err(PicoError::Platform(
-                "Cannot open RemoteDesktop portal session in headless session".into(),
+                "WaylandRestriction: cannot open RemoteDesktop portal session in headless session"
+                    .into(),
             ));
         }
         let token = session_token.trim();
@@ -296,7 +322,163 @@ impl LinuxAutomationBackend {
             "{{'session_handle_token': <'{}'>, 'handle_token': <'pico_req_{}'>}}",
             token, token
         );
-        let out = self.run_cmd(
+        let out = self
+            .run_cmd(
+                "gdbus",
+                &[
+                    "call",
+                    "--session",
+                    "--dest",
+                    "org.freedesktop.portal.Desktop",
+                    "--object-path",
+                    "/org/freedesktop/portal/desktop",
+                    "--method",
+                    "org.freedesktop.portal.RemoteDesktop.CreateSession",
+                    &arg,
+                ],
+            )
+            .map_err(|e| {
+                PicoError::Platform(format!(
+                    "WaylandRestriction: RemoteDesktop portal unavailable ({e})"
+                ))
+            })?;
+        extract_gdbus_single_string(&out).ok_or_else(|| {
+            PicoError::Platform(
+                "WaylandRestriction: RemoteDesktop.CreateSession returned no request handle".into(),
+            )
+        })
+    }
+
+    fn await_portal_request_response(&self, request_handle: &str) -> Result<String> {
+        let out = self
+            .run_cmd(
+                "gdbus",
+                &[
+                    "monitor",
+                    "--session",
+                    "--dest",
+                    "org.freedesktop.portal.Desktop",
+                    "--object-path",
+                    request_handle,
+                ],
+            )
+            .map_err(|e| {
+                PicoError::Platform(format!(
+                    "WaylandRestriction: failed waiting for portal Request.Response ({e})"
+                ))
+            })?;
+        let code = parse_gdbus_u32(&out).ok_or_else(|| {
+            PicoError::Platform(
+                "WaylandRestriction: portal Request.Response did not include status code".into(),
+            )
+        })?;
+        match code {
+            0 => Ok(out),
+            1 => Err(PicoError::Security(
+                "PermissionDenied: user cancelled XDG Desktop Portal authorization".into(),
+            )),
+            other => Err(PicoError::Platform(format!(
+                "WaylandRestriction: compositor denied XDG Desktop Portal request (response={other})"
+            ))),
+        }
+    }
+
+    /// Runs the full XDG Desktop Portal `RemoteDesktop` lifecycle:
+    /// `CreateSession` -> `Request.Response` -> `SelectDevices` -> `Start`.
+    pub fn authorize_wayland_remote_desktop_session(
+        &self,
+        session_token: &str,
+    ) -> Result<WaylandRemoteDesktopSession> {
+        let create_req = self.start_wayland_remote_desktop_session(session_token)?;
+        let create_resp = self.await_portal_request_response(&create_req)?;
+        let session_handle = extract_portal_field_string(&create_resp, "session_handle")
+            .ok_or_else(|| {
+                PicoError::Platform(
+                    "WaylandRestriction: CreateSession response missing session_handle".into(),
+                )
+            })?;
+
+        let select_arg = format!(
+            "{{'types': <uint32 1>, 'handle_token': <'pico_sel_{}'>}}",
+            session_token.trim()
+        );
+        let select_out = self
+            .run_cmd(
+                "gdbus",
+                &[
+                    "call",
+                    "--session",
+                    "--dest",
+                    "org.freedesktop.portal.Desktop",
+                    "--object-path",
+                    "/org/freedesktop/portal/desktop",
+                    "--method",
+                    "org.freedesktop.portal.RemoteDesktop.SelectDevices",
+                    &session_handle,
+                    &select_arg,
+                ],
+            )
+            .map_err(|e| {
+                PicoError::Platform(format!(
+                    "WaylandRestriction: RemoteDesktop.SelectDevices failed ({e})"
+                ))
+            })?;
+        let select_req = extract_gdbus_single_string(&select_out).ok_or_else(|| {
+            PicoError::Platform(
+                "WaylandRestriction: SelectDevices returned no request handle".into(),
+            )
+        })?;
+        let _ = self.await_portal_request_response(&select_req)?;
+
+        let start_arg = format!(
+            "{{'handle_token': <'pico_start_{}'>}}",
+            session_token.trim()
+        );
+        let start_out = self
+            .run_cmd(
+                "gdbus",
+                &[
+                    "call",
+                    "--session",
+                    "--dest",
+                    "org.freedesktop.portal.Desktop",
+                    "--object-path",
+                    "/org/freedesktop/portal/desktop",
+                    "--method",
+                    "org.freedesktop.portal.RemoteDesktop.Start",
+                    &session_handle,
+                    "",
+                    &start_arg,
+                ],
+            )
+            .map_err(|e| {
+                PicoError::Platform(format!(
+                    "WaylandRestriction: RemoteDesktop.Start failed ({e})"
+                ))
+            })?;
+        let start_req = extract_gdbus_single_string(&start_out).ok_or_else(|| {
+            PicoError::Platform("WaylandRestriction: Start returned no request handle".into())
+        })?;
+        let start_resp = self.await_portal_request_response(&start_req)?;
+        let authorized_devices = extract_portal_field_u32(&start_resp, "devices").unwrap_or(1);
+
+        Ok(WaylandRemoteDesktopSession {
+            session_handle,
+            request_handle: start_req,
+            authorized_devices,
+        })
+    }
+
+    /// Dispatches a keyboard keycode event over an authorized `RemoteDesktop` portal session.
+    pub fn notify_wayland_keyboard_keycode(
+        &self,
+        session: &WaylandRemoteDesktopSession,
+        keycode: i32,
+        pressed: bool,
+    ) -> Result<()> {
+        let state = if pressed { "1" } else { "0" };
+        let keycode_str = keycode.to_string();
+        self.run_cmd(
             "gdbus",
             &[
                 "call",
@@ -306,12 +488,52 @@ impl LinuxAutomationBackend {
                 "--object-path",
                 "/org/freedesktop/portal/desktop",
                 "--method",
-                "org.freedesktop.portal.RemoteDesktop.CreateSession",
-                &arg,
+                "org.freedesktop.portal.RemoteDesktop.NotifyKeyboardKeycode",
+                &session.session_handle,
+                "{}",
+                &keycode_str,
+                state,
             ],
-        )?;
-        extract_gdbus_single_string(&out).ok_or_else(|| {
-            PicoError::Platform("RemoteDesktop.CreateSession returned no request handle".into())
+        )
+        .map(|_| ())
+        .map_err(|e| {
+            PicoError::Platform(format!(
+                "WaylandRestriction: NotifyKeyboardKeycode failed ({e})"
+            ))
+        })
+    }
+
+    /// Dispatches a keyboard keysym event over an authorized `RemoteDesktop` portal session.
+    pub fn notify_wayland_keyboard_keysym(
+        &self,
+        session: &WaylandRemoteDesktopSession,
+        keysym: i32,
+        pressed: bool,
+    ) -> Result<()> {
+        let state = if pressed { "1" } else { "0" };
+        let keysym_str = keysym.to_string();
+        self.run_cmd(
+            "gdbus",
+            &[
+                "call",
+                "--session",
+                "--dest",
+                "org.freedesktop.portal.Desktop",
+                "--object-path",
+                "/org/freedesktop/portal/desktop",
+                "--method",
+                "org.freedesktop.portal.RemoteDesktop.NotifyKeyboardKeysym",
+                &session.session_handle,
+                "{}",
+                &keysym_str,
+                state,
+            ],
+        )
+        .map(|_| ())
+        .map_err(|e| {
+            PicoError::Platform(format!(
+                "WaylandRestriction: NotifyKeyboardKeysym failed ({e})"
+            ))
         })
     }
 
@@ -416,15 +638,26 @@ impl LinuxAutomationBackend {
         }
         let (app_bus, app_path) = matched_app?;
 
-        // Shallow BFS (max 24 nodes) for a node carrying STATE_FOCUSED (bit 12 in low u32 word).
-        let mut queue = vec![(app_bus.clone(), app_path.clone())];
+        // Focused-branch-first bounded traversal with cycle protection across deep trees.
+        const ATSPI_MAX_INSPECTED_NODES: usize = 512;
+        const ATSPI_STATE_ACTIVE: u32 = 1 << 1;
+        const ATSPI_STATE_EDITABLE: u32 = 1 << 7;
+        const ATSPI_STATE_FOCUSED: u32 = 1 << 12;
+
+        let mut worklist = VecDeque::from([(app_bus.clone(), app_path.clone())]);
+        let mut visited: HashSet<(String, String)> = HashSet::new();
         let mut inspected = 0usize;
         let mut focused_node = (app_bus, app_path);
-        while let Some((bus, path)) = queue.pop() {
-            if inspected >= 24 {
+        while let Some((bus, path)) = worklist.pop_front() {
+            if inspected >= ATSPI_MAX_INSPECTED_NODES {
                 break;
             }
+            if !visited.insert((bus.clone(), path.clone())) {
+                continue;
+            }
             inspected += 1;
+
+            let mut prioritize_children = false;
             if let Ok(state_out) = self.run_cmd(
                 "gdbus",
                 &[
@@ -440,11 +673,11 @@ impl LinuxAutomationBackend {
                 ],
             ) {
                 if let Some((low, _high)) = parse_atspi_u32_pair(&state_out) {
-                    let is_focused = (low & (1 << 12)) != 0;
-                    if is_focused {
+                    if (low & ATSPI_STATE_FOCUSED) != 0 {
                         focused_node = (bus, path);
                         break;
                     }
+                    prioritize_children = (low & (ATSPI_STATE_ACTIVE | ATSPI_STATE_EDITABLE)) != 0;
                 }
             }
             if let Ok(sub_out) = self.run_cmd(
@@ -461,8 +694,19 @@ impl LinuxAutomationBackend {
                     "org.a11y.atspi.Accessible.GetChildren",
                 ],
             ) {
-                for child in parse_gdbus_object_refs(&sub_out).into_iter().take(8) {
-                    queue.push(child);
+                let children: Vec<(String, String)> = parse_gdbus_object_refs(&sub_out)
+                    .into_iter()
+                    .filter(|c| !visited.contains(c))
+                    .take(64)
+                    .collect();
+                if prioritize_children {
+                    for child in children.into_iter().rev() {
+                        worklist.push_front(child);
+                    }
+                } else {
+                    for child in children {
+                        worklist.push_back(child);
+                    }
                 }
             }
         }
@@ -1139,5 +1383,168 @@ mod tests {
         assert!(caps.global_shortcuts_available);
         let handle = wayland.start_wayland_remote_desktop_session("s1").unwrap();
         assert!(handle.contains("pico_req_s1"));
+    }
+
+    #[test]
+    fn atspi_focused_first_traversal_handles_deep_trees_and_cycles() {
+        // Tree has 30+ nodes and a back-edge cycle from node 2 -> node 1, while
+        // the active branch (STATE_ACTIVE = 1<<1 = 2) leads directly to node 32 (STATE_FOCUSED = 4096).
+        struct TreeRunner {
+            calls: Mutex<usize>,
+        }
+        impl LinuxCommandRunner for TreeRunner {
+            fn run(&self, _program: &str, args: &[&str]) -> Result<String> {
+                *self.calls.lock().unwrap() += 1;
+                let joined = args.join(" ");
+                if joined.contains("getactivewindow") {
+                    return Ok("1048590\n".into());
+                }
+                if joined.contains("getwindowname") {
+                    return Ok("Browser\n".into());
+                }
+                if joined.contains("getwindowpid") {
+                    return Ok("0\n".into());
+                }
+                if joined.contains("org.a11y.Bus.GetAddress") {
+                    return Ok("('unix:path=/tmp/atspi-bus',)".into());
+                }
+                if joined.contains("org.a11y.atspi.Accessible.GetChildren") {
+                    if joined.contains("/accessible/root") {
+                        return Ok("([('1.50', '/node/0')],)".into());
+                    }
+                    if joined.contains("/node/0") {
+                        // Child 1 is an inactive toolbar with 30 siblings; Child 2 is active window!
+                        return Ok(
+                            "([('1.50', '/node/inactive'), ('1.50', '/node/active')],)".into()
+                        );
+                    }
+                    if joined.contains("/node/active") {
+                        // Contains cycle back to /node/0 plus deep focused editor chain
+                        return Ok("([('1.50', '/node/0'), ('1.50', '/node/deep/1')],)".into());
+                    }
+                    if let Some(pos) = joined.find("/node/deep/") {
+                        let rest = &joined[pos + "/node/deep/".len()..];
+                        let depth: usize = rest
+                            .split_whitespace()
+                            .next()
+                            .unwrap_or("0")
+                            .parse()
+                            .unwrap_or(0);
+                        if depth < 28 {
+                            return Ok(format!("([('1.50', '/node/deep/{}')],)", depth + 1));
+                        }
+                    }
+                    return Ok("([],)".into());
+                }
+                if joined.contains("org.a11y.atspi.Accessible.GetState") {
+                    if joined.contains("/node/active") {
+                        return Ok("([2, 0],)".into()); // STATE_ACTIVE
+                    }
+                    if joined.contains("/node/deep/28") {
+                        return Ok("([4224, 0],)".into()); // STATE_FOCUSED | STATE_EDITABLE
+                    }
+                    if joined.contains("/node/deep/") {
+                        return Ok("([2, 0],)".into()); // STATE_ACTIVE container chain
+                    }
+                    return Ok("([0, 0],)".into());
+                }
+                if joined.contains("GetRoleName") {
+                    return Ok("('entry',)".into());
+                }
+                if joined.contains("GetInterfaces") {
+                    return Ok("(['org.a11y.atspi.Text', 'org.a11y.atspi.EditableText'],)".into());
+                }
+                if joined.contains("Text.GetText") {
+                    return Ok("('search query',)".into());
+                }
+                Ok(String::new())
+            }
+        }
+
+        let backend = LinuxAutomationBackend::with_runner(
+            DisplayServer::X11,
+            Arc::new(TreeRunner {
+                calls: Mutex::new(0),
+            }),
+        );
+        let info = backend.inspect_focused_control().unwrap();
+        assert!(info.is_editable);
+        assert!(info.supports_text_readback);
+        assert_eq!(info.control_role, "entry");
+    }
+
+    #[test]
+    fn wayland_remote_desktop_full_lifecycle_and_denial_paths() {
+        let ok_runner = ScriptedRunner::new(vec![
+            (
+                "RemoteDesktop.CreateSession",
+                Ok("(objectpath '/org/freedesktop/portal/desktop/request/1_1/pico_req_s2',)".into()),
+            ),
+            (
+                "monitor --session --dest org.freedesktop.portal.Desktop --object-path /org/freedesktop/portal/desktop/request/1_1/pico_req_s2",
+                Ok("org.freedesktop.portal.Request.Response (uint32 0, {'session_handle': <'/org/freedesktop/portal/desktop/session/1_1/s2'>})".into()),
+            ),
+            (
+                "RemoteDesktop.SelectDevices",
+                Ok("(objectpath '/org/freedesktop/portal/desktop/request/1_1/pico_sel_s2',)".into()),
+            ),
+            (
+                "monitor --session --dest org.freedesktop.portal.Desktop --object-path /org/freedesktop/portal/desktop/request/1_1/pico_sel_s2",
+                Ok("org.freedesktop.portal.Request.Response (uint32 0, {})".into()),
+            ),
+            (
+                "RemoteDesktop.Start",
+                Ok("(objectpath '/org/freedesktop/portal/desktop/request/1_1/pico_start_s2',)".into()),
+            ),
+            (
+                "monitor --session --dest org.freedesktop.portal.Desktop --object-path /org/freedesktop/portal/desktop/request/1_1/pico_start_s2",
+                Ok("org.freedesktop.portal.Request.Response (uint32 0, {'devices': <uint32 1>})".into()),
+            ),
+            (
+                "RemoteDesktop.NotifyKeyboardKeycode",
+                Ok(String::new()),
+            ),
+            (
+                "RemoteDesktop.NotifyKeyboardKeysym",
+                Ok(String::new()),
+            ),
+        ]);
+        let wayland = LinuxAutomationBackend::with_runner(DisplayServer::Wayland, ok_runner);
+        let session = wayland
+            .authorize_wayland_remote_desktop_session("s2")
+            .unwrap();
+        assert_eq!(
+            session.session_handle,
+            "/org/freedesktop/portal/desktop/session/1_1/s2"
+        );
+        assert_eq!(session.authorized_devices, 1);
+        wayland
+            .notify_wayland_keyboard_keycode(&session, 30, true)
+            .unwrap();
+        wayland
+            .notify_wayland_keyboard_keysym(&session, 0x0061, true)
+            .unwrap();
+
+        // User cancelled portal prompt (response=1) -> structured PermissionDenied error.
+        let denied_runner = ScriptedRunner::new(vec![
+            (
+                "RemoteDesktop.CreateSession",
+                Ok(
+                    "(objectpath '/org/freedesktop/portal/desktop/request/1_1/pico_req_deny',)"
+                        .into(),
+                ),
+            ),
+            (
+                "monitor",
+                Ok("org.freedesktop.portal.Request.Response (uint32 1, {})".into()),
+            ),
+        ]);
+        let wayland_denied =
+            LinuxAutomationBackend::with_runner(DisplayServer::Wayland, denied_runner);
+        let err = wayland_denied
+            .authorize_wayland_remote_desktop_session("deny")
+            .unwrap_err();
+        assert!(matches!(err, PicoError::Security(_)));
+        assert!(err.to_string().contains("PermissionDenied"));
     }
 }

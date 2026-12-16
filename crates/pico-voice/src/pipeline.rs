@@ -1293,4 +1293,45 @@ mod tests {
             .expect("HFP mic must be refused when A2DP preservation is active");
         assert!(matches!(err, PicoError::Audio(_)));
     }
+
+    #[tokio::test]
+    async fn voice_pipeline_lease_revocation_invokes_immediate_closure_hook() {
+        let (tx, _rx) = broadcast::channel(16);
+        let cfg = VoiceConfig {
+            stt_engine: "mock".into(),
+            tts_engine: "mock".into(),
+            wake_word: pico_core::config::WakeWordConfig {
+                enabled: false,
+                ..Default::default()
+            },
+            ..VoiceConfig::default()
+        };
+        let privacy = Arc::new(PrivacySupervisor::new(PrivacyState::MicOff, true));
+        let pipeline = VoicePipeline::new_headless_with_privacy(
+            cfg,
+            AudioConfig::default(),
+            Arc::clone(&privacy),
+            BluetoothProfilePolicy::PreserveA2dpStereo,
+            tx,
+        )
+        .unwrap();
+
+        pipeline.privacy().trigger_hotkey_listen().unwrap();
+        let lease = pipeline.privacy().acquire_capture_lease().unwrap();
+        let closed = Arc::new(AtomicBool::new(false));
+        let closed_clone = Arc::clone(&closed);
+        let _guard = lease
+            .register_revocation_hook(Arc::new(move || {
+                closed_clone.store(true, Ordering::Release);
+            }))
+            .expect("valid lease must register revocation hook");
+
+        assert!(lease.is_still_valid());
+        assert!(!closed.load(Ordering::Acquire));
+
+        // Emergency mute fires the closure hook synchronously and invalidates the lease.
+        pipeline.privacy().emergency_mute("privacy test");
+        assert!(closed.load(Ordering::Acquire));
+        assert!(!lease.is_still_valid());
+    }
 }

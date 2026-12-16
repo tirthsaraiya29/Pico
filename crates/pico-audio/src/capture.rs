@@ -3,11 +3,18 @@ use crate::ringbuf::spsc_ring_buffer;
 use crate::routing::{is_bluetooth_device_name, is_hfp_hsp_mic_name, AudioRoutingPlan};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use pico_core::error::{PicoError, Result};
-use pico_privacy::CaptureLease;
+use pico_privacy::{CaptureLease, LeaseHookGuard};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::sync::mpsc as tokio_mpsc;
 use tracing::{error, info};
+
+/// Lifecycle state of the underlying OS audio capture stream handle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CaptureHandleState {
+    Open,
+    Closed,
+}
 
 #[inline]
 fn should_accept_frames(active: &AtomicBool, lease: &CaptureLease) -> bool {
@@ -43,10 +50,39 @@ fn validate_capture_start(routing: &AudioRoutingPlan, lease: &CaptureLease) -> R
 
 struct CaptureRuntimeState {
     is_capturing: AtomicBool,
+    closed: AtomicBool,
     stream_failed: AtomicBool,
     stream_id: AtomicU64,
     worker_stop: AtomicBool,
     lease: Mutex<CaptureLease>,
+    revocation_guard: Mutex<Option<LeaseHookGuard>>,
+}
+
+fn bind_stream_revocation_hook(
+    state: &Arc<CaptureRuntimeState>,
+    lease: &CaptureLease,
+    active_cb: Arc<AtomicBool>,
+    worker_thread: Option<std::thread::Thread>,
+) {
+    let hook_state = Arc::clone(state);
+    let hook = Arc::new(move || {
+        active_cb.store(false, Ordering::Release);
+        hook_state.is_capturing.store(false, Ordering::Release);
+        hook_state.closed.store(true, Ordering::Release);
+        hook_state.worker_stop.store(true, Ordering::Release);
+        let sid = hook_state.stream_id.swap(0, Ordering::AcqRel);
+        if sid != 0 {
+            crate::host_com::destroy_stream_async(sid);
+        }
+        if let Some(ref th) = worker_thread {
+            th.unpark();
+        }
+    });
+    let guard = lease.register_revocation_hook(hook);
+    *state
+        .revocation_guard
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = guard;
 }
 
 /// Captures live audio on OS thread using a zero-lock, zero-allocation SPSC ring buffer
@@ -72,10 +108,12 @@ impl AudioCapture {
 
         let state = Arc::new(CaptureRuntimeState {
             is_capturing: AtomicBool::new(false),
+            closed: AtomicBool::new(true),
             stream_failed: AtomicBool::new(false),
             stream_id: AtomicU64::new(0),
             worker_stop: AtomicBool::new(false),
             lease: Mutex::new(lease.clone()),
+            revocation_guard: Mutex::new(None),
         });
 
         let capture = Self {
@@ -280,13 +318,15 @@ impl AudioCapture {
             })?;
 
         self.state.stream_id.store(stream_id, Ordering::Release);
+        self.state.closed.store(false, Ordering::Release);
         self.state.worker_stop.store(false, Ordering::Release);
         self.state.stream_failed.store(false, Ordering::Release);
         self.state.is_capturing.store(true, Ordering::Release);
 
         let state = Arc::clone(&self.state);
         let sample_sender = self.sample_sender.clone();
-        let worker_lease = lease;
+        let worker_lease = lease.clone();
+        let worker_active_cb = Arc::clone(&is_capturing);
 
         let worker_handle = std::thread::spawn(move || {
             let mut converter = AudioConverter::new(sample_rate, channels);
@@ -296,6 +336,7 @@ impl AudioCapture {
             while !state.worker_stop.load(Ordering::Acquire) {
                 if !worker_lease.is_still_valid() || stream_failed.load(Ordering::Acquire) {
                     state.is_capturing.store(false, Ordering::Release);
+                    state.closed.store(true, Ordering::Release);
                     while consumer.pop_slice(&mut raw_buf) > 0 {}
                     let sid = state.stream_id.swap(0, Ordering::AcqRel);
                     if sid != 0 {
@@ -312,13 +353,13 @@ impl AudioCapture {
                 if !is_capturing.load(Ordering::Acquire)
                     || !state.is_capturing.load(Ordering::Acquire)
                 {
-                    std::thread::sleep(std::time::Duration::from_millis(15));
+                    std::thread::park_timeout(std::time::Duration::from_millis(15));
                     continue;
                 }
 
                 let popped = consumer.pop_slice(&mut raw_buf);
                 if popped == 0 {
-                    std::thread::sleep(std::time::Duration::from_millis(5));
+                    std::thread::park_timeout(std::time::Duration::from_millis(5));
                     continue;
                 }
 
@@ -328,6 +369,13 @@ impl AudioCapture {
                 }
             }
         });
+
+        bind_stream_revocation_hook(
+            &self.state,
+            &lease,
+            worker_active_cb,
+            Some(worker_handle.thread().clone()),
+        );
 
         let mut handle_guard = self.worker_handle.lock().unwrap_or_else(|e| e.into_inner());
         *handle_guard = Some(worker_handle);
@@ -384,16 +432,27 @@ impl AudioCapture {
         sid != 0 && crate::host_com::is_stream_active(sid)
     }
 
-    pub fn is_capturing(&self) -> bool {
+    /// Returns whether the OS capture stream handle is currently open or closed.
+    pub fn handle_state(&self) -> CaptureHandleState {
+        if self.state.closed.load(Ordering::Acquire) || !self.has_live_stream() {
+            return CaptureHandleState::Closed;
+        }
         let lease_valid = self
             .state
             .lease
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .is_still_valid();
-        self.state.is_capturing.load(Ordering::Acquire)
-            && self.state.stream_id.load(Ordering::Acquire) != 0
-            && lease_valid
+        if lease_valid {
+            CaptureHandleState::Open
+        } else {
+            CaptureHandleState::Closed
+        }
+    }
+
+    pub fn is_capturing(&self) -> bool {
+        self.handle_state() == CaptureHandleState::Open
+            && self.state.is_capturing.load(Ordering::Acquire)
     }
 
     pub fn routing_plan(&self) -> &AudioRoutingPlan {
@@ -403,7 +462,15 @@ impl AudioCapture {
     /// Immediately stops capture, halts the worker, and destroys the OS CPAL capture handle.
     pub fn stop(&self) {
         self.state.is_capturing.store(false, Ordering::Release);
+        self.state.closed.store(true, Ordering::Release);
         self.state.worker_stop.store(true, Ordering::Release);
+        drop(
+            self.state
+                .revocation_guard
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .take(),
+        );
         let sid = self.state.stream_id.swap(0, Ordering::AcqRel);
         if sid != 0 {
             if let Err(error) = crate::host_com::destroy_stream_sync(sid) {
@@ -419,6 +486,7 @@ impl AudioCapture {
             .unwrap_or_else(|e| e.into_inner())
             .take();
         if let Some(handle) = handle {
+            handle.thread().unpark();
             if handle.thread().id() != std::thread::current().id() {
                 let _ = handle.join();
             }
@@ -566,5 +634,69 @@ mod tests {
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         }
         assert!(!capture.has_live_stream());
+        assert_eq!(capture.handle_state(), CaptureHandleState::Closed);
+    }
+
+    #[test]
+    fn revoking_capture_lease_physically_drops_host_stream_and_closes_handle() {
+        let sup = PrivacySupervisor::new(PrivacyState::MicOff, true);
+        sup.arm_software_wake().unwrap();
+        let lease = sup.acquire_capture_lease().unwrap();
+
+        let dropped_micoff = Arc::new(AtomicBool::new(false));
+        let sid = crate::host_com::spawn_mock_stream_for_test(Arc::clone(&dropped_micoff)).unwrap();
+        assert!(crate::host_com::is_stream_active(sid));
+
+        let cb_active = Arc::new(AtomicBool::new(true));
+        let state = Arc::new(CaptureRuntimeState {
+            is_capturing: AtomicBool::new(true),
+            closed: AtomicBool::new(false),
+            stream_failed: AtomicBool::new(false),
+            stream_id: AtomicU64::new(sid),
+            worker_stop: AtomicBool::new(false),
+            lease: Mutex::new(lease.clone()),
+            revocation_guard: Mutex::new(None),
+        });
+        bind_stream_revocation_hook(&state, &lease, Arc::clone(&cb_active), None);
+
+        // Enforce MicOff -> host_com stream is dropped immediately (not just samples discarded).
+        sup.enforce_mic_off().unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while !dropped_micoff.load(Ordering::Acquire) && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(dropped_micoff.load(Ordering::Acquire));
+        assert!(!crate::host_com::is_stream_active(sid));
+        assert!(state.closed.load(Ordering::Acquire));
+        assert!(!cb_active.load(Ordering::Acquire));
+        assert_eq!(state.stream_id.load(Ordering::Acquire), 0);
+
+        // Verify the same immediate teardown on EmergencyMuted.
+        sup.trigger_hotkey_listen().unwrap();
+        let lease2 = sup.acquire_capture_lease().unwrap();
+        let dropped_emergency = Arc::new(AtomicBool::new(false));
+        let sid2 =
+            crate::host_com::spawn_mock_stream_for_test(Arc::clone(&dropped_emergency)).unwrap();
+        let cb_active2 = Arc::new(AtomicBool::new(true));
+        let state2 = Arc::new(CaptureRuntimeState {
+            is_capturing: AtomicBool::new(true),
+            closed: AtomicBool::new(false),
+            stream_failed: AtomicBool::new(false),
+            stream_id: AtomicU64::new(sid2),
+            worker_stop: AtomicBool::new(false),
+            lease: Mutex::new(lease2.clone()),
+            revocation_guard: Mutex::new(None),
+        });
+        bind_stream_revocation_hook(&state2, &lease2, Arc::clone(&cb_active2), None);
+
+        sup.emergency_mute("hotkey emergency mute");
+        let deadline2 = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while !dropped_emergency.load(Ordering::Acquire) && std::time::Instant::now() < deadline2 {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(dropped_emergency.load(Ordering::Acquire));
+        assert!(!crate::host_com::is_stream_active(sid2));
+        assert!(state2.closed.load(Ordering::Acquire));
+        assert!(!cb_active2.load(Ordering::Acquire));
     }
 }
