@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$REPO_ROOT"
+
+ARCH="$(uname -m)"
+VERSION="$(awk -F'"' '/^version =/{print $2; exit}' Cargo.toml)"
+DIST_DIR="${REPO_ROOT}/dist"
+BUNDLE_NAME="pico-${VERSION}-linux-${ARCH}"
+STAGE_DIR="${DIST_DIR}/${BUNDLE_NAME}"
+
+echo "Verifying locked dependencies and building release binaries..."
+cargo build --release --locked --bin pico --bin pico-gui
+
+rm -rf "$STAGE_DIR"
+mkdir -p "${STAGE_DIR}/bin" "${STAGE_DIR}/config"
+cp target/release/pico "${STAGE_DIR}/bin/pico"
+cp target/release/pico-gui "${STAGE_DIR}/bin/pico-gui"
+cp configs/pico.toml "${STAGE_DIR}/config/pico.toml"
+cp LICENSE "${STAGE_DIR}/LICENSE"
+cp scripts/install.sh "${STAGE_DIR}/install.sh"
+
+if command -v file >/dev/null 2>&1; then
+  file "${STAGE_DIR}/bin/pico" "${STAGE_DIR}/bin/pico-gui"
+fi
+
+tar -C "$DIST_DIR" -czf "${DIST_DIR}/${BUNDLE_NAME}.tar.gz" "$BUNDLE_NAME"
+(cd "$DIST_DIR" && sha256sum "${BUNDLE_NAME}.tar.gz" > SHA256SUMS)
+echo "Release archive created: ${DIST_DIR}/${BUNDLE_NAME}.tar.gz"
+cat "${DIST_DIR}/SHA256SUMS"

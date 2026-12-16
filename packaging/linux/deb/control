@@ -1,0 +1,11 @@
+Package: pico
+Version: 0.1.0
+Section: utils
+Priority: optional
+Architecture: ARCH_PLACEHOLDER
+Maintainer: Tirth Saraiya <tirthsaraiya29@gmail.com>
+Depends: libc6, libasound2 | libpipewire-0.3-0
+Recommends: pipewire, xdotool, wmctrl, libnotify-bin
+Description: Pico local-first privacy-conscious desktop voice assistant
+ Native Rust voice assistant with deterministic command routing,
+ verified tool execution, Halo overlay, and strict microphone privacy.

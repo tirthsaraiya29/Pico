@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Pico
+GenericName=Voice Assistant
+Comment=Local-first privacy-conscious desktop voice assistant
+Exec=pico-gui
+Icon=pico
+Terminal=false
+Categories=Utility;Accessibility;
+StartupNotify=false
+X-GNOME-Autostart-enabled=true
