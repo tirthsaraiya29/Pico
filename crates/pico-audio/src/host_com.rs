@@ -3,13 +3,31 @@ use cpal::traits::StreamTrait;
 use cpal::Host;
 use pico_core::error::{PicoError, Result};
 use std::collections::HashMap;
+#[cfg(test)]
+use std::sync::atomic::AtomicBool;
 use std::sync::atomic::{AtomicU64, Ordering};
+#[cfg(test)]
+use std::sync::Arc;
 use std::sync::{mpsc, OnceLock};
 use std::time::Duration;
+
+#[cfg(test)]
+struct MockStreamHandle {
+    dropped: Arc<AtomicBool>,
+}
+
+#[cfg(test)]
+impl Drop for MockStreamHandle {
+    fn drop(&mut self) {
+        self.dropped.store(true, Ordering::Release);
+    }
+}
 
 struct HostState {
     host: Host,
     streams: HashMap<u64, cpal::Stream>,
+    #[cfg(test)]
+    mock_streams: HashMap<u64, MockStreamHandle>,
 }
 
 type HostJob = Box<dyn FnOnce(&mut HostState) + Send>;
@@ -28,6 +46,8 @@ fn sender() -> &'static mpsc::Sender<HostJob> {
                 let mut state = HostState {
                     host: cpal::default_host(),
                     streams: HashMap::new(),
+                    #[cfg(test)]
+                    mock_streams: HashMap::new(),
                 };
                 while let Ok(job) = rx.recv() {
                     job(&mut state);
@@ -76,6 +96,21 @@ where
 }
 
 #[cfg(test)]
+pub(crate) fn spawn_mock_stream_for_test(dropped: Arc<AtomicBool>) -> Result<u64> {
+    let (done_tx, done_rx) = mpsc::channel();
+    sender()
+        .send(Box::new(move |state: &mut HostState| {
+            let id = NEXT_STREAM_ID.fetch_add(1, Ordering::Relaxed);
+            state.mock_streams.insert(id, MockStreamHandle { dropped });
+            let _ = done_tx.send(id);
+        }))
+        .map_err(|_| PicoError::Audio("Audio host worker terminated".into()))?;
+    done_rx
+        .recv()
+        .map_err(|_| PicoError::Audio("Audio host worker dropped response".into()))
+}
+
+#[cfg(test)]
 pub(crate) fn set_stream_paused(stream_id: u64, paused: bool) -> Result<()> {
     if stream_id == 0 {
         return Err(PicoError::Audio("Invalid audio stream ID".into()));
@@ -99,6 +134,7 @@ pub(crate) fn set_stream_paused(stream_id: u64, paused: bool) -> Result<()> {
                         ))
                     })
                 }
+                None if state.mock_streams.contains_key(&stream_id) => Ok(()),
                 None => Err(PicoError::Audio(format!(
                     "Audio stream {} does not exist",
                     stream_id
@@ -116,6 +152,25 @@ pub(crate) fn set_stream_paused(stream_id: u64, paused: bool) -> Result<()> {
             ))
         })?
 }
+
+/// Immediately schedules non-blocking removal & Drop of `stream_id` inside the CPAL host worker.
+/// Safe to invoke synchronously from `PrivacySupervisor` lease revocation hooks.
+pub(crate) fn destroy_stream_async(stream_id: u64) {
+    if stream_id == 0 {
+        return;
+    }
+    if let Some(tx) = HOST_TX.get() {
+        let _ = tx.send(Box::new(move |state: &mut HostState| {
+            let removed = state.streams.remove(&stream_id);
+            drop(removed);
+            #[cfg(test)]
+            {
+                let mock_removed = state.mock_streams.remove(&stream_id);
+                drop(mock_removed);
+            }
+        }));
+    }
+}
 pub(crate) fn destroy_stream_sync(stream_id: u64) -> Result<bool> {
     if stream_id == 0 {
         return Ok(false);
@@ -127,6 +182,11 @@ pub(crate) fn destroy_stream_sync(stream_id: u64) -> Result<bool> {
     tx.send(Box::new(move |state: &mut HostState| {
         let removed = state.streams.remove(&stream_id);
         drop(removed);
+        #[cfg(test)]
+        {
+            let mock_removed = state.mock_streams.remove(&stream_id);
+            drop(mock_removed);
+        }
         let _ = response_tx.send(true);
     }))
     .map_err(|_| PicoError::Audio("Audio host thread is unavailable".into()))?;
@@ -150,7 +210,12 @@ pub fn is_stream_active(stream_id: u64) -> bool {
     let (response_tx, response_rx) = mpsc::sync_channel(1);
     if tx
         .send(Box::new(move |state: &mut HostState| {
-            let _ = response_tx.send(state.streams.contains_key(&stream_id));
+            #[cfg(test)]
+            let active = state.streams.contains_key(&stream_id)
+                || state.mock_streams.contains_key(&stream_id);
+            #[cfg(not(test))]
+            let active = state.streams.contains_key(&stream_id);
+            let _ = response_tx.send(active);
         }))
         .is_err()
     {

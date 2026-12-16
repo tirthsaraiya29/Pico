@@ -4,7 +4,7 @@ use pico_core::privacy::{
 };
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use tracing::{info, warn};
 
 /// Hardware keyword-spotting capability reported by the host OS/audio driver.
@@ -56,15 +56,42 @@ pub struct PrivacyIndicatorSnapshot {
     pub emergency_reason: Option<String>,
 }
 
+pub type LeaseRevocationHook = Arc<dyn Fn() + Send + Sync>;
+
+/// RAII guard unregistering a lease revocation hook when the capture handle stops cleanly.
+pub struct LeaseHookGuard {
+    id: u64,
+    hooks: Arc<Mutex<Vec<(u64, LeaseRevocationHook)>>>,
+}
+
+impl Drop for LeaseHookGuard {
+    fn drop(&mut self) {
+        let mut guard = self.hooks.lock().unwrap_or_else(|e| e.into_inner());
+        guard.retain(|(entry_id, _)| *entry_id != self.id);
+    }
+}
+
 /// Lease proving that an open audio capture handle is authorized at `epoch`.
 ///
 /// If the user triggers `MicOff` or `EmergencyMuted`, `is_still_valid()` turns `false`
-/// immediately without locking, forcing the audio callback/thread to drop the stream.
-#[derive(Debug, Clone)]
+/// immediately without locking, and registered revocation hooks fire synchronously
+/// to drop the underlying OS capture handle.
+#[derive(Clone)]
 pub struct CaptureLease {
     epoch: u64,
     supervisor_epoch: Arc<AtomicU64>,
     state_machine: Arc<PrivacyStateMachine>,
+    revocation_hooks: Arc<Mutex<Vec<(u64, LeaseRevocationHook)>>>,
+    next_hook_id: Arc<AtomicU64>,
+}
+
+impl std::fmt::Debug for CaptureLease {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CaptureLease")
+            .field("epoch", &self.epoch)
+            .field("valid", &self.is_still_valid())
+            .finish()
+    }
 }
 
 impl CaptureLease {
@@ -76,14 +103,56 @@ impl CaptureLease {
         self.supervisor_epoch.load(Ordering::Acquire) == self.epoch
             && self.state_machine.allows_audio_capture()
     }
+
+    /// Registers an immediate revocation callback invoked when this lease is invalidated.
+    /// If the lease is already invalid (including across the registration window),
+    /// `hook` is invoked synchronously before returning `None`.
+    pub fn register_revocation_hook(&self, hook: LeaseRevocationHook) -> Option<LeaseHookGuard> {
+        if !self.is_still_valid() {
+            hook();
+            return None;
+        }
+        let id = self.next_hook_id.fetch_add(1, Ordering::Relaxed);
+        {
+            let mut guard = self
+                .revocation_hooks
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            guard.push((id, Arc::clone(&hook)));
+        }
+        if !self.is_still_valid() {
+            let mut guard = self
+                .revocation_hooks
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            guard.retain(|(entry_id, _)| *entry_id != id);
+            drop(guard);
+            hook();
+            return None;
+        }
+        Some(LeaseHookGuard {
+            id,
+            hooks: Arc::clone(&self.revocation_hooks),
+        })
+    }
 }
 
 /// Enforces strict microphone privacy across wake engines, hotkeys, and audio capture.
-#[derive(Debug)]
 pub struct PrivacySupervisor {
     machine: Arc<PrivacyStateMachine>,
     capture_epoch: Arc<AtomicU64>,
     software_wake_opted_in: AtomicBool,
+    revocation_hooks: Arc<Mutex<Vec<(u64, LeaseRevocationHook)>>>,
+    next_hook_id: Arc<AtomicU64>,
+}
+
+impl std::fmt::Debug for PrivacySupervisor {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PrivacySupervisor")
+            .field("state", &self.current_state())
+            .field("capture_epoch", &self.capture_epoch.load(Ordering::Acquire))
+            .finish()
+    }
 }
 
 impl Default for PrivacySupervisor {
@@ -98,6 +167,21 @@ impl PrivacySupervisor {
             machine: Arc::new(PrivacyStateMachine::new(initial_state)),
             capture_epoch: Arc::new(AtomicU64::new(1)),
             software_wake_opted_in: AtomicBool::new(software_wake_opted_in),
+            revocation_hooks: Arc::new(Mutex::new(Vec::new())),
+            next_hook_id: Arc::new(AtomicU64::new(1)),
+        }
+    }
+
+    fn notify_revocation_hooks(&self) {
+        let hooks: Vec<LeaseRevocationHook> = {
+            let mut guard = self
+                .revocation_hooks
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            guard.drain(..).map(|(_, hook)| hook).collect()
+        };
+        for hook in hooks {
+            hook();
         }
     }
 
@@ -127,6 +211,7 @@ impl PrivacySupervisor {
         let rec = self
             .machine
             .transition_to(PrivacyState::MicOff, PrivacyTransitionReason::UserCommand)?;
+        self.notify_revocation_hooks();
         info!("PrivacySupervisor enforced MicOff; capture leases revoked");
         Ok(rec)
     }
@@ -205,6 +290,7 @@ impl PrivacySupervisor {
         let r = reason.into();
         self.capture_epoch.fetch_add(1, Ordering::AcqRel);
         let rec = self.machine.emergency_mute(r.clone());
+        self.notify_revocation_hooks();
         warn!(reason = %r, "Emergency privacy mute activated; all capture leases revoked");
         rec
     }
@@ -228,6 +314,8 @@ impl PrivacySupervisor {
             epoch,
             supervisor_epoch: self.capture_epoch.clone(),
             state_machine: self.machine.clone(),
+            revocation_hooks: Arc::clone(&self.revocation_hooks),
+            next_hook_id: Arc::clone(&self.next_hook_id),
         })
     }
 
