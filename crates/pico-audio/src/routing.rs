@@ -1,6 +1,7 @@
 use crate::devices::AudioDeviceInfo;
 use pico_core::error::{PicoError, Result};
 use serde::{Deserialize, Serialize};
+#[cfg(target_os = "linux")]
 use std::process::Command;
 
 /// Native audio server / backend detected on the host.
