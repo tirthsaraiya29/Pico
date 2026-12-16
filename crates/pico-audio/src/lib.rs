@@ -15,7 +15,8 @@ pub use resampler::{
 };
 pub use ringbuf::{spsc_ring_buffer, SpscConsumer, SpscProducer};
 pub use routing::{
-    detect_audio_backend, plan_decoupled_audio_routing, AudioBackendKind, AudioRoutingPlan,
+    detect_audio_backend, is_bluetooth_device_name, is_hfp_hsp_mic_name,
+    plan_decoupled_audio_routing, plan_live_audio_routing, AudioBackendKind, AudioRoutingPlan,
     BluetoothProfilePolicy, ClockDriftCompensator, HotplugRecoveryTracker,
 };
 

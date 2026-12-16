@@ -156,6 +156,35 @@ pub fn plan_decoupled_audio_routing(
     })
 }
 
+fn apply_preferred_device(devices: &mut [AudioDeviceInfo], preferred: Option<&str>) {
+    let Some(target) = preferred.map(str::trim).filter(|s| !s.is_empty()) else {
+        return;
+    };
+    let needle = target.to_lowercase();
+    if let Some(idx) = devices
+        .iter()
+        .position(|d| d.name.to_lowercase().contains(&needle))
+    {
+        for (i, d) in devices.iter_mut().enumerate() {
+            d.is_default = i == idx;
+        }
+    }
+}
+
+/// Enumerates live host audio devices and computes a decoupled routing plan honoring Bluetooth
+/// A2DP stereo preservation and optional user device preferences.
+pub fn plan_live_audio_routing(
+    preferred_input: Option<&str>,
+    preferred_output: Option<&str>,
+    policy: BluetoothProfilePolicy,
+) -> Result<AudioRoutingPlan> {
+    let mut inputs = crate::devices::AudioDeviceManager::list_input_devices()?;
+    let mut outputs = crate::devices::AudioDeviceManager::list_output_devices()?;
+    apply_preferred_device(&mut outputs, preferred_output);
+    apply_preferred_device(&mut inputs, preferred_input);
+    plan_decoupled_audio_routing(&inputs, &outputs, policy)
+}
+
 /// Tracks clock-drift ratio between capture/playback endpoints and computes bounded rate trim.
 #[derive(Debug, Clone)]
 pub struct ClockDriftCompensator {

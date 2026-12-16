@@ -3,12 +3,17 @@ use crate::tts::{PlatformSpeechSynthesizer, SpeechPreprocessor};
 use crate::vad::{VadProcessor, VadState};
 use crate::wake_word::{strip_wake_phrase, WakeWordSpotter};
 use chrono::Utc;
-use pico_audio::{AudioCapture, AudioPlayback, PlaybackHandle};
-use pico_core::config::VoiceConfig;
+use pico_audio::{
+    plan_live_audio_routing, AudioBackendKind, AudioCapture, AudioPlayback, AudioRoutingPlan,
+    BluetoothProfilePolicy, PlaybackHandle,
+};
+use pico_core::config::{AudioConfig, VoiceConfig};
 use pico_core::error::{PicoError, Result};
 use pico_core::events::PicoEvent;
+use pico_core::privacy::PrivacyState;
 use pico_core::session::SessionId;
 use pico_core::traits::{SpeechRecognizer, SpeechSynthesizer, VoiceInfo};
+use pico_privacy::PrivacySupervisor;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -132,6 +137,11 @@ fn cancel_speech_state(
 /// multi-engine STT, sentence-segmented TTS with explicit audio format negotiation, and barge-in.
 pub struct VoicePipeline {
     config: VoiceConfig,
+    audio_config: AudioConfig,
+    bluetooth_policy: BluetoothProfilePolicy,
+    privacy: Arc<PrivacySupervisor>,
+    routing_plan: Mutex<Option<AudioRoutingPlan>>,
+    routing_override: Mutex<Option<AudioRoutingPlan>>,
     _playback_engine: Arc<AudioPlayback>,
     playback_handle: PlaybackHandle,
     synthesizer: Arc<PlatformSpeechSynthesizer>,
@@ -155,18 +165,66 @@ pub struct VoicePipeline {
 }
 
 impl VoicePipeline {
-    /// Initializes the voice pipeline using the host audio output device, falling back to
-    /// headless playback on servers without an audio output endpoint.
+    /// Initializes the voice pipeline using decoupled audio device routing and a strict
+    /// [`PrivacySupervisor`], falling back to headless playback when no audio output exists.
     pub fn new(config: VoiceConfig, event_tx: broadcast::Sender<PicoEvent>) -> Result<Self> {
+        let wake_opt_in = config.wake_word.enabled;
+        let privacy = Arc::new(PrivacySupervisor::new(PrivacyState::MicOff, wake_opt_in));
+        Self::new_with_privacy(
+            config,
+            AudioConfig::default(),
+            privacy,
+            BluetoothProfilePolicy::PreserveA2dpStereo,
+            event_tx,
+        )
+    }
+
+    /// Initializes the voice pipeline with explicit audio config, privacy supervisor, and
+    /// Bluetooth A2DP stereo preservation policy.
+    pub fn new_with_privacy(
+        config: VoiceConfig,
+        audio_config: AudioConfig,
+        privacy: Arc<PrivacySupervisor>,
+        bluetooth_policy: BluetoothProfilePolicy,
+        event_tx: broadcast::Sender<PicoEvent>,
+    ) -> Result<Self> {
         config.validate()?;
-        let playback_engine = match AudioPlayback::start(None) {
-            Ok(engine) => Arc::new(engine),
+        let (playback_engine, initial_plan) = match plan_live_audio_routing(
+            audio_config.input_device.as_deref(),
+            audio_config.output_device.as_deref(),
+            bluetooth_policy,
+        ) {
+            Ok(plan) => {
+                let engine = match AudioPlayback::start_with_routing(&plan) {
+                    Ok(engine) => Arc::new(engine),
+                    Err(e) => {
+                        warn!(error = %e, "Hardware audio output unavailable; falling back to headless playback");
+                        Arc::new(AudioPlayback::headless())
+                    }
+                };
+                (engine, Some(plan))
+            }
             Err(e) => {
-                warn!(error = %e, "Hardware audio output unavailable; falling back to headless playback");
-                Arc::new(AudioPlayback::headless())
+                warn!(error = %e, "Decoupled audio routing unavailable at startup; using fallback playback");
+                let engine = match AudioPlayback::start(audio_config.output_device.as_deref()) {
+                    Ok(engine) => Arc::new(engine),
+                    Err(err) => {
+                        warn!(error = %err, "Hardware audio output unavailable; falling back to headless playback");
+                        Arc::new(AudioPlayback::headless())
+                    }
+                };
+                (engine, None)
             }
         };
-        Ok(Self::from_playback(config, playback_engine, event_tx))
+        Ok(Self::from_playback(
+            config,
+            audio_config,
+            privacy,
+            bluetooth_policy,
+            initial_plan,
+            playback_engine,
+            event_tx,
+        ))
     }
 
     /// Initializes the voice pipeline with headless audio playback (for CI and unit tests).
@@ -174,9 +232,32 @@ impl VoicePipeline {
         config: VoiceConfig,
         event_tx: broadcast::Sender<PicoEvent>,
     ) -> Result<Self> {
+        let wake_opt_in = config.wake_word.enabled;
+        let privacy = Arc::new(PrivacySupervisor::new(PrivacyState::MicOff, wake_opt_in));
+        Self::new_headless_with_privacy(
+            config,
+            AudioConfig::default(),
+            privacy,
+            BluetoothProfilePolicy::PreserveA2dpStereo,
+            event_tx,
+        )
+    }
+
+    /// Headless constructor accepting a shared [`PrivacySupervisor`] and [`AudioConfig`].
+    pub fn new_headless_with_privacy(
+        config: VoiceConfig,
+        audio_config: AudioConfig,
+        privacy: Arc<PrivacySupervisor>,
+        bluetooth_policy: BluetoothProfilePolicy,
+        event_tx: broadcast::Sender<PicoEvent>,
+    ) -> Result<Self> {
         config.validate()?;
         Ok(Self::from_playback(
             config,
+            audio_config,
+            privacy,
+            bluetooth_policy,
+            None,
             Arc::new(AudioPlayback::headless()),
             event_tx,
         ))
@@ -184,6 +265,10 @@ impl VoicePipeline {
 
     fn from_playback(
         config: VoiceConfig,
+        audio_config: AudioConfig,
+        privacy: Arc<PrivacySupervisor>,
+        bluetooth_policy: BluetoothProfilePolicy,
+        initial_plan: Option<AudioRoutingPlan>,
         playback_engine: Arc<AudioPlayback>,
         event_tx: broadcast::Sender<PicoEvent>,
     ) -> Self {
@@ -216,6 +301,11 @@ impl VoicePipeline {
 
         Self {
             config,
+            audio_config,
+            bluetooth_policy,
+            privacy,
+            routing_plan: Mutex::new(initial_plan),
+            routing_override: Mutex::new(None),
             _playback_engine: playback_engine,
             playback_handle,
             synthesizer,
@@ -236,6 +326,73 @@ impl VoicePipeline {
             wake_word_active_until_ms: Arc::new(AtomicU64::new(0)),
             wake_word_event_sequence: Arc::new(AtomicU64::new(0)),
             wake_word_last_score_bits: Arc::new(AtomicU32::new(0.0f32.to_bits())),
+        }
+    }
+
+    pub fn privacy(&self) -> &Arc<PrivacySupervisor> {
+        &self.privacy
+    }
+
+    pub fn routing_plan(&self) -> Option<AudioRoutingPlan> {
+        self.routing_override
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+            .or_else(|| {
+                self.routing_plan
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .clone()
+            })
+    }
+
+    pub fn set_routing_plan_override(&self, plan: AudioRoutingPlan) {
+        *self
+            .routing_override
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(plan);
+    }
+
+    fn resolve_capture_routing_plan(&self) -> Result<AudioRoutingPlan> {
+        if let Some(plan) = self
+            .routing_override
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+        {
+            return Ok(plan);
+        }
+        match plan_live_audio_routing(
+            self.audio_config.input_device.as_deref(),
+            self.audio_config.output_device.as_deref(),
+            self.bluetooth_policy,
+        ) {
+            Ok(plan) => {
+                *self.routing_plan.lock().unwrap_or_else(|e| e.into_inner()) = Some(plan.clone());
+                Ok(plan)
+            }
+            Err(err) => {
+                if err.to_string().contains("Bluetooth A2DP protection") {
+                    return Err(err);
+                }
+                if let Some(cached) = self
+                    .routing_plan
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .clone()
+                {
+                    return Ok(cached);
+                }
+                Ok(AudioRoutingPlan {
+                    backend: AudioBackendKind::Headless,
+                    input_device: self.audio_config.input_device.clone(),
+                    output_device: self.audio_config.output_device.clone(),
+                    input_sample_rate: self.audio_config.sample_rate.max(8_000),
+                    output_sample_rate: 48_000,
+                    a2dp_preserved: self.bluetooth_policy
+                        == BluetoothProfilePolicy::PreserveA2dpStereo,
+                })
+            }
         }
     }
 
@@ -327,8 +484,10 @@ impl VoicePipeline {
         session_id: Option<SessionId>,
         speech_tx: mpsc::Sender<Vec<i16>>,
     ) -> Result<AudioCapture> {
+        let lease = self.privacy.acquire_capture_lease()?;
+        let routing_plan = self.resolve_capture_routing_plan()?;
         let (raw_tx, mut raw_rx) = mpsc::channel::<Vec<i16>>(128);
-        let capture = AudioCapture::start(None, raw_tx)?;
+        let capture = AudioCapture::start(&routing_plan, lease.clone(), raw_tx)?;
 
         let mut vad = VadProcessor::new(self.config.vad_threshold, self.config.silence_duration_ms);
         let enable_barge_in = self.config.enable_barge_in;
@@ -365,7 +524,8 @@ impl VoicePipeline {
             const MAX_WAKE_RESTARTS: u32 = 3;
 
             loop {
-                if shutdown_flag.load(Ordering::Relaxed) {
+                if shutdown_flag.load(Ordering::Relaxed) || !lease.is_still_valid() {
+                    pre_wake_ring.clear();
                     break;
                 }
                 let chunk = tokio::select! {
@@ -375,6 +535,10 @@ impl VoicePipeline {
                         None => break,
                     }
                 };
+                if !lease.is_still_valid() {
+                    pre_wake_ring.clear();
+                    break;
+                }
                 let rms = VadProcessor::compute_rms(&chunk);
                 let playing = playback_handle.is_playing();
                 let playback_session = active_speech
@@ -1037,5 +1201,85 @@ mod tests {
             }
         }
         assert!(saw_a_synth && saw_b_synth && saw_a_interrupt);
+    }
+
+    #[tokio::test]
+    async fn voice_pipeline_rejects_listening_in_micoff_and_emergency_muted() {
+        let (tx, _rx) = broadcast::channel(16);
+        let cfg = VoiceConfig {
+            stt_engine: "mock".into(),
+            tts_engine: "mock".into(),
+            wake_word: pico_core::config::WakeWordConfig {
+                enabled: false,
+                ..Default::default()
+            },
+            ..VoiceConfig::default()
+        };
+        let privacy = Arc::new(PrivacySupervisor::new(PrivacyState::MicOff, true));
+        let pipeline = VoicePipeline::new_headless_with_privacy(
+            cfg,
+            AudioConfig::default(),
+            Arc::clone(&privacy),
+            BluetoothProfilePolicy::PreserveA2dpStereo,
+            tx,
+        )
+        .unwrap();
+
+        let (pcm_tx, _pcm_rx) = mpsc::channel(4);
+        let err = pipeline
+            .start_listening_pcm_in_session(None, pcm_tx)
+            .err()
+            .expect("MicOff must block listening startup");
+        assert!(matches!(err, PicoError::Security(_)));
+
+        privacy.trigger_hotkey_listen().unwrap();
+        privacy.emergency_mute("hotkey emergency mute");
+        let (pcm_tx2, _pcm_rx2) = mpsc::channel(4);
+        let err2 = pipeline
+            .start_listening_pcm_in_session(None, pcm_tx2)
+            .err()
+            .expect("EmergencyMuted must block listening startup");
+        assert!(matches!(err2, PicoError::Security(_)));
+    }
+
+    #[tokio::test]
+    async fn voice_pipeline_enforces_a2dp_routing_plan_on_capture_startup() {
+        let (tx, _rx) = broadcast::channel(16);
+        let cfg = VoiceConfig {
+            stt_engine: "mock".into(),
+            tts_engine: "mock".into(),
+            wake_word: pico_core::config::WakeWordConfig {
+                enabled: false,
+                ..Default::default()
+            },
+            ..VoiceConfig::default()
+        };
+        let privacy = Arc::new(PrivacySupervisor::new(PrivacyState::MicOff, true));
+        privacy.trigger_hotkey_listen().unwrap();
+
+        let pipeline = VoicePipeline::new_headless_with_privacy(
+            cfg,
+            AudioConfig::default(),
+            Arc::clone(&privacy),
+            BluetoothProfilePolicy::PreserveA2dpStereo,
+            tx,
+        )
+        .unwrap();
+
+        pipeline.set_routing_plan_override(AudioRoutingPlan {
+            backend: AudioBackendKind::PipeWire,
+            input_device: Some("Bluetooth Headset Hands-Free (HFP)".into()),
+            output_device: Some("Bluetooth Headphones (A2DP)".into()),
+            input_sample_rate: 16_000,
+            output_sample_rate: 48_000,
+            a2dp_preserved: true,
+        });
+
+        let (pcm_tx, _pcm_rx) = mpsc::channel(4);
+        let err = pipeline
+            .start_listening_pcm_in_session(None, pcm_tx)
+            .err()
+            .expect("HFP mic must be refused when A2DP preservation is active");
+        assert!(matches!(err, PicoError::Audio(_)));
     }
 }

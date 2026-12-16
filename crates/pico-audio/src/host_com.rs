@@ -1,3 +1,4 @@
+#[cfg(test)]
 use cpal::traits::StreamTrait;
 use cpal::Host;
 use pico_core::error::{PicoError, Result};
@@ -74,6 +75,7 @@ where
         .map_err(|_| PicoError::Audio("Audio host worker dropped response".into()))?
 }
 
+#[cfg(test)]
 pub(crate) fn set_stream_paused(stream_id: u64, paused: bool) -> Result<()> {
     if stream_id == 0 {
         return Err(PicoError::Audio("Invalid audio stream ID".into()));
@@ -114,15 +116,53 @@ pub(crate) fn set_stream_paused(stream_id: u64, paused: bool) -> Result<()> {
             ))
         })?
 }
-pub(crate) fn drop_stream(stream_id: u64) {
+pub(crate) fn destroy_stream_sync(stream_id: u64) -> Result<bool> {
     if stream_id == 0 {
-        return;
+        return Ok(false);
     }
-    if let Some(tx) = HOST_TX.get() {
-        let _ = tx.send(Box::new(move |state: &mut HostState| {
-            state.streams.remove(&stream_id);
-        }));
+    let Some(tx) = HOST_TX.get() else {
+        return Ok(false);
+    };
+    let (response_tx, response_rx) = mpsc::sync_channel(1);
+    tx.send(Box::new(move |state: &mut HostState| {
+        let removed = state.streams.remove(&stream_id);
+        drop(removed);
+        let _ = response_tx.send(true);
+    }))
+    .map_err(|_| PicoError::Audio("Audio host thread is unavailable".into()))?;
+    response_rx
+        .recv_timeout(Duration::from_secs(5))
+        .map_err(|error| {
+            PicoError::Audio(format!(
+                "Timed out waiting for audio stream {} destruction: {}",
+                stream_id, error
+            ))
+        })
+}
+
+pub fn is_stream_active(stream_id: u64) -> bool {
+    if stream_id == 0 {
+        return false;
     }
+    let Some(tx) = HOST_TX.get() else {
+        return false;
+    };
+    let (response_tx, response_rx) = mpsc::sync_channel(1);
+    if tx
+        .send(Box::new(move |state: &mut HostState| {
+            let _ = response_tx.send(state.streams.contains_key(&stream_id));
+        }))
+        .is_err()
+    {
+        return false;
+    }
+    response_rx
+        .recv_timeout(Duration::from_secs(2))
+        .unwrap_or(false)
+}
+
+pub(crate) fn drop_stream(stream_id: u64) {
+    let _ = destroy_stream_sync(stream_id);
 }
 
 #[cfg(test)]

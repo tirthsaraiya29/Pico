@@ -345,6 +345,16 @@ async fn run_daemon(config_path: &Path) -> Result<(), Box<dyn std::error::Error>
     info!(endpoint = %ipc_handle.endpoint(), "Pico wake-word daemon started");
 
     let (speech_tx, mut speech_rx) = tokio::sync::mpsc::channel::<String>(16);
+    if runtime.voice().wake_word_enabled() {
+        runtime.voice().privacy().set_software_wake_opt_in(true);
+        if let Err(e) = runtime.voice().privacy().arm_software_wake() {
+            warn!(error = %e, "Failed to arm software wake state");
+        }
+    } else if !runtime.config().voice.push_to_talk {
+        if let Err(e) = runtime.voice().privacy().trigger_hotkey_listen() {
+            warn!(error = %e, "Failed to enter listening privacy state");
+        }
+    }
     let _capture = match runtime.voice().start_listening(speech_tx) {
         Ok(cap) => {
             if runtime.voice().wake_word_enabled() && runtime.voice().wake_word_ready() {

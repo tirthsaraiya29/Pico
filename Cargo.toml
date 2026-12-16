@@ -40,6 +40,7 @@ pico-router = { path = "crates/pico-router" }
 pico-settings = { path = "crates/pico-settings" }
 pico-security = { path = "crates/pico-security" }
 pico-platform = { path = "crates/pico-platform" }
+pico-privacy = { path = "crates/pico-privacy" }
 pico-inference = { path = "crates/pico-inference" }
 pico-decision = { path = "crates/pico-decision" }
 pico-learning = { path = "crates/pico-learning" }

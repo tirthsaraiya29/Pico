@@ -161,6 +161,18 @@ pub struct AudioPlayback {
 }
 
 impl AudioPlayback {
+    /// Starts audio output stream according to a computed decoupled audio routing plan,
+    /// preserving Bluetooth A2DP stereo output when configured.
+    pub fn start_with_routing(plan: &crate::routing::AudioRoutingPlan) -> Result<Self> {
+        info!(
+            output_device = ?plan.output_device,
+            a2dp_preserved = plan.a2dp_preserved,
+            backend = ?plan.backend,
+            "Starting audio playback with decoupled routing plan"
+        );
+        Self::start(plan.output_device.as_deref())
+    }
+
     /// Starts audio output stream on the specified or default audio device,
     /// using the device's actual negotiated sample rate and channel count cleanly.
     pub fn start(device_name: Option<&str>) -> Result<Self> {
