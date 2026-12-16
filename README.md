@@ -1,110 +1,34 @@
-# Pico
+# Pico 2.0
 
-Pico is a local-first, non-generative desktop assistant and utility companion written in Rust for Windows 11 and Linux.
+Pico is a native Rust, local-first, privacy-conscious personal desktop voice assistant for Windows and Linux.
 
-Instead of shipping a heavy multi-gigabyte large language model or an Electron browser wrapper, Pico combines a deterministic BM25 tool retriever, multi-feature candidate ranking, Platt probability calibration, persistent session-scoped clarification, strict zero-trust execution sandboxing, real audio DSP resampling, and a 2.08 MB CPU-rendered desktop companion communicating with the assistant runtime over authenticated local IPC.
+## Highlights
 
-## Key Capabilities
+- **Deterministic-First 3-Path Architecture:** Predictable desktop commands (`type <text>`, `copy`, `paste`, `switch to <app>`, `mute microphone`, `stop listening`) execute through `pico-router` in microseconds without invoking LLM inference, embeddings, tool indexing, or TTS initialization.
+- **Verified Tool Execution:** Every tool in `pico-tools` runs through an 11-step lifecycle (`VerifiedToolExecutor`) with JSON schema validation, independent permission checks, preconditions, bounded retries + `IdempotencyGuard`, timeouts/cancellation, postcondition verification, transactional rollback, and privacy-redacted `ExecutionReceipt` records.
+- **Strict Privacy & Decoupled Audio:** `pico-privacy` enforces `MicOff` at the capture-lease level and instant `EmergencyMuted` preemption. `pico-audio` separates microphone input from speaker output so Bluetooth headphones remain in A2DP stereo rather than downgrading to HFP/HSP.
+- **Single-Utterance Wake & Streaming Voice:** `pico-wake` activates on a single `"Pico"` utterance (with NLMS echo cancellation, noise suppression, AGC, refractory guard, and optional speaker verification); `pico-stt` and `pico-tts` provide streaming endpointing, pronunciation dictionaries, lazy model loading, and immediate barge-in interruption.
+- **Focus-Safe Halo Overlay & 17-Section Settings:** `pico-ui` and `pico-settings` provide an unobtrusive, non-focus-stealing Halo overlay and atomic, corruption-recovering 17-section configuration.
 
-- **Non-Generative Action Pipeline (`pico-decision`, `pico-inference`, `pico-orchestrator`)**: Classifies intents locally, retrieves relevant platform tools via BM25, ranks candidates with calibrated softmax + Platt joint executability probabilities (`100.0%` Top-1 across the 21-case benchmark suite), maintains persistent session-scoped `ClarificationState`, and verifies outcomes via `ObjectiveVerifier` before reporting success.
-- **Voice & Audio Pipeline (`pico-audio`, `pico-voice`)**: Uses cache-aligned lock-free SPSC ring buffers, Lanczos-3 sinc sample-rate conversion tuned to the actual audio endpoint rate, explicit RIFF WAV container decoding, sample-counted VAD with 160ms pre-roll, pretrained streaming neural keyword spotting (no personal recording or enrollment), activation-window STT gating, multi-tier TTS and local ASR. Wake accuracy is not claimed until it has been measured against a labelled microphone/noise test set.
-- **Verified Cross-Platform Tooling (`pico-tools`, `pico-platform`)**: Registers 11 core workspace/system tools plus curated, non-duplicated host-OS catalog tools across Windows and Linux using native OS APIs (WASAPI, DXVA2/WMI, Win32 Clipboard, `CreateToolhelp32Snapshot`, and parameterized PowerShell / Linux `sysfs`/`wpctl`/`pactl` execution).
-- **Zero-Trust Security Enforcement (`pico-security`, `pico-memory`)**: Enforces fail-closed `PathSandbox` boundaries (UNC, ADS, DOS device names, sensitive dotfiles/credentials, symlink chains, traversal segments), SSRF DNS pinning via `resolve_to_addrs` and private/tunnel IPv4+IPv6 blocking, context-bound single-use confirmations (`request_id`, session, tool, SHA-256 argument digest, expiry), escaped SQLite `LIKE` queries, and regex-redacted audit logs.
-- **Lightweight Desktop Companion & Local IPC (`pico-gui`, `pico`)**: Separates the headless wake-word & assistant daemon (`pico`) from the thin CPU-rendered companion window (`pico-gui`, `winit` + `softbuffer` + `ab_glyph`). Measured on Windows 11 release builds: **41.04 MB** steady-state Working Set RSS, **11.19 MB** private commit, **0.47%** single-core (`0.03%` system-wide) idle CPU, and **2.08 MB** executable size.
-
-## Architecture Overview
-
-```text
-apps/
-  pico-cli/           Headless voice loop, diagnostics, and authenticated local IPC daemon
-  pico-desktop/       Lightweight CPU-rendered companion (Media, Focus, Notes, Stash, Voice, Ask)
-crates/
-  pico-core/          Config, errors, session/clarification state, traits, and IPC wire framing
-  pico-audio/         CPAL capture/playback, lock-free SPSC ring buffer, WAV decoder, Lanczos-3 DSP
-  pico-voice/         Sample-counted VAD, streaming Zipformer KWS sidecar, SpeechPreprocessor, multi-backend TTS, STT + SpeechNormalizer
-  pico-inference/     FNV-1a hashed embeddings, MultiFeatureRanker, Platt calibration
-  pico-decision/      Intent classification, BM25 ToolIndex, argument extraction, ClarificationState
-  pico-learning/      SQLite experience store, held-out evaluator, checkpoint trainer + poisoning guard
-  pico-security/      PathSandbox, InputSanitizer, AuditLogger, Policy + VoiceAuthorizer
-  pico-platform/      Native Win32/WinRT + Linux media (GSMTC/MPRIS), audio, display, clipboard, battery
-  pico-tools/         AST calculator, streaming filesystem, DNS-pinned fetch, curated OS catalog
-  pico-memory/        SQLite WAL storage with escaped LIKE search and token budgeting
-  pico-orchestrator/  PicoRuntime coordinator, ObjectiveVerifier, and authenticated local IPC server
-```
-
-## Quick Start
-
-### Prerequisites
-
-- **Windows 10/11**: PowerShell, Windows Package Manager (`winget` / App Installer); the installer bootstraps Rust and Visual Studio C++ Build Tools when missing.
-- **Linux**: Debian/Ubuntu, Fedora, Arch or openSUSE with a working package manager, sudo access when native dependencies are missing, and a logged-in systemd desktop session. The installer bootstraps Rust, ALSA, Wayland/XKB, CMake build dependencies and the eSpeak NG local TTS fallback.
-- Optional: local ONNX/GGML speech recognition models under `models/` (`Parakeet-TDT`, `Moonshine`, or `Whisper`) for offline neural ASR.
-
-### One-line Installation
-
-**Linux (Fedora, Ubuntu/Debian, Arch, openSUSE):**
+## Quickstart
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/tirthsaraiya29/Pico/fixes/install.sh | bash
+# Run diagnostics and build/install from source on Linux
+./scripts/install.sh --doctor
+./scripts/install.sh --release
 ```
 
-**Windows 10/11 (PowerShell):**
-
-```powershell
-irm https://raw.githubusercontent.com/tirthsaraiya29/Pico/fixes/install.ps1 | iex
-```
-
-### Usage
-
-```bash
-# Start the background wake-word daemon (no console output)
-pico
-
-# Start with real-time logs displayed in the terminal
-pico --log
-
-# Stop the wake-word daemon and release the microphone
-pico stop
-
-# Launch the GUI companion
-pico-gui
-```
-
-### Build from Source
-
-```bash
-# Run formatting, Clippy (-D warnings), and workspace test suite
-cargo test --workspace --all-features
-
-# Build optimized release binaries (target/release/pico and target/release/pico-gui)
-cargo build --workspace --release
-```
-
-## Configuration Notes
-
-`configs/pico.toml` selects `"auto"` for both `stt_engine` and `tts_engine` by default:
-
-- **TTS priority (`tts_engine = "auto"`)**: `piper` (if `piper` binary + `.onnx` model exist under `models/piper/` or `VoiceConfig`), then **WinRT OneCore (`winrt`) / SAPI5 (`native_sapi`)** on Windows or **`espeak-ng` / `espeak`** on Linux. Tests can set `"mock"`.
-- **STT priority (`stt_engine = "auto"`)**: Uses native in-process Sherpa-ONNX inference (`Parakeet-TDT-0.6B` first, then `Moonshine-Tiny-ONNX`, then `Whisper-ONNX` in `models/`), or `whisper-cli` + `.bin` model in `models/whisper/`. Explicit binary/model overrides (`piper_binary`, `piper_model`, `whisper_binary`, `whisper_model`) are optional in `[voice]`.
+On Windows, run `scripts\build.bat --release` from a Visual Studio / Rust developer prompt.
 
 ## Documentation
 
-- [Installation Guide](docs/INSTALLATION.md)
-- [Local Wake Phrase](docs/WAKE_WORD.md)
-- [System Architecture](docs/ARCHITECTURE.md)
-- [Audio & Voice Pipeline](docs/VOICE_PIPELINE.md)
-- [Tools & Host Verification Guide](docs/TOOLS_GUIDE.md)
-- [Measured Benchmarks](docs/BENCHMARKS.md)
-- [Security Policy](SECURITY.md)
-- [Contributing Guide](CONTRIBUTING.md)
-- [Project Status](PROJECT_STATUS.md)
-
-## License
-
-Pico is open-source software licensed under the GNU General Public License v3.0 (`GPL-3.0-only`). See [LICENSE](LICENSE).
-
----
-
-## Website
-
-[Visit the Pico website](https://tirthsaraiya29.github.io/Pico/)
+- [Architecture](docs/ARCHITECTURE.md)
+- [Installation](docs/INSTALLATION.md)
+- [Linux Compatibility](docs/LINUX_COMPATIBILITY.md) & [Windows Compatibility](docs/WINDOWS_COMPATIBILITY.md)
+- [Audio Architecture](docs/AUDIO_ARCHITECTURE.md) & [Privacy Architecture](docs/PRIVACY_ARCHITECTURE.md)
+- [Wake Word](docs/WAKE_WORD.md) & [STT / TTS](docs/STT_TTS.md)
+- [Decision Model](docs/DECISION_MODEL.md)
+- [Tool Development](docs/TOOL_DEVELOPMENT.md) & [Tool Permissions](docs/TOOL_PERMISSIONS.md)
+- [Security Model](docs/SECURITY_MODEL.md)
+- [Testing](docs/TESTING.md), [Build](docs/BUILD.md), [Release](docs/RELEASE.md)
+- [Troubleshooting](docs/TROUBLESHOOTING.md), [Known Limitations](docs/KNOWN_LIMITATIONS.md), [Changelog](docs/CHANGELOG.md)
