@@ -7,6 +7,7 @@ license.workspace = true
 
 [dependencies]
 pico-core = { workspace = true }
+pico-router = { workspace = true }
 tokio = { workspace = true }
 pico-inference = { workspace = true }
 serde = { workspace = true }
@@ -14,6 +15,9 @@ serde_json = { workspace = true }
 async-trait = { workspace = true }
 tracing = { workspace = true }
 regex = { workspace = true }
+reqwest = { workspace = true }
+chrono = { workspace = true }
+uuid = { workspace = true }
 
 [dev-dependencies]
 chrono = { workspace = true }

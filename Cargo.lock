@@ -2289,11 +2289,14 @@ dependencies = [
  "chrono",
  "pico-core",
  "pico-inference",
+ "pico-router",
  "regex",
+ "reqwest",
  "serde",
  "serde_json",
  "tokio",
  "tracing",
+ "uuid",
 ]
 
 [[package]]
@@ -2389,6 +2392,46 @@ dependencies = [
 ]
 
 [[package]]
+name = "pico-platform-linux"
+version = "0.1.0"
+dependencies = [
+ "pico-core",
+ "pico-platform",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "pico-platform-windows"
+version = "0.1.0"
+dependencies = [
+ "pico-core",
+ "pico-platform",
+ "serde",
+ "serde_json",
+ "windows 0.101.0",
+]
+
+[[package]]
+name = "pico-privacy"
+version = "0.1.0"
+dependencies = [
+ "pico-core",
+ "serde",
+ "tracing",
+]
+
+[[package]]
+name = "pico-router"
+version = "0.1.0"
+dependencies = [
+ "pico-core",
+ "serde",
+ "serde_json",
+ "tracing",
+]
+
+[[package]]
 name = "pico-security"
 version = "0.1.0"
 dependencies = [
@@ -2401,6 +2444,16 @@ dependencies = [
  "tokio",
  "tracing",
  "uuid",
+]
+
+[[package]]
+name = "pico-stt"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "pico-core",
+ "serde",
+ "tokio",
 ]
 
 [[package]]
@@ -2419,6 +2472,16 @@ dependencies = [
  "tokio",
  "tracing",
  "uuid",
+]
+
+[[package]]
+name = "pico-tts"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "pico-core",
+ "serde",
+ "tokio",
 ]
 
 [[package]]
@@ -2443,6 +2506,14 @@ dependencies = [
  "tokio",
  "tracing",
  "uuid",
+]
+
+[[package]]
+name = "pico-wake"
+version = "0.1.0"
+dependencies = [
+ "pico-core",
+ "serde",
 ]
 
 [[package]]

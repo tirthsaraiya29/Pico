@@ -33,6 +33,7 @@ license = "GPL-3.0-only"
 [workspace.dependencies]
 # Pico workspace crates
 pico-core = { path = "crates/pico-core" }
+pico-router = { path = "crates/pico-router" }
 pico-security = { path = "crates/pico-security" }
 pico-platform = { path = "crates/pico-platform" }
 pico-inference = { path = "crates/pico-inference" }

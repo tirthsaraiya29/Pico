@@ -7,6 +7,8 @@ pub mod clarification;
 pub mod engine;
 pub mod index;
 pub mod intent;
+pub mod orchestrator;
+pub mod provider;
 pub mod synthesizer;
 
 pub use argument::{resolve_arguments, ArgumentResolution};
@@ -16,6 +18,14 @@ pub use clarification::{
 pub use engine::{DecisionEngine, DecisionResult};
 pub use index::{ToolEntry, ToolIndex};
 pub use intent::{IntentClassification, IntentClassifier, UserIntent};
+pub use orchestrator::{
+    validate_output_against_tools, DecisionCache, HybridDecisionOrchestrator, OrchestratorSummary,
+    SessionContextResolver,
+};
+pub use provider::{
+    AdvancedReasoningProvider, DiscoveredModelStatus, ModelCapabilityRegistry, ModelEndpointConfig,
+    OpenAiCompatibleProvider,
+};
 pub use synthesizer::ResponseSynthesizer;
 
 #[cfg(test)]
