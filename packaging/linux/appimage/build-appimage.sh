@@ -36,8 +36,9 @@ ln -sf pico.svg "${APPDIR}/.DirIcon"
 
 TOOL="${APPIMAGETOOL:-$(command -v appimagetool || true)}"
 if [ -z "$TOOL" ]; then
-  echo "appimagetool not found; AppDir assembled and validated for ${ARCH} (${APPDIR})."
-  exit 0
+  echo "Error: appimagetool is required to package an AppImage for ${ARCH}." >&2
+  echo "Install appimagetool from https://github.com/AppImage/appimagetool/releases or set APPIMAGETOOL=/path/to/appimagetool." >&2
+  exit 1
 fi
 
 mkdir -p "$(dirname "$OUTPUT_PATH")"
