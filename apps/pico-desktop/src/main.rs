@@ -3,6 +3,7 @@
 mod calc;
 mod canvas;
 mod palette;
+mod settings_bridge;
 mod state;
 mod sys_tray;
 
@@ -246,6 +247,8 @@ struct CompanionApp {
     bench_started: Option<Instant>,
     wake_ui_until: Option<Instant>,
     halo: HaloController,
+    #[allow(dead_code)]
+    settings_bridge: settings_bridge::SettingsBridge,
     wake_animation_started: Option<Instant>,
     last_wake_sequence: u64,
     wake_saved_visible: bool,
@@ -278,6 +281,12 @@ impl CompanionApp {
         let initially_visible =
             !args.hidden || args.show || args.expanded || args.compact || args.benchmark_self;
         visible_flag.store(initially_visible, Ordering::Release);
+        let settings_bridge = settings_bridge::SettingsBridge::load_default()
+            .unwrap_or_else(|_| settings_bridge::SettingsBridge::in_memory_default());
+        let halo = HaloController::new(
+            settings_bridge.settings.halo.clone(),
+            settings_bridge.settings.appearance.theme,
+        );
         Self {
             args,
             window: None,
@@ -327,7 +336,8 @@ impl CompanionApp {
             tray_handle,
             bench_started: None,
             wake_ui_until: None,
-            halo: HaloController::default(),
+            halo,
+            settings_bridge,
             wake_animation_started: None,
             last_wake_sequence: 0,
             wake_saved_visible: false,

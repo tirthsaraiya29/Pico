@@ -2309,10 +2309,12 @@ dependencies = [
  "image",
  "pico-core",
  "pico-platform",
+ "pico-settings",
  "pico-ui",
  "serde",
  "serde_json",
  "softbuffer",
+ "tempfile",
  "windows 0.101.0",
  "winit",
 ]
@@ -2445,6 +2447,18 @@ dependencies = [
  "tokio",
  "tracing",
  "uuid",
+]
+
+[[package]]
+name = "pico-settings"
+version = "0.1.0"
+dependencies = [
+ "pico-core",
+ "pico-ui",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "toml",
 ]
 
 [[package]]

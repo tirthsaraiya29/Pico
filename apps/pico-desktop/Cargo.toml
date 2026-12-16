@@ -12,6 +12,7 @@ path = "src/main.rs"
 [dependencies]
 pico-core = { workspace = true }
 pico-platform = { workspace = true }
+pico-settings = { workspace = true }
 pico-ui = { workspace = true }
 clap = { workspace = true }
 serde = { workspace = true }
@@ -21,6 +22,9 @@ winit = "0.30"
 softbuffer = "0.4"
 ab_glyph = "0.2"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+
+[dev-dependencies]
+tempfile = "3.14"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 windows = { version = "0.101", features = [

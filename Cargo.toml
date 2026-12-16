@@ -3,6 +3,7 @@
 members = [
     "crates/pico-core",
     "crates/pico-router",
+    "crates/pico-settings",
     "crates/pico-security",
     "crates/pico-platform",
     "crates/pico-platform-linux",
@@ -35,6 +36,7 @@ license = "GPL-3.0-only"
 # Pico workspace crates
 pico-core = { path = "crates/pico-core" }
 pico-router = { path = "crates/pico-router" }
+pico-settings = { path = "crates/pico-settings" }
 pico-security = { path = "crates/pico-security" }
 pico-platform = { path = "crates/pico-platform" }
 pico-inference = { path = "crates/pico-inference" }
