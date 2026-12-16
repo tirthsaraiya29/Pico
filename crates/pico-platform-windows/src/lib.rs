@@ -191,7 +191,8 @@ mod imp {
     use pico_platform::PlatformClipboard;
     use std::ffi::OsString;
     use std::os::windows::ffi::OsStringExt;
-    use windows::Win32::Foundation::{BOOL, HWND, LPARAM, RPC_E_CHANGED_MODE, WPARAM};
+    use windows::core::BOOL;
+    use windows::Win32::Foundation::{HWND, LPARAM, RPC_E_CHANGED_MODE, WPARAM};
     use windows::Win32::System::Com::{
         CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED,
     };
@@ -286,7 +287,7 @@ mod imp {
                 is_read_only = ro.as_bool();
             }
             if let Ok(val) = unsafe { vp.CurrentValue() } {
-                text_content = Some(val.to_string());
+                text_content = Some(String::from_utf16_lossy(val.as_wide()));
             }
         }
 
@@ -297,7 +298,7 @@ mod imp {
             if text_content.is_none() {
                 if let Ok(range) = unsafe { tp.DocumentRange() } {
                     if let Ok(bstr) = unsafe { range.GetText(4096) } {
-                        text_content = Some(bstr.to_string());
+                        text_content = Some(String::from_utf16_lossy(bstr.as_wide()));
                     }
                 }
             }
