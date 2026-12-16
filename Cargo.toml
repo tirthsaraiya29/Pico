@@ -15,6 +15,7 @@ members = [
     "crates/pico-tools",
     "crates/pico-audio",
     "crates/pico-wake",
+    "crates/pico-qa",
     "crates/pico-stt",
     "crates/pico-tts",
     "crates/pico-ui",

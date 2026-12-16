@@ -2425,6 +2425,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "pico-qa"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "pico-audio",
+ "pico-core",
+ "pico-decision",
+ "pico-platform",
+ "pico-platform-linux",
+ "pico-platform-windows",
+ "pico-privacy",
+ "pico-router",
+ "pico-security",
+ "pico-settings",
+ "pico-stt",
+ "pico-tools",
+ "pico-tts",
+ "pico-ui",
+ "pico-wake",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
 name = "pico-router"
 version = "0.1.0"
 dependencies = [

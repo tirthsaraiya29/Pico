@@ -658,10 +658,13 @@ impl SettingsStore {
         if !self.path.exists() {
             return Ok((PicoSettings::default(), false));
         }
-        let raw = std::fs::read_to_string(&self.path)
+        let raw_bytes = std::fs::read(&self.path)
             .map_err(|e| PicoError::Config(format!("Failed to read settings: {}", e)))?;
-        match toml::from_str::<PicoSettings>(&raw) {
-            Ok(parsed) if parsed.validate().is_ok() => Ok((parsed, false)),
+        match std::str::from_utf8(&raw_bytes)
+            .ok()
+            .and_then(|raw| toml::from_str::<PicoSettings>(raw).ok())
+        {
+            Some(parsed) if parsed.validate().is_ok() => Ok((parsed, false)),
             _ => {
                 let backup = self.path.with_extension("toml.corrupt");
                 let _ = std::fs::copy(&self.path, &backup);
