@@ -30,6 +30,11 @@ pub enum SettingsSection {
 }
 
 impl SettingsSection {
+    /// Returns true if this section stores resettable user settings.
+    pub const fn is_resettable(self) -> bool {
+        !matches!(self, Self::Diagnostics | Self::About)
+    }
+
     pub const ALL: [Self; 17] = [
         Self::General,
         Self::Appearance,
@@ -591,7 +596,13 @@ impl PicoSettings {
         Ok(())
     }
 
-    pub fn reset_section(&mut self, section: SettingsSection) {
+    pub fn reset_section(&mut self, section: SettingsSection) -> Result<()> {
+        if !section.is_resettable() {
+            return Err(PicoError::Config(format!(
+                "Section '{}' is informational and cannot be reset",
+                section.title()
+            )));
+        }
         match section {
             SettingsSection::General => self.general = GeneralSettings::default(),
             SettingsSection::Appearance => self.appearance = AppearanceSettings::default(),
@@ -622,8 +633,11 @@ impl PicoSettings {
             SettingsSection::Privacy => self.privacy = PrivacySettings::default(),
             SettingsSection::Performance => self.performance = PerformanceSettings::default(),
             SettingsSection::Updates => self.updates = UpdateSettings::default(),
-            SettingsSection::Diagnostics | SettingsSection::About => {}
+            SettingsSection::Diagnostics | SettingsSection::About => {
+                unreachable!("non-resettable sections checked above")
+            }
         }
+        Ok(())
     }
 
     pub fn search_sections(query: &str) -> Vec<SettingsSection> {
@@ -708,6 +722,23 @@ impl SettingsStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn non_resettable_sections_fail_explicitly_instead_of_noop() {
+        let mut settings = PicoSettings::default();
+        assert!(SettingsSection::General.is_resettable());
+        assert!(!SettingsSection::Diagnostics.is_resettable());
+        assert!(!SettingsSection::About.is_resettable());
+
+        assert!(settings
+            .reset_section(SettingsSection::Diagnostics)
+            .is_err());
+        assert!(settings.reset_section(SettingsSection::About).is_err());
+
+        settings.general.locale = "fr-FR".to_string();
+        settings.reset_section(SettingsSection::General).unwrap();
+        assert_eq!(settings.general.locale, GeneralSettings::default().locale);
+    }
 
     #[test]
     fn settings_cover_all_17_sections_and_search_works() {

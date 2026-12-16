@@ -4,6 +4,7 @@ mod calc;
 mod canvas;
 mod palette;
 mod settings_bridge;
+mod settings_view;
 mod state;
 mod sys_tray;
 
@@ -20,7 +21,10 @@ use pico_platform::{
     get_battery_status, BatteryStatus, MediaTrackInfo, PlatformApps, PlatformAudio,
     PlatformClipboard, PlatformMedia, PlatformSysInfo, SystemStats,
 };
-use pico_ui::{HaloController, HaloState};
+use pico_ui::{
+    compute_multi_monitor_edge_rects, DisplayMonitorGeometry, HaloController, HaloEdgeKind,
+    HaloPalette, HaloState,
+};
 use softbuffer::{Context, Surface};
 use state::{ActiveTab, CompanionState, PomodoroPhase};
 use std::num::NonZeroU32;
@@ -32,8 +36,8 @@ use std::time::{Duration, Instant};
 use sys_tray::platform_tray::{spawn_tray_and_hotkey, TrayHandle};
 use sys_tray::TrayCommand;
 use winit::application::ApplicationHandler;
-use winit::dpi::{LogicalPosition, LogicalSize, PhysicalPosition};
-use winit::event::{ElementState, MouseButton, WindowEvent};
+use winit::dpi::{LogicalPosition, LogicalSize, PhysicalPosition, PhysicalSize};
+use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 use winit::window::{Window, WindowAttributes, WindowId, WindowLevel};
@@ -108,6 +112,8 @@ enum FocusField {
     NoteSearch,
     StashSearch,
     AskInput,
+    SettingsSearch,
+    SettingsValue,
 }
 
 #[derive(Debug, Clone)]
@@ -151,6 +157,7 @@ enum UiAction {
     ClearAskHistory,
     DismissWakeUi,
     StartDaemon,
+    SettingsAction(settings_view::SettingsClickAction),
 }
 
 struct HitBox {
@@ -188,19 +195,11 @@ enum DaemonCommand {
     InterruptSpeech(String),
 }
 
-#[derive(Clone, Copy)]
-enum HaloEdge {
-    Top,
-    Bottom,
-    Left,
-    Right,
-}
-
 struct EdgeOverlay {
     window: Rc<Window>,
     _context: Context<Rc<Window>>,
     surface: Surface<Rc<Window>, Rc<Window>>,
-    edge: HaloEdge,
+    edge: HaloEdgeKind,
 }
 
 struct CompanionApp {
@@ -247,8 +246,9 @@ struct CompanionApp {
     bench_started: Option<Instant>,
     wake_ui_until: Option<Instant>,
     halo: HaloController,
-    #[allow(dead_code)]
     settings_bridge: settings_bridge::SettingsBridge,
+    settings_view: settings_view::SettingsViewState,
+    monitor_count: usize,
     wake_animation_started: Option<Instant>,
     last_wake_sequence: u64,
     wake_saved_visible: bool,
@@ -338,6 +338,8 @@ impl CompanionApp {
             wake_ui_until: None,
             halo,
             settings_bridge,
+            settings_view: settings_view::SettingsViewState::default(),
+            monitor_count: 1,
             wake_animation_started: None,
             last_wake_sequence: 0,
             wake_saved_visible: false,
@@ -403,6 +405,8 @@ impl CompanionApp {
             FocusField::NoteSearch => Some(&mut self.note_search),
             FocusField::StashSearch => Some(&mut self.stash_search),
             FocusField::AskInput => Some(&mut self.ask_input),
+            FocusField::SettingsSearch => Some(&mut self.settings_view.search_query),
+            FocusField::SettingsValue => Some(&mut self.settings_view.editing_buf),
             FocusField::None => None,
         }
     }
@@ -756,7 +760,276 @@ impl CompanionApp {
                 self.set_toast("Starting Pico wake-word daemon...");
                 self.request_redraw();
             }
+            UiAction::SettingsAction(act) => {
+                self.handle_settings_action(act, event_loop);
+            }
         }
+    }
+
+    fn apply_live_settings(&mut self, event_loop: &ActiveEventLoop, changed_key: Option<&str>) {
+        let old_target = self.halo.config.target_monitor_index;
+        let output_volume = self
+            .settings_bridge
+            .settings
+            .speakers_bluetooth
+            .output_volume_percent;
+        let strict_mic_off = self.settings_bridge.settings.privacy.strict_mic_off_master;
+        let halo_cfg = self.settings_bridge.settings.halo.clone();
+        let reduced_motion = self.settings_bridge.settings.appearance.reduced_motion;
+        let theme = self.settings_bridge.settings.appearance.theme;
+        let activation_mode = self.settings_bridge.settings.voice_wake.activation_mode;
+
+        self.halo.config = halo_cfg;
+        self.halo.config.reduced_motion |= reduced_motion;
+        self.halo.theme = theme;
+        let privacy_state = if strict_mic_off {
+            pico_core::PrivacyState::MicOff
+        } else {
+            match activation_mode {
+                pico_settings::WakeActivationMode::StrictMicOff => pico_core::PrivacyState::MicOff,
+                pico_settings::WakeActivationMode::HardwareWake => {
+                    pico_core::PrivacyState::HardwareWakeArmed
+                }
+                pico_settings::WakeActivationMode::SoftwareWakeExplicit => {
+                    pico_core::PrivacyState::SoftwareWakeArmed
+                }
+            }
+        };
+        self.halo.update_from_privacy(privacy_state, 0.0, None);
+        if !self.edge_halos.is_empty() && old_target != self.halo.config.target_monitor_index {
+            self.edge_halos.clear();
+            self.create_edge_halos(event_loop);
+        }
+        if matches!(
+            changed_key,
+            Some("speakers_bluetooth.output_volume_percent")
+        ) {
+            let _ = self
+                .platform_tx
+                .send(PlatformCommand::SetVolume(output_volume));
+        }
+        if matches!(
+            changed_key,
+            Some("privacy.strict_mic_off_master") | Some("voice_wake.activation_mode")
+        ) && self.daemon_snapshot.is_some()
+        {
+            let _ = self
+                .daemon_tx
+                .send(DaemonCommand::SetVoicePaused(strict_mic_off));
+        }
+    }
+
+    fn handle_settings_action(
+        &mut self,
+        act: settings_view::SettingsClickAction,
+        event_loop: &ActiveEventLoop,
+    ) {
+        use settings_view::SettingsClickAction;
+        self.monitor_count = event_loop.available_monitors().count().max(1);
+        match act {
+            SettingsClickAction::FocusSearch => {
+                self.settings_view.cancel_edit();
+                self.focus = FocusField::SettingsSearch;
+            }
+            SettingsClickAction::SelectSection(sec) => {
+                self.settings_view.select_section(sec);
+                self.settings_view.last_action_note = None;
+                self.focus = FocusField::None;
+            }
+            SettingsClickAction::PrevSection => {
+                self.settings_view.step_section(-1);
+                self.settings_view.last_action_note = None;
+                self.focus = FocusField::None;
+            }
+            SettingsClickAction::NextSection => {
+                self.settings_view.step_section(1);
+                self.settings_view.last_action_note = None;
+                self.focus = FocusField::None;
+            }
+            SettingsClickAction::ScrollUp => {
+                self.settings_view.move_row(-1);
+            }
+            SettingsClickAction::ScrollDown => {
+                self.settings_view.move_row(1);
+            }
+            SettingsClickAction::ResetCurrentSection => {
+                let sec = self.settings_view.active_section;
+                match self.settings_bridge.reset_section(sec) {
+                    Ok(()) => {
+                        self.apply_live_settings(event_loop, None);
+                        let msg = format!("Reset {} to defaults", sec.title());
+                        self.settings_view.last_action_note = Some(msg.clone());
+                        self.set_toast(msg);
+                    }
+                    Err(err) => {
+                        let msg = err.to_string();
+                        self.settings_view.last_action_note = Some(msg.clone());
+                        self.set_toast(msg);
+                    }
+                }
+            }
+            SettingsClickAction::SelectRow(idx) => {
+                self.settings_view.selected_row = idx;
+                self.settings_view.cancel_edit();
+                self.focus = FocusField::None;
+            }
+            SettingsClickAction::ToggleOrCycle(idx) => {
+                self.settings_view.selected_row = idx;
+                let sec = self.settings_view.active_section;
+                let key = settings_view::fields_for_section(sec)
+                    .get(idx)
+                    .map(|f| f.key);
+                match settings_view::activate_field(
+                    &mut self.settings_bridge,
+                    sec,
+                    idx,
+                    self.monitor_count,
+                ) {
+                    Ok(()) => {
+                        self.apply_live_settings(event_loop, key);
+                        self.settings_view.last_action_note =
+                            Some("Saved to settings.toml".to_string());
+                    }
+                    Err(e) => {
+                        self.settings_view.last_action_note = Some(e.clone());
+                        self.set_toast(e);
+                    }
+                }
+            }
+            SettingsClickAction::StepNumber(idx, dir) => {
+                self.settings_view.selected_row = idx;
+                let sec = self.settings_view.active_section;
+                let key = settings_view::fields_for_section(sec)
+                    .get(idx)
+                    .map(|f| f.key);
+                match settings_view::step_numeric_field(&mut self.settings_bridge, sec, idx, dir) {
+                    Ok(()) => {
+                        self.apply_live_settings(event_loop, key);
+                        self.settings_view.last_action_note =
+                            Some("Saved to settings.toml".to_string());
+                    }
+                    Err(e) => {
+                        self.settings_view.last_action_note = Some(e.clone());
+                        self.set_toast(e);
+                    }
+                }
+            }
+            SettingsClickAction::BeginTextEdit(idx) => {
+                self.settings_view.selected_row = idx;
+                let sec = self.settings_view.active_section;
+                if let Some(field) = settings_view::fields_for_section(sec).get(idx) {
+                    self.settings_view.editing_key = Some(field.key);
+                    self.settings_view.editing_buf =
+                        settings_view::seed_edit_buffer(&self.settings_bridge, field.key);
+                    self.focus = FocusField::SettingsValue;
+                }
+            }
+            SettingsClickAction::CommitTextEdit => {
+                if let Some(key) = self.settings_view.editing_key {
+                    let raw = self.settings_view.editing_buf.clone();
+                    match settings_view::commit_text_field(&mut self.settings_bridge, key, &raw) {
+                        Ok(()) => {
+                            self.apply_live_settings(event_loop, Some(key));
+                            self.settings_view.cancel_edit();
+                            self.focus = FocusField::None;
+                            self.settings_view.last_action_note =
+                                Some("Saved to settings.toml".to_string());
+                        }
+                        Err(e) => {
+                            self.settings_view.last_action_note = Some(e.clone());
+                            self.set_toast(e);
+                        }
+                    }
+                }
+            }
+            SettingsClickAction::CancelTextEdit => {
+                self.settings_view.cancel_edit();
+                self.focus = FocusField::None;
+            }
+            SettingsClickAction::TriggerAction(key) => {
+                let daemon_online = self.daemon_snapshot.is_some();
+                match key {
+                    "diagnostics.health_check" => {
+                        let d = self.settings_bridge.diagnostics(daemon_online);
+                        let msg = format!(
+                            "{}/{} {} ({}) daemon={}",
+                            d.os,
+                            d.arch,
+                            d.display_server,
+                            d.audio_backend,
+                            if d.daemon_online { "online" } else { "offline" }
+                        );
+                        self.settings_view.last_action_note = Some(msg.clone());
+                        self.set_toast(msg);
+                    }
+                    "diagnostics.export_bundle" => {
+                        match self
+                            .settings_bridge
+                            .export_redacted_diagnostics_json(daemon_online)
+                        {
+                            Ok(payload) => {
+                                let out = std::env::temp_dir().join("pico_diagnostics.json");
+                                match std::fs::write(&out, payload) {
+                                    Ok(()) => {
+                                        let msg = format!("Exported {}", out.display());
+                                        self.settings_view.last_action_note = Some(msg.clone());
+                                        self.set_toast(msg);
+                                    }
+                                    Err(e) => self.set_toast(format!("Write failed: {e}")),
+                                }
+                            }
+                            Err(e) => self.set_toast(e.to_string()),
+                        }
+                    }
+                    "about.export_settings" => match self.settings_bridge.export_settings_json() {
+                        Ok(payload) => {
+                            let out = std::env::temp_dir().join("pico_settings_export.json");
+                            match std::fs::write(&out, payload) {
+                                Ok(()) => {
+                                    let msg = format!("Exported {}", out.display());
+                                    self.settings_view.last_action_note = Some(msg.clone());
+                                    self.set_toast(msg);
+                                }
+                                Err(e) => self.set_toast(format!("Write failed: {e}")),
+                            }
+                        }
+                        Err(e) => self.set_toast(e.to_string()),
+                    },
+                    "about.complete_onboarding" => {
+                        match self
+                            .settings_bridge
+                            .advance_onboarding(pico_settings::OnboardingStep::Completed)
+                        {
+                            Ok(()) => {
+                                let msg = "Onboarding marked completed".to_string();
+                                self.settings_view.last_action_note = Some(msg.clone());
+                                self.set_toast(msg);
+                            }
+                            Err(e) => self.set_toast(e.to_string()),
+                        }
+                    }
+                    "about.skip_onboarding" => match self.settings_bridge.skip_onboarding() {
+                        Ok(()) => {
+                            let msg = "Onboarding skipped".to_string();
+                            self.settings_view.last_action_note = Some(msg.clone());
+                            self.set_toast(msg);
+                        }
+                        Err(e) => self.set_toast(e.to_string()),
+                    },
+                    "about.reset_all" => match self.settings_bridge.reset_all_to_defaults() {
+                        Ok(()) => {
+                            self.apply_live_settings(event_loop, Some("about.reset_all"));
+                            let msg = "Restored all settings to defaults".to_string();
+                            self.settings_view.last_action_note = Some(msg.clone());
+                            self.set_toast(msg);
+                        }
+                        Err(e) => self.set_toast(e.to_string()),
+                    },
+                    _ => {}
+                }
+            }
+        }
+        self.request_redraw();
     }
 
     fn now_epoch_ms() -> u64 {
@@ -842,66 +1115,61 @@ impl CompanionApp {
         if !self.edge_halos.is_empty() {
             return;
         }
-        let Some(monitor) = self
-            .window
-            .as_ref()
-            .and_then(|window| window.current_monitor())
-            .or_else(|| event_loop.primary_monitor())
-        else {
+
+        let mut monitors: Vec<DisplayMonitorGeometry> = event_loop
+            .available_monitors()
+            .enumerate()
+            .map(|(index, mon)| {
+                let pos = mon.position();
+                let size = mon.size();
+                DisplayMonitorGeometry {
+                    index,
+                    x: pos.x,
+                    y: pos.y,
+                    width: size.width,
+                    height: size.height,
+                    scale_factor: mon.scale_factor().max(1.0),
+                }
+            })
+            .collect();
+
+        if monitors.is_empty() {
+            if let Some(mon) = self
+                .window
+                .as_ref()
+                .and_then(|window| window.current_monitor())
+                .or_else(|| event_loop.primary_monitor())
+            {
+                let pos = mon.position();
+                let size = mon.size();
+                monitors.push(DisplayMonitorGeometry {
+                    index: 0,
+                    x: pos.x,
+                    y: pos.y,
+                    width: size.width,
+                    height: size.height,
+                    scale_factor: mon.scale_factor().max(1.0),
+                });
+            }
+        }
+        if monitors.is_empty() {
             return;
-        };
+        }
+        self.monitor_count = monitors.len();
 
-        let monitor_position = monitor.position();
-        let monitor_size = monitor.size();
-        let scale = monitor.scale_factor().max(1.0);
-        let thickness_px = 18i32;
-        let left = monitor_position.x;
-        let top = monitor_position.y;
-        let width = monitor_size.width as i32;
-        let height = monitor_size.height as i32;
-        let specs = [
-            (
-                HaloEdge::Top,
-                LogicalPosition::new(left as f64 / scale, top as f64 / scale),
-                LogicalSize::new(width as f64 / scale, thickness_px as f64 / scale),
-            ),
-            (
-                HaloEdge::Bottom,
-                LogicalPosition::new(
-                    left as f64 / scale,
-                    (top + height - thickness_px) as f64 / scale,
-                ),
-                LogicalSize::new(width as f64 / scale, thickness_px as f64 / scale),
-            ),
-            (
-                HaloEdge::Left,
-                LogicalPosition::new(left as f64 / scale, (top + thickness_px) as f64 / scale),
-                LogicalSize::new(
-                    thickness_px as f64 / scale,
-                    (height - 2 * thickness_px) as f64 / scale,
-                ),
-            ),
-            (
-                HaloEdge::Right,
-                LogicalPosition::new(
-                    (left + width - thickness_px) as f64 / scale,
-                    (top + thickness_px) as f64 / scale,
-                ),
-                LogicalSize::new(
-                    thickness_px as f64 / scale,
-                    (height - 2 * thickness_px) as f64 / scale,
-                ),
-            ),
-        ];
+        let rects =
+            compute_multi_monitor_edge_rects(&monitors, self.halo.config.target_monitor_index, 14);
+        let focus_steal = self.halo.steal_keyboard_focus();
 
-        for (edge, position, size) in specs {
+        for rect in rects {
             let attrs = WindowAttributes::default()
                 .with_title("Pico activation edge")
-                .with_inner_size(size)
-                .with_position(position)
+                .with_inner_size(PhysicalSize::new(rect.physical_width, rect.physical_height))
+                .with_position(PhysicalPosition::new(rect.physical_x, rect.physical_y))
                 .with_resizable(false)
                 .with_decorations(false)
                 .with_transparent(true)
+                .with_active(focus_steal)
                 .with_window_level(WindowLevel::AlwaysOnTop);
             let Ok(window) = event_loop.create_window(attrs) else {
                 continue;
@@ -919,12 +1187,20 @@ impl CompanionApp {
                 window,
                 _context: context,
                 surface,
-                edge,
+                edge: rect.edge,
             });
         }
     }
 
     fn render_edge_halo(&mut self, index: usize) {
+        let reduced_motion = self.halo.config.reduced_motion
+            || self.settings_bridge.settings.appearance.reduced_motion;
+        let palette = HaloPalette::for_theme(self.halo.theme);
+        let halo_state = self.halo.state.clone();
+        let elapsed = self
+            .wake_animation_started
+            .map(|start| start.elapsed().as_secs_f32())
+            .unwrap_or(0.0);
         let Some(edge) = self.edge_halos.get_mut(index) else {
             return;
         };
@@ -942,39 +1218,46 @@ impl CompanionApp {
         };
         let w = size.width as i32;
         let h = size.height as i32;
-        let elapsed = self
-            .wake_animation_started
-            .map(|start| start.elapsed().as_secs_f32())
-            .unwrap_or(0.0);
-        let breath = 0.78 + 0.22 * (elapsed * 3.1).sin();
+        let breath = if reduced_motion {
+            0.84
+        } else {
+            0.78 + 0.22 * (elapsed * 3.1).sin()
+        };
+        let phase_shift = if reduced_motion { 0.0 } else { elapsed * 0.45 };
+        let [ar, ag, ab, _] = match halo_state {
+            HaloState::Speaking { .. } => palette.accent_speak,
+            HaloState::Muted { .. } => palette.accent_muted,
+            HaloState::Error { .. } => palette.accent_error,
+            _ => palette.accent_listen,
+        };
+        let state_accent = Rgb::new(ar, ag, ab);
 
         let aurora = |t: f32| -> Rgb {
-            let s = (t + elapsed * 0.45).rem_euclid(1.0);
-            let cyan = Rgb::new(34, 211, 238);
+            let s = (t + phase_shift).rem_euclid(1.0);
             let indigo = Rgb::new(129, 140, 248);
             let rose = Rgb::new(244, 114, 182);
             if s < 0.333 {
-                cyan.lerp(indigo, s * 3.0)
+                state_accent.lerp(indigo, s * 3.0)
             } else if s < 0.666 {
                 indigo.lerp(rose, (s - 0.333) * 3.0)
             } else {
-                rose.lerp(cyan, (s - 0.666) * 3.0)
+                rose.lerp(state_accent, (s - 0.666) * 3.0)
             }
         };
 
         for y in 0..h {
             for x in 0..w {
                 let (along, dist_norm) = match edge.edge {
-                    HaloEdge::Top => (x as f32 / w.max(1) as f32, y as f32 / h.max(1) as f32),
-                    HaloEdge::Bottom => (
+                    HaloEdgeKind::Top => (x as f32 / w.max(1) as f32, y as f32 / h.max(1) as f32),
+                    HaloEdgeKind::Bottom => (
                         1.0 - (x as f32 / w.max(1) as f32),
                         (h - 1 - y) as f32 / h.max(1) as f32,
                     ),
-                    HaloEdge::Left => (
+                    HaloEdgeKind::Left => (
                         1.0 - (y as f32 / h.max(1) as f32),
                         x as f32 / w.max(1) as f32,
                     ),
-                    HaloEdge::Right => (
+                    HaloEdgeKind::Right => (
                         y as f32 / h.max(1) as f32,
                         (w - 1 - x) as f32 / w.max(1) as f32,
                     ),
@@ -1414,20 +1697,21 @@ impl CompanionApp {
             (ActiveTab::Stash, "Stash"),
             (ActiveTab::Voice, "Voice"),
             (ActiveTab::Ask, "Ask"),
+            (ActiveTab::Settings, "Prefs"),
         ];
-        let tab_w = (log_w - 20 - 20) / 6;
+        let tab_w = (log_w - 20 - 18) / 7;
         for (i, (tab, title)) in tabs.iter().enumerate() {
-            let rx = 10 + (i as i32) * (tab_w + 4);
+            let rx = 10 + (i as i32) * (tab_w + 3);
             let r = Rect::new(rx, 42, tab_w, 26);
             let active = self.state.active_tab == *tab;
             cv.fill_rounded_rect(r, 8.0, if active { C_ACCENT } else { C_CARD }, 1.0);
             cv.draw_text_clipped(
                 fonts,
                 title,
-                rx + 11,
+                rx + 7,
                 48,
-                tab_w - 14,
-                12.0,
+                tab_w - 10,
+                11.0,
                 active,
                 if active { C_BG } else { C_MUTED },
             );
@@ -2856,6 +3140,28 @@ impl CompanionApp {
                     C_MUTED,
                 );
             }
+            ActiveTab::Settings => {
+                let mut settings_hits = Vec::new();
+                let search_focused = self.focus == FocusField::SettingsSearch;
+                let daemon_online = self.daemon_snapshot.is_some();
+                settings_view::render_settings_tab(
+                    &mut cv,
+                    fonts,
+                    log_w,
+                    &self.settings_bridge,
+                    &mut self.settings_view,
+                    search_focused,
+                    daemon_online,
+                    &mut settings_hits,
+                );
+                for hit in settings_hits {
+                    self.hit_boxes.push(HitBox {
+                        rect: hit.rect,
+                        action: UiAction::SettingsAction(hit.action),
+                        is_slider: false,
+                    });
+                }
+            }
         }
 
         // 4. Status Footer (y: 502..534)
@@ -2874,6 +3180,7 @@ impl CompanionApp {
 
 impl ApplicationHandler<CompanionEvent> for CompanionApp {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        self.monitor_count = event_loop.available_monitors().count().max(1);
         if self.window.is_some() {
             return;
         }
@@ -3126,6 +3433,19 @@ impl ApplicationHandler<CompanionEvent> for CompanionApp {
             } => {
                 self.dragging_slider = false;
             }
+            WindowEvent::MouseWheel { delta, .. }
+                if self.state.active_tab == ActiveTab::Settings =>
+            {
+                let dy = match delta {
+                    MouseScrollDelta::LineDelta(_, y) => y,
+                    MouseScrollDelta::PixelDelta(pos) => pos.y as f32 / 24.0,
+                };
+                if dy.abs() > 0.1 {
+                    let step = if dy > 0.0 { -1 } else { 1 };
+                    self.settings_view.move_row(step);
+                    self.request_redraw();
+                }
+            }
             WindowEvent::ModifiersChanged(mods) => {
                 self.modifiers = mods.state();
             }
@@ -3157,6 +3477,17 @@ impl ApplicationHandler<CompanionEvent> for CompanionApp {
                             self.execute_action(UiAction::SelectTab(ActiveTab::Ask), event_loop);
                             return;
                         }
+                        Key::Character(s) if s == "6" => {
+                            self.execute_action(UiAction::SelectTab(ActiveTab::Voice), event_loop);
+                            return;
+                        }
+                        Key::Character(s) if s == "7" || s == "," => {
+                            self.execute_action(
+                                UiAction::SelectTab(ActiveTab::Settings),
+                                event_loop,
+                            );
+                            return;
+                        }
                         Key::Character(s) if s.eq_ignore_ascii_case("q") => {
                             self.save_state();
                             event_loop.exit();
@@ -3184,14 +3515,107 @@ impl ApplicationHandler<CompanionEvent> for CompanionApp {
                     Key::Named(NamedKey::Escape) => {
                         if self.editing_note_id.is_some() {
                             self.execute_action(UiAction::CancelEditNote, event_loop);
+                        } else if self.focus == FocusField::SettingsValue {
+                            self.execute_action(
+                                UiAction::SettingsAction(
+                                    settings_view::SettingsClickAction::CancelTextEdit,
+                                ),
+                                event_loop,
+                            );
                         } else {
                             self.focus = FocusField::None;
                             self.request_redraw();
                         }
                     }
+                    Key::Named(NamedKey::Tab) if self.state.active_tab == ActiveTab::Settings => {
+                        let dir = if self.modifiers.shift_key() {
+                            settings_view::SettingsClickAction::PrevSection
+                        } else {
+                            settings_view::SettingsClickAction::NextSection
+                        };
+                        self.execute_action(UiAction::SettingsAction(dir), event_loop);
+                    }
+                    Key::Named(NamedKey::ArrowUp)
+                        if self.state.active_tab == ActiveTab::Settings
+                            && self.focus != FocusField::SettingsValue =>
+                    {
+                        self.settings_view.move_row(-1);
+                        self.request_redraw();
+                    }
+                    Key::Named(NamedKey::ArrowDown)
+                        if self.state.active_tab == ActiveTab::Settings
+                            && self.focus != FocusField::SettingsValue =>
+                    {
+                        self.settings_view.move_row(1);
+                        self.request_redraw();
+                    }
+                    Key::Named(NamedKey::ArrowLeft)
+                        if self.state.active_tab == ActiveTab::Settings
+                            && !matches!(
+                                self.focus,
+                                FocusField::SettingsSearch | FocusField::SettingsValue
+                            ) =>
+                    {
+                        let row = self.settings_view.selected_row;
+                        let sec = self.settings_view.active_section;
+                        if matches!(
+                            settings_view::fields_for_section(sec)
+                                .get(row)
+                                .map(|f| f.kind),
+                            Some(settings_view::FieldKind::NumberStep { .. })
+                        ) {
+                            self.execute_action(
+                                UiAction::SettingsAction(
+                                    settings_view::SettingsClickAction::StepNumber(row, -1),
+                                ),
+                                event_loop,
+                            );
+                        } else {
+                            self.execute_action(
+                                UiAction::SettingsAction(
+                                    settings_view::SettingsClickAction::PrevSection,
+                                ),
+                                event_loop,
+                            );
+                        }
+                    }
+                    Key::Named(NamedKey::ArrowRight)
+                        if self.state.active_tab == ActiveTab::Settings
+                            && !matches!(
+                                self.focus,
+                                FocusField::SettingsSearch | FocusField::SettingsValue
+                            ) =>
+                    {
+                        let row = self.settings_view.selected_row;
+                        let sec = self.settings_view.active_section;
+                        if matches!(
+                            settings_view::fields_for_section(sec)
+                                .get(row)
+                                .map(|f| f.kind),
+                            Some(settings_view::FieldKind::NumberStep { .. })
+                        ) {
+                            self.execute_action(
+                                UiAction::SettingsAction(
+                                    settings_view::SettingsClickAction::StepNumber(row, 1),
+                                ),
+                                event_loop,
+                            );
+                        } else {
+                            self.execute_action(
+                                UiAction::SettingsAction(
+                                    settings_view::SettingsClickAction::NextSection,
+                                ),
+                                event_loop,
+                            );
+                        }
+                    }
                     Key::Named(NamedKey::Backspace) => {
                         if let Some(buf) = self.focused_buffer_mut() {
                             buf.pop();
+                            if self.focus == FocusField::SettingsSearch {
+                                self.settings_view.scroll_offset = 0;
+                                self.settings_view.selected_row = 0;
+                            }
                             self.request_redraw();
                         }
                     }
@@ -3209,6 +3633,42 @@ impl ApplicationHandler<CompanionEvent> for CompanionApp {
                                 FocusField::AskInput => {
                                     self.execute_action(UiAction::SendPrompt, event_loop)
                                 }
+                                FocusField::SettingsValue => self.execute_action(
+                                    UiAction::SettingsAction(
+                                        settings_view::SettingsClickAction::CommitTextEdit,
+                                    ),
+                                    event_loop,
+                                ),
+                                FocusField::None | FocusField::SettingsSearch
+                                    if self.state.active_tab == ActiveTab::Settings =>
+                                {
+                                    let row = self.settings_view.selected_row;
+                                    let sec = self.settings_view.active_section;
+                                    if let Some(field) =
+                                        settings_view::fields_for_section(sec).get(row)
+                                    {
+                                        let act = match field.kind {
+                                            settings_view::FieldKind::Text => {
+                                                settings_view::SettingsClickAction::BeginTextEdit(
+                                                    row,
+                                                )
+                                            }
+                                            settings_view::FieldKind::Action(key) => {
+                                                let _ = key;
+                                                settings_view::SettingsClickAction::TriggerAction(
+                                                    field.key,
+                                                )
+                                            }
+                                            _ => settings_view::SettingsClickAction::ToggleOrCycle(
+                                                row,
+                                            ),
+                                        };
+                                        self.execute_action(
+                                            UiAction::SettingsAction(act),
+                                            event_loop,
+                                        );
+                                    }
+                                }
                                 _ => {}
                             }
                         }
@@ -3219,16 +3679,37 @@ impl ApplicationHandler<CompanionEvent> for CompanionApp {
                                 buf.push(' ');
                                 self.request_redraw();
                             }
+                        } else if self.state.active_tab == ActiveTab::Settings {
+                            let row = self.settings_view.selected_row;
+                            let sec = self.settings_view.active_section;
+                            if let Some(field) = settings_view::fields_for_section(sec).get(row) {
+                                if !matches!(field.kind, settings_view::FieldKind::Text) {
+                                    let act = match field.kind {
+                                        settings_view::FieldKind::Action(_) => {
+                                            settings_view::SettingsClickAction::TriggerAction(
+                                                field.key,
+                                            )
+                                        }
+                                        _ => settings_view::SettingsClickAction::ToggleOrCycle(row),
+                                    };
+                                    self.execute_action(UiAction::SettingsAction(act), event_loop);
+                                }
+                            }
                         }
                     }
                     Key::Character(ch) if !ctrl => {
                         let is_mins_only = self.focus == FocusField::TimerMins;
+                        let is_settings_search = self.focus == FocusField::SettingsSearch;
                         if let Some(buf) = self.focused_buffer_mut() {
                             if buf.len() < 400 {
                                 for c in ch.chars().filter(|c| !c.is_control()) {
                                     if !is_mins_only || c.is_ascii_digit() {
                                         buf.push(c);
                                     }
+                                }
+                                if is_settings_search {
+                                    self.settings_view.scroll_offset = 0;
+                                    self.settings_view.selected_row = 0;
                                 }
                                 self.request_redraw();
                             }
