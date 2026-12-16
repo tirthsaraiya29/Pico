@@ -5,6 +5,8 @@ members = [
     "crates/pico-router",
     "crates/pico-security",
     "crates/pico-platform",
+    "crates/pico-platform-linux",
+    "crates/pico-platform-windows",
     "crates/pico-inference",
     "crates/pico-decision",
     "crates/pico-learning",

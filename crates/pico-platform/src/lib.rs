@@ -1,5 +1,6 @@
 pub mod apps;
 pub mod audio;
+pub mod automation;
 pub mod battery;
 pub mod clipboard;
 pub mod display;
@@ -8,6 +9,11 @@ pub mod sysinfo;
 
 pub use apps::{PlatformApps, ProcessInfo};
 pub use audio::{AudioEndpointState, PlatformAudio};
+pub use automation::{
+    DesktopAutomationBackend, DesktopNotification, FocusedControlInfo, GlobalShortcut,
+    PageContentResult, PageSearchResult, ServiceManagerKind, TypingResult, WindowDescriptor,
+    WindowMatchResolution,
+};
 pub use battery::{get_battery_status, BatteryStatus};
 pub use clipboard::PlatformClipboard;
 pub use display::PlatformDisplay;
