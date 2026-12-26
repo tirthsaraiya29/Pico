@@ -1,127 +1,643 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Pico Settings</title>
   <style>
-    :root {
-      --bg: #121614;
-      --surface: #181d1a;
-      --border: #2e3832;
-      --fg: #f2f5f3;
-      --muted: #a8b2ac;
-      --accent: #38a169;
-      --focus: #68d391;
+    :root,
+    [data-theme="dark"] {
+      --bg: #0e1210;
+      --surface: #151b18;
+      --border: #2a342e;
+      --ink: #edf2ee;
+      --muted: #9ca9a0;
+      --accent: #8fd14f;
+      --accent-ink: #0e1210;
+      --focus: #8fd14f;
+      --danger: #d96b6b;
+      --danger-ink: #0e1210;
+      --overlay: rgba(0, 0, 0, 0.62);
+      --radius-sm: 6px;
+      --radius-md: 10px;
+      --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
     }
     [data-theme="light"] {
-      --bg: #f6f8f7;
+      --bg: #f5f7f4;
       --surface: #ffffff;
-      --border: #c5d0c9;
-      --fg: #141916;
-      --muted: #4a564f;
-      --accent: #227a44;
-      --focus: #1b6337;
+      --border: #c6d0c8;
+      --ink: #131915;
+      --muted: #4c594f;
+      --accent: #2e7d32;
+      --accent-ink: #ffffff;
+      --focus: #2e7d32;
+      --danger: #b42318;
+      --danger-ink: #ffffff;
+      --overlay: rgba(19, 25, 21, 0.42);
     }
     [data-theme="high_contrast"] {
       --bg: #000000;
       --surface: #000000;
       --border: #ffffff;
-      --fg: #ffffff;
+      --ink: #ffffff;
       --muted: #e6e6e6;
-      --accent: #66ff66;
+      --accent: #8fd14f;
+      --accent-ink: #000000;
       --focus: #ffff00;
+      --danger: #ff6b6b;
+      --danger-ink: #000000;
+      --overlay: rgba(0, 0, 0, 0.85);
     }
     @media (prefers-reduced-motion: reduce) {
-      * { transition: none !important; animation: none !important; }
+      *, *::before, *::after {
+        transition: none !important;
+        animation: none !important;
+      }
     }
     * { box-sizing: border-box; }
+    html, body { height: 100%; }
     body {
       margin: 0;
-      font-family: system-ui, -apple-system, Segoe UI, sans-serif;
+      font-family: var(--font-sans);
+      font-size: 14px;
+      line-height: 1.45;
       background: var(--bg);
-      color: var(--fg);
+      color: var(--ink);
       display: grid;
-      grid-template-columns: 240px 1fr;
+      grid-template-columns: 264px 1fr;
       min-height: 100vh;
     }
-    nav {
-      border-right: 1px solid var(--border);
-      padding: 16px 12px;
-      background: var(--surface);
+    :focus-visible {
+      outline: 2px solid var(--focus);
+      outline-offset: 2px;
     }
-    nav h1 { font-size: 16px; margin: 0 0 12px; }
+    .skip-link {
+      position: absolute;
+      left: -9999px;
+      top: 8px;
+      z-index: 100;
+      padding: 8px 12px;
+      background: var(--accent);
+      color: var(--accent-ink);
+      border-radius: var(--radius-sm);
+      font-weight: 600;
+      text-decoration: none;
+    }
+    .skip-link:focus { left: 8px; }
+
+    .sidebar {
+      border-right: 1px solid var(--border);
+      background: var(--surface);
+      padding: 16px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      overflow-y: auto;
+      max-height: 100vh;
+      position: sticky;
+      top: 0;
+    }
+    .sidebar-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 0 4px;
+    }
+    .sidebar-head h1 {
+      font-size: 16px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+      margin: 0;
+    }
+    .sidebar-close {
+      display: none;
+    }
     #settings-search {
       width: 100%;
       padding: 8px 10px;
-      margin-bottom: 12px;
+      min-height: 38px;
       background: var(--bg);
-      color: var(--fg);
+      color: var(--ink);
       border: 1px solid var(--border);
-      border-radius: 6px;
-    }
-    .nav-item {
-      display: block;
-      width: 100%;
-      text-align: left;
-      padding: 7px 10px;
-      margin-bottom: 2px;
-      background: transparent;
-      color: var(--fg);
-      border: 1px solid transparent;
-      border-radius: 6px;
-      cursor: pointer;
+      border-radius: var(--radius-sm);
+      font-family: inherit;
       font-size: 13px;
     }
-    .nav-item[aria-selected="true"] {
+    #settings-search::placeholder { color: var(--muted); }
+
+    #section-nav {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      flex: 1;
+    }
+    .nav-group-header {
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+      padding: 12px 10px 4px;
+      margin: 0;
+    }
+    .nav-group-header:first-child { padding-top: 4px; }
+    .nav-btn {
+      position: relative;
+      display: flex;
+      align-items: center;
+      width: 100%;
+      text-align: left;
+      padding: 8px 10px 8px 14px;
+      min-height: 36px;
+      background: transparent;
+      color: var(--ink);
+      border: 1px solid transparent;
+      border-radius: var(--radius-sm);
+      cursor: pointer;
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 400;
+      transition: background-color 120ms ease, border-color 120ms ease;
+    }
+    .nav-btn:hover {
+      background: var(--bg);
+      border-color: var(--border);
+    }
+    .nav-btn.active,
+    .nav-btn[aria-selected="true"] {
+      background: var(--bg);
+      border-color: var(--border);
+      font-weight: 600;
+    }
+    .nav-btn.active::before,
+    .nav-btn[aria-selected="true"]::before {
+      content: "";
+      position: absolute;
+      left: 4px;
+      top: 7px;
+      bottom: 7px;
+      width: 3px;
+      border-radius: 2px;
+      background: var(--accent);
+    }
+    .nav-empty {
+      padding: 12px 10px;
+      font-size: 13px;
+      color: var(--muted);
+    }
+
+    .sidebar-footer {
+      border-top: 1px solid var(--border);
+      padding-top: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .sidebar-footer label {
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+      padding: 0 2px;
+    }
+    .theme-switch {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 4px;
+    }
+    .theme-btn {
+      padding: 6px 4px;
+      min-height: 34px;
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 500;
+      background: var(--bg);
+      color: var(--ink);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      cursor: pointer;
+    }
+    .theme-btn[aria-pressed="true"] {
+      background: var(--accent);
+      color: var(--accent-ink);
       border-color: var(--accent);
       font-weight: 600;
     }
-    :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-    main { padding: 24px 28px; max-width: 820px; }
-    section[hidden] { display: none; }
-    .row {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      padding: 12px 0;
-      border-bottom: 1px solid var(--border);
-      gap: 16px;
+
+    .backdrop {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: var(--overlay);
+      z-index: 40;
     }
+    .backdrop.open { display: block; }
+
+    .main-shell {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+    }
+    .mobile-bar {
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 10px 16px;
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      position: sticky;
+      top: 0;
+      z-index: 20;
+    }
+    .mobile-bar strong {
+      font-size: 15px;
+      font-weight: 600;
+    }
+
+    main {
+      padding: 24px 32px 48px;
+      max-width: 820px;
+      width: 100%;
+    }
+
+    .status-banner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 10px 14px;
+      margin-bottom: 16px;
+      border-radius: var(--radius-md);
+      border: 1px solid var(--border);
+      background: var(--surface);
+      font-size: 13px;
+    }
+    .status-banner[hidden] { display: none; }
+    .status-banner.is-error { border-color: var(--danger); }
+    .status-banner.is-ok { border-color: var(--accent); }
+
     .onboarding-banner {
       border: 1px solid var(--accent);
       background: var(--surface);
-      padding: 16px;
-      border-radius: 8px;
-      margin-bottom: 20px;
+      padding: 18px 20px;
+      border-radius: var(--radius-md);
+      margin-bottom: 24px;
     }
-    button.btn {
-      padding: 6px 12px;
+    .onboarding-banner[hidden] { display: none; }
+    .onboarding-meta {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--muted);
+      margin: 0 0 6px;
+    }
+    .onboarding-banner h2 {
+      font-size: 16px;
+      font-weight: 600;
+      margin: 0 0 6px;
+    }
+    .onboarding-banner p {
+      font-size: 13px;
+      color: var(--muted);
+      margin: 0 0 14px;
+    }
+    .onboarding-body {
+      margin-bottom: 14px;
+    }
+    .onboarding-field {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      max-width: 360px;
+    }
+    .onboarding-field label {
+      font-size: 13px;
+      font-weight: 500;
+    }
+    .onboarding-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+    }
+
+    .section-header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding-bottom: 14px;
+      border-bottom: 1px solid var(--border);
+      margin-bottom: 4px;
+    }
+    #section-title {
+      font-size: 20px;
+      font-weight: 600;
+      letter-spacing: -0.015em;
+      margin: 0;
+    }
+    .header-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .settings-card {
       background: var(--surface);
-      color: var(--fg);
       border: 1px solid var(--border);
-      border-radius: 6px;
+      border-radius: var(--radius-md);
+      margin-top: 16px;
+      padding: 0 16px;
+    }
+    .setting-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 14px 0;
+      border-bottom: 1px solid var(--border);
+      gap: 16px;
+    }
+    .setting-row:last-child { border-bottom: none; }
+    .setting-meta {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      min-width: 0;
+    }
+    .setting-meta label {
+      font-size: 14px;
+      font-weight: 500;
       cursor: pointer;
+    }
+    .setting-key {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--muted);
+      word-break: break-all;
+    }
+    .setting-control {
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+    }
+
+    input[type="text"],
+    input[type="number"],
+    select {
+      min-height: 38px;
+      min-width: 190px;
+      padding: 7px 10px;
+      background: var(--bg);
+      color: var(--ink);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      font-family: inherit;
+      font-size: 13px;
+    }
+    input[type="number"] {
+      font-family: var(--font-mono);
+      min-width: 120px;
+    }
+    input[type="checkbox"] {
+      width: 20px;
+      height: 20px;
+      accent-color: var(--accent);
+      cursor: pointer;
+    }
+
+    button.btn {
+      padding: 8px 14px;
+      min-height: 38px;
+      background: var(--surface);
+      color: var(--ink);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      cursor: pointer;
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 500;
+      transition: border-color 120ms ease, background-color 120ms ease;
+    }
+    button.btn:hover:not(:disabled) {
+      border-color: var(--accent);
+    }
+    button.btn:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+    button.btn-primary {
+      background: var(--accent);
+      color: var(--accent-ink);
+      border-color: var(--accent);
+      font-weight: 600;
+    }
+    button.btn-primary:hover:not(:disabled) {
+      border-color: var(--ink);
+    }
+    button.btn-danger {
+      background: var(--danger);
+      color: var(--danger-ink);
+      border-color: var(--danger);
+      font-weight: 600;
+    }
+
+    .state-block {
+      padding: 28px 16px;
+      text-align: center;
+      color: var(--muted);
+      font-size: 14px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 12px;
+    }
+    .state-block strong {
+      color: var(--ink);
+      font-size: 15px;
+    }
+
+    dialog#confirm-dialog {
+      background: var(--surface);
+      color: var(--ink);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: 20px 22px;
+      max-width: 420px;
+      width: calc(100% - 32px);
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+    }
+    dialog#confirm-dialog::backdrop {
+      background: var(--overlay);
+    }
+    dialog#confirm-dialog h2 {
+      font-size: 16px;
+      font-weight: 600;
+      margin: 0 0 8px;
+    }
+    dialog#confirm-dialog p {
+      font-size: 13px;
+      color: var(--muted);
+      margin: 0 0 18px;
+    }
+    .dialog-actions {
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+    }
+
+    @media (max-width: 768px) {
+      body {
+        grid-template-columns: 1fr;
+      }
+      .mobile-bar {
+        display: flex;
+      }
+      .sidebar {
+        position: fixed;
+        top: 0;
+        left: 0;
+        bottom: 0;
+        width: 280px;
+        max-width: 86vw;
+        z-index: 50;
+        transform: translateX(-100%);
+        transition: transform 140ms ease;
+        box-shadow: 8px 0 24px rgba(0, 0, 0, 0.45);
+      }
+      .sidebar.open {
+        transform: translateX(0);
+      }
+      .sidebar-close {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+      }
+      main {
+        padding: 18px 16px 40px;
+      }
+      .setting-row {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 10px;
+      }
+      .setting-control {
+        justify-content: flex-start;
+      }
+      input[type="text"],
+      input[type="number"],
+      select {
+        width: 100%;
+        min-width: 0;
+        min-height: 44px;
+      }
+      button.btn,
+      .nav-btn,
+      .theme-btn,
+      #settings-search {
+        min-height: 44px;
+      }
+    }
+
+    @media (pointer: coarse) {
+      button.btn,
+      .nav-btn,
+      .theme-btn,
+      #settings-search,
+      input[type="text"],
+      input[type="number"],
+      select {
+        min-height: 44px;
+      }
     }
   </style>
 </head>
 <body>
-  <nav aria-label="Settings sections">
-    <h1>Pico Settings</h1>
-    <input id="settings-search" type="search" placeholder="Search settings..." aria-label="Search settings" />
-    <div id="section-nav" role="tablist" aria-orientation="vertical"></div>
-  </nav>
-  <main>
-    <div id="onboarding-panel" class="onboarding-banner" role="region" aria-label="First-run onboarding">
-      <strong id="onboarding-title">Welcome to Pico</strong>
-      <p id="onboarding-desc">Choose your privacy mode, audio devices, and single-utterance "Pico" wake preference.</p>
-      <div>
-        <button id="onboarding-next" class="btn" type="button">Next step</button>
-        <button id="onboarding-skip" class="btn" type="button">Skip setup</button>
+  <a href="#main-content" class="skip-link">Skip to settings</a>
+  <div id="nav-backdrop" class="backdrop" hidden></div>
+
+  <aside id="sidebar" class="sidebar" aria-label="Settings navigation">
+    <div class="sidebar-head">
+      <h1>Pico Settings</h1>
+      <button id="btn-close-nav" class="btn sidebar-close" type="button" aria-label="Close navigation menu">Close</button>
+    </div>
+    <input
+      id="settings-search"
+      type="search"
+      placeholder="Search settings..."
+      aria-label="Search settings"
+      autocomplete="off"
+    />
+    <div id="section-nav" role="tablist" aria-orientation="vertical" aria-label="Settings sections"></div>
+    <div class="sidebar-footer">
+      <label id="theme-group-label">Theme</label>
+      <div class="theme-switch" role="group" aria-labelledby="theme-group-label">
+        <button class="theme-btn" type="button" data-theme-choice="dark" aria-pressed="true">Dark</button>
+        <button class="theme-btn" type="button" data-theme-choice="light" aria-pressed="false">Light</button>
+        <button class="theme-btn" type="button" data-theme-choice="high_contrast" aria-pressed="false">High</button>
       </div>
     </div>
-    <div id="section-panels"></div>
-  </main>
+  </aside>
+
+  <div class="main-shell">
+    <header class="mobile-bar">
+      <button
+        id="btn-menu-toggle"
+        class="btn"
+        type="button"
+        aria-controls="sidebar"
+        aria-expanded="false"
+      >Menu</button>
+      <strong>Pico Settings</strong>
+      <button id="btn-mobile-export" class="btn" type="button">Export</button>
+    </header>
+
+    <main id="main-content">
+      <div id="status-banner" class="status-banner" role="status" aria-live="polite" hidden>
+        <span id="status-text"></span>
+        <button id="status-dismiss" class="btn" type="button" aria-label="Dismiss message">Dismiss</button>
+      </div>
+
+      <section id="onboarding-panel" class="onboarding-banner" aria-label="First-run setup" hidden>
+        <p id="onboarding-step" class="onboarding-meta">Step 1 of 4</p>
+        <h2 id="onboarding-title">Choose privacy mode</h2>
+        <p id="onboarding-desc">Select how Pico handles microphone activation before you start.</p>
+        <div id="onboarding-body" class="onboarding-body"></div>
+        <div class="onboarding-actions">
+          <button id="onboarding-back" class="btn" type="button" hidden>Back</button>
+          <button id="onboarding-next" class="btn btn-primary" type="button">Next step</button>
+          <button id="onboarding-skip" class="btn" type="button">Skip setup</button>
+        </div>
+      </section>
+
+      <div class="section-header">
+        <h2 id="section-title">Loading settings...</h2>
+        <div class="header-actions">
+          <button id="btn-reset-section" class="btn" type="button">Reset section</button>
+          <button id="btn-export" class="btn" type="button">Export JSON</button>
+        </div>
+      </div>
+
+      <div id="settings-list" class="settings-card" role="tabpanel" aria-labelledby="section-title">
+        <div class="state-block">
+          <span>Loading configuration...</span>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <dialog id="confirm-dialog" aria-labelledby="confirm-title" aria-describedby="confirm-desc">
+    <h2 id="confirm-title">Reset all settings?</h2>
+    <p id="confirm-desc">This restores all 17 sections to default values. This action cannot be undone.</p>
+    <div class="dialog-actions">
+      <button id="confirm-cancel" class="btn" type="button">Cancel</button>
+      <button id="confirm-accept" class="btn btn-danger" type="button">Reset all</button>
+    </div>
+  </dialog>
+
   <script src="app.js"></script>
 </body>
 </html>

@@ -1,3 +1,4 @@
+use crate::skydive::SkydiveController;
 use chrono::Utc;
 use pico_audio::BluetoothProfilePolicy;
 use pico_core::config::PicoConfig;
@@ -8,7 +9,7 @@ use pico_core::routing::{
     match_emergency_privacy_command, CancellationHandle, DecisionModelOutput,
     DecisionModelProvider, DecisionModelRequest, DeterministicCommandKind, ExecutionPath,
     FallbackPolicy, InferenceBudget, MediaAction, ModelCapabilities, ModelLocality, RoutingContext,
-    RoutingOutcome, ScrollDirection,
+    RoutingOutcome, ScrollDirection, SteeringAction,
 };
 use pico_core::session::{ClarificationState, Message, SessionId, ToolCall, ToolResult};
 use pico_core::tool_lifecycle::{
@@ -130,6 +131,26 @@ struct DecisionEngineProvider {
     recent_results: std::sync::Mutex<VecDeque<(String, DecisionResult)>>,
 }
 
+fn strip_context_markers(utterance: &str) -> &str {
+    let mut s = utterance.trim_end();
+    loop {
+        if let Some(idx) = s.rfind(" [context_app=") {
+            if s.ends_with(']') {
+                s = s[..idx].trim_end();
+                continue;
+            }
+        }
+        if let Some(idx) = s.rfind(" [context_file=") {
+            if s.ends_with(']') {
+                s = s[..idx].trim_end();
+                continue;
+            }
+        }
+        break;
+    }
+    s
+}
+
 impl DecisionEngineProvider {
     fn new(decision: Arc<DecisionEngine>, invocations: Arc<AtomicU64>) -> Self {
         Self {
@@ -150,7 +171,10 @@ impl DecisionEngineProvider {
 
     fn take_recent_by_utterance(&self, utterance: &str) -> Option<DecisionResult> {
         let mut guard = self.recent_results.lock().ok()?;
-        let pos = guard.iter().rposition(|(u, _)| u == utterance)?;
+        let target = strip_context_markers(utterance);
+        let pos = guard
+            .iter()
+            .rposition(|(u, _)| u == utterance || strip_context_markers(u) == target)?;
         guard.remove(pos).map(|(_, res)| res)
     }
 }
@@ -260,6 +284,7 @@ pub struct PicoRuntime {
     confirmation_mgr: Arc<ChannelConfirmationManager>,
     memory: Arc<MemoryManager>,
     voice: Arc<VoicePipeline>,
+    skydive: Arc<SkydiveController>,
     event_tx: broadcast::Sender<PicoEvent>,
     active_turn_cancels: std::sync::Mutex<HashMap<SessionId, Arc<AtomicBool>>>,
     last_observation_by_session: Arc<Mutex<HashMap<SessionId, String>>>,
@@ -427,6 +452,7 @@ impl PicoRuntime {
             confirmation_mgr,
             memory,
             voice,
+            skydive: Arc::new(SkydiveController::new()),
             event_tx,
             active_turn_cancels: std::sync::Mutex::new(HashMap::new()),
             last_observation_by_session: Arc::new(Mutex::new(HashMap::new())),
@@ -745,9 +771,33 @@ impl PicoRuntime {
             ..Default::default()
         };
 
+        let is_compound = total_sub_queries > 1;
+        if is_compound {
+            self.skydive.begin_workflow(total_sub_queries);
+        }
+
         for (q_idx, query) in sub_queries.iter().enumerate() {
             if turn_cancel.load(Ordering::Acquire) {
+                if is_compound {
+                    self.skydive.abort("Turn cancelled by user");
+                }
                 return Err(PicoError::Cancelled("Turn was cancelled by user".into()));
+            }
+
+            if is_compound {
+                if self.skydive.should_abort() {
+                    step_responses.push("Workflow aborted by steering command.".into());
+                    break;
+                }
+                if self.skydive.is_paused() {
+                    step_responses.push("Workflow paused by steering command.".into());
+                    break;
+                }
+                if self.skydive.take_skip_current() {
+                    step_responses.push(format!("Skipped step {}: {}", q_idx + 1, query));
+                    continue;
+                }
+                self.skydive.begin_step(q_idx + 1);
             }
 
             if q_idx >= 5 {
@@ -784,10 +834,16 @@ impl PicoRuntime {
             });
 
             let cancel_handle = CancellationHandle::new();
-            let outcome = self
-                .hybrid_orchestrator
-                .route(query, routing_ctx.clone(), budget, cancel_handle)
-                .await?;
+            let outcome = tokio::select! {
+                res = self.hybrid_orchestrator.route(query, routing_ctx.clone(), budget, cancel_handle.clone()) => res?,
+                _ = wait_until_cancelled(turn_cancel.clone()) => {
+                    cancel_handle.cancel();
+                    if is_compound {
+                        self.skydive.abort("Turn cancelled by user");
+                    }
+                    return Err(PicoError::Cancelled("Turn was cancelled during routing".into()));
+                }
+            };
             let rich_result = self.decision_provider.take_recent_by_utterance(query);
 
             match outcome {
@@ -964,6 +1020,10 @@ impl PicoRuntime {
             }
         }
 
+        if is_compound && !self.skydive.is_paused() && !self.skydive.should_abort() {
+            self.skydive.finish();
+        }
+
         let final_text = step_responses.join("\n\n");
         let effective_speak = speak_response && !all_deterministic;
         self.finalize_reply(sid, &final_text, effective_speak).await
@@ -1016,6 +1076,62 @@ impl PicoRuntime {
                     Err(e) => Ok(format!("Could not type text: {}", e)),
                 }
             }
+            DeterministicCommandKind::SendEnter => {
+                if let Ok(info) = self.automation.inspect_focused_control() {
+                    if !info.is_editable {
+                        return Ok(format!(
+                            "Focused control ({}) in {} is not editable; refused to send Enter.",
+                            info.control_role, info.app_name
+                        ));
+                    }
+                }
+                match self.automation.type_text_verified("\n") {
+                    Ok(res) if res.verified => Ok(format!("Sent Enter to {}.", res.target_app)),
+                    Ok(res) => Ok(format!(
+                        "Dispatched Enter to {} (readback unavailable).",
+                        res.target_app
+                    )),
+                    Err(e) => Ok(format!("Could not send Enter: {}", e)),
+                }
+            }
+            DeterministicCommandKind::NewLine => {
+                if let Ok(info) = self.automation.inspect_focused_control() {
+                    if !info.is_editable {
+                        return Ok(format!(
+                            "Focused control ({}) in {} is not editable; refused to insert newline.",
+                            info.control_role, info.app_name
+                        ));
+                    }
+                }
+                match self.automation.type_text_verified("\n") {
+                    Ok(res) if res.verified => {
+                        Ok(format!("Inserted newline in {}.", res.target_app))
+                    }
+                    Ok(res) => Ok(format!(
+                        "Dispatched newline to {} (readback unavailable).",
+                        res.target_app
+                    )),
+                    Err(e) => Ok(format!("Could not insert newline: {}", e)),
+                }
+            }
+            DeterministicCommandKind::SteeringControl { action } => match action {
+                SteeringAction::Pause => {
+                    self.skydive.pause("user steering pause");
+                    Ok("Workflow paused.".into())
+                }
+                SteeringAction::Resume => {
+                    self.skydive.resume();
+                    Ok("Workflow resumed.".into())
+                }
+                SteeringAction::SkipStep => {
+                    self.skydive.request_skip_current();
+                    Ok("Requested skipping the next workflow step.".into())
+                }
+                SteeringAction::AbortWorkflow => {
+                    self.skydive.abort("user steering abort");
+                    Ok("Workflow abort requested.".into())
+                }
+            },
             DeterministicCommandKind::SearchCurrentPage { query } => {
                 match self.automation.search_in_active_page(query) {
                     Ok(res) if res.dispatched => Ok(format!(
@@ -1618,6 +1734,10 @@ impl PicoRuntime {
         &self.voice
     }
 
+    pub fn skydive(&self) -> &Arc<SkydiveController> {
+        &self.skydive
+    }
+
     pub fn memory(&self) -> &Arc<MemoryManager> {
         &self.memory
     }
@@ -1831,6 +1951,25 @@ mod host_platform_ingestion_tests {
     fn foreign_platform_tools_are_rejected_before_indexing() {
         assert!(tool_os_for_host("linux.filesystem.list_directory", "windows").is_err());
         assert!(tool_os_for_host("windows.filesystem.list_directory", "linux").is_err());
+    }
+
+    #[test]
+    fn decision_provider_matches_utterance_with_context_markers() {
+        let decision = Arc::new(DecisionEngine::new(
+            pico_core::config::DecisionConfig::default(),
+        ));
+        let provider = DecisionEngineProvider::new(decision, Arc::new(AtomicU64::new(0)));
+        provider.record_result(
+            "close that window [context_app=Firefox] [context_file=notes.txt]".into(),
+            DecisionResult::DirectConversation {
+                response: "matched".into(),
+            },
+        );
+        let found = provider.take_recent_by_utterance("close that window");
+        assert!(matches!(
+            found,
+            Some(DecisionResult::DirectConversation { response }) if response == "matched"
+        ));
     }
 }
 

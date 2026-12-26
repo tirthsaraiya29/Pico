@@ -4,10 +4,12 @@
 pub mod calibration;
 pub mod embeddings;
 pub mod ranking;
+pub mod system_one;
 
 pub use calibration::{CalibrationMetrics, Calibrator, PlattParameters};
 pub use embeddings::{EmbeddingVector, SemanticEmbedder, EMBEDDING_DIM};
 pub use ranking::{CrossEncoderRanker, MultiFeatureRanker, RankingWeights};
+pub use system_one::{DecisionQuestion, SystemOneEngine, TypedDecision, UiElementLabel};
 
 #[cfg(test)]
 mod tests {

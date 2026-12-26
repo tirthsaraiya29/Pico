@@ -42,3 +42,8 @@ dist/
 node_modules/
 .env
 .env.local
+.swarm/
+.swarm-worktrees/
+.opencode/
+*.corrupt.*
+pico_benchmark_report.json

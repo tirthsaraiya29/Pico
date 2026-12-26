@@ -322,6 +322,14 @@ async fn dispatch_request(
         },
         IpcRequest::SetVoicePaused { paused } => {
             shared.voice_paused.store(paused, Ordering::SeqCst);
+            {
+                let mut st = shared.status.lock().await;
+                *st = if paused {
+                    "Paused".into()
+                } else {
+                    "Ready".into()
+                };
+            }
             if paused {
                 runtime.voice().interrupt_playback();
             }

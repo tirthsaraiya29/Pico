@@ -70,7 +70,10 @@ jobs:
           fi
           if command -v node >/dev/null 2>&1; then
             node --check api/submit.js
+            node --check apps/pico-desktop/ui/app.js
           fi
+          test -f crates/pico-inference/src/system_one.rs
+          test -f crates/pico-orchestrator/src/skydive.rs
 
       - name: Verify consolidated release bundle contract
         shell: bash

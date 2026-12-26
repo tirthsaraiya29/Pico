@@ -115,9 +115,9 @@ impl MultiFeatureRanker {
             let exact = c_tokens.iter().any(|ct| ct == qw);
             if exact {
                 lexical_matches += 1.0;
-            } else if qw.len() >= 4 {
-                let stem = &qw[..qw.len().min(4)];
-                if c_tokens.iter().any(|ct| ct.starts_with(stem)) {
+            } else if qw.chars().count() >= 4 {
+                let stem: String = qw.chars().take(4).collect();
+                if c_tokens.iter().any(|ct| ct.starts_with(&stem)) {
                     lexical_matches += 0.7;
                 }
             }
@@ -283,5 +283,21 @@ mod tests {
             "Runner-up competing candidate must not claim near-certainty: {}",
             ranked[1].probability
         );
+    }
+
+    #[test]
+    fn test_score_candidate_handles_multibyte_unicode() {
+        let ranker = MultiFeatureRanker::default();
+        let (raw, sem, lex) = ranker.score_candidate(
+            "café résumé 日本語",
+            "docs.search_résumé",
+            "Search café notes and 日本語 documents",
+            0.8,
+            0.7,
+        );
+        assert!(raw.is_finite());
+        assert!((0.0..=1.0).contains(&sem));
+        assert!((0.0..=1.0).contains(&lex));
+        assert!(lex > 0.0);
     }
 }

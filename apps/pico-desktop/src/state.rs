@@ -211,7 +211,23 @@ impl CompanionState {
         let Ok(raw) = std::fs::read_to_string(path) else {
             return Self::default();
         };
-        let mut loaded: Self = serde_json::from_str(&raw).unwrap_or_default();
+        let mut loaded: Self = match serde_json::from_str(&raw) {
+            Ok(state) => state,
+            Err(_) => {
+                // Preserve corrupt state instead of silently overwriting user data on next save.
+                let ts = Utc::now().format("%Y%m%dT%H%M%SZ");
+                let backup_name = path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .map(|n| format!("{n}.corrupt.{ts}"))
+                    .unwrap_or_else(|| format!("companion_state.json.corrupt.{ts}"));
+                let backup_path = path.with_file_name(backup_name);
+                if std::fs::rename(path, &backup_path).is_err() {
+                    let _ = std::fs::copy(path, &backup_path);
+                }
+                return Self::default();
+            }
+        };
         loaded.reconcile_clock(Utc::now(), &Local::now().format("%Y-%m-%d").to_string());
         loaded.refresh_stash_existence();
         loaded
@@ -658,5 +674,36 @@ mod tests {
         let trunc = st.add_stash_text_or_url_checked(&huge).unwrap();
         assert!(trunc.truncated);
         assert!(st.stash[0].payload.chars().count() <= 65_536);
+    }
+
+    #[test]
+    fn test_corrupt_state_is_backed_up_before_returning_default() {
+        let dir = std::env::temp_dir().join(format!(
+            "pico_corrupt_state_test_{}",
+            Utc::now().timestamp_nanos_opt().unwrap_or(0)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("companion_state.json");
+        std::fs::write(&path, "{ not valid json").unwrap();
+
+        let loaded = CompanionState::load_or_default(&path);
+        assert_eq!(loaded.active_tab, ActiveTab::Media);
+        assert!(loaded.compact_mode);
+        assert!(loaded.timers.is_empty());
+
+        let backups: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .starts_with("companion_state.json.corrupt.")
+            })
+            .collect();
+        assert_eq!(backups.len(), 1, "Expected one corrupt state backup file");
+        let content = std::fs::read_to_string(backups[0].path()).unwrap();
+        assert_eq!(content, "{ not valid json");
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

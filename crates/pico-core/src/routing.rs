@@ -103,6 +103,15 @@ pub enum MediaAction {
     MuteToggle,
 }
 
+/// Mid-workflow steering controls for active agent or orchestration runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SteeringAction {
+    Pause,
+    Resume,
+    SkipStep,
+    AbortWorkflow,
+}
+
 /// Deterministic command payload routed without LLM inference.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum DeterministicCommandKind {
@@ -111,6 +120,8 @@ pub enum DeterministicCommandKind {
     TypeText {
         text: String,
     },
+    SendEnter,
+    NewLine,
     SearchCurrentPage {
         query: String,
     },
@@ -136,6 +147,9 @@ pub enum DeterministicCommandKind {
     },
     MediaControl {
         action: MediaAction,
+    },
+    SteeringControl {
+        action: SteeringAction,
     },
     Custom {
         action_id: String,

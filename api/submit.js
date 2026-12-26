@@ -3,10 +3,10 @@
 // stores contact details privately. Security vulnerability reports never become public issues.
 //
 // Required environment variables (set in Vercel project settings, never committed):
-//   GITHUB_TOKEN        — fine-grained token with "Issues: Read & write" on tirthsaraiya29/Pico
-//   PRIVATE_REPO_TOKEN  — (optional) token with repo scope on private contacts repository;
+//   GITHUB_TOKEN        : fine-grained token with "Issues: Read & write" on tirthsaraiya29/Pico
+//   PRIVATE_REPO_TOKEN  : (optional) token with repo scope on private contacts repository;
 //                         falls back to GITHUB_TOKEN if unset
-//   CONTACTS_REPO       — (optional) private repo for contact storage,
+//   CONTACTS_REPO       : (optional) private repo for contact storage,
 //                         default "tirthsaraiya29/pico-submissions" (must be private)
 
 const REPO = 'tirthsaraiya29/Pico';
@@ -68,15 +68,26 @@ function cleanStr(v, max = MAX_FIELD) {
   return v.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '').trim().slice(0, max);
 }
 
+const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
 function mdEsc(s) {
-  // Prevent Markdown/HTML injection into issue bodies
-  return String(s == null ? '' : s).replace(/^#/gm, '#​').replace(/</g, '&lt;');
+  return String(s == null ? '' : s)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/^([#>*+\-])/gm, '\\$1');
 }
 
 function checkRate(ip) {
   const now = Date.now();
+  // Prune expired buckets before insert to keep per-instance memory bounded.
+  for (const [key, entry] of rateMap.entries()) {
+    if (now - entry.start > RATE_WINDOW_MS) {
+      rateMap.delete(key);
+    }
+  }
   const rec = rateMap.get(ip);
-  if (!rec || now - rec.start > RATE_WINDOW_MS) {
+  if (!rec) {
     rateMap.set(ip, { start: now, n: 1 });
     return { ok: true };
   }
@@ -100,30 +111,30 @@ function buildBody(category, f, credit) {
   const lines = [];
 
   if (category === 'bug') {
-    lines.push('### Affected component', f.component || '_not provided_', '');
+    lines.push('### Affected component', f.component ? mdEsc(f.component) : '_not provided_', '');
     lines.push('### Describe the bug', mdEsc(f.description), '');
     lines.push('### Steps to reproduce', mdEsc(f.reproduce), '');
     lines.push('### Expected behaviour', mdEsc(f.expected), '');
     lines.push('### Actual behaviour', mdEsc(f.actual), '');
-    lines.push('### Pico version or commit', f.version || '_not provided_', '');
-    lines.push('### Operating System & Hardware', f.os_env || '_not provided_', '');
-    lines.push('### Audio environment', f.audio_env || '_not provided_', '');
-    lines.push('### Logs and terminal output', mdEsc(f.logs || '_not provided_'), '');
-    lines.push('### Additional context', mdEsc(f.additional || '_not provided_'), '');
+    lines.push('### Pico version or commit', f.version ? mdEsc(f.version) : '_not provided_', '');
+    lines.push('### Operating System & Hardware', f.os_env ? mdEsc(f.os_env) : '_not provided_', '');
+    lines.push('### Audio environment', f.audio_env ? mdEsc(f.audio_env) : '_not provided_', '');
+    lines.push('### Logs and terminal output', f.logs ? mdEsc(f.logs) : '_not provided_', '');
+    lines.push('### Additional context', f.additional ? mdEsc(f.additional) : '_not provided_', '');
     if (creditLine) lines.push(creditLine);
     lines.push('_Submitted via the Pico website issue submission portal._');
   } else if (category === 'feature') {
     lines.push('### Problem or use case', mdEsc(f.problem), '');
     lines.push('### Proposed solution', mdEsc(f.solution), '');
-    lines.push('### Relevant component', f.component || '_not provided_', '');
-    lines.push('### Alternatives considered', mdEsc(f.alternatives || '_not provided_'), '');
-    lines.push('### Additional context', mdEsc(f.additional || '_not provided_'), '');
+    lines.push('### Relevant component', f.component ? mdEsc(f.component) : '_not provided_', '');
+    lines.push('### Alternatives considered', f.alternatives ? mdEsc(f.alternatives) : '_not provided_', '');
+    lines.push('### Additional context', f.additional ? mdEsc(f.additional) : '_not provided_', '');
     if (creditLine) lines.push(creditLine);
     lines.push('_Submitted via the Pico website issue submission portal._');
   } else {
     lines.push('### Your message', mdEsc(f.message), '');
-    lines.push('### Suggestions or feedback', mdEsc(f.feedback || '_not provided_'), '');
-    lines.push('### Acknowledgements', f.ack ? '- [x] No sensitive passwords, private keys, tokens, or confidential data included.' : '- [ ] (missing)', '');
+    lines.push('### Suggestions or feedback', f.feedback ? mdEsc(f.feedback) : '_not provided_', '');
+    lines.push('### Acknowledgements', f.ack === 'true' ? '- [x] No sensitive passwords, private keys, tokens, or confidential data included.' : '- [ ] (missing)', '');
     if (creditLine) lines.push(creditLine);
     lines.push('_Submitted via the Pico website issue submission portal._');
   }
@@ -223,8 +234,12 @@ module.exports = async (req, res) => {
   }
 
   const fields = body.fields && typeof body.fields === 'object' ? body.fields : {};
-  const f = {};
-  for (const k of Object.keys(fields)) f[cleanStr(k, 40)] = cleanStr(fields[k]);
+  const f = Object.create(null);
+  for (const k of Object.keys(fields)) {
+    const key = cleanStr(k, 40);
+    if (!key || FORBIDDEN_KEYS.has(key)) continue;
+    f[key] = typeof fields[k] === 'boolean' ? (fields[k] ? 'true' : '') : cleanStr(fields[k]);
+  }
 
   const email = cleanStr(body.contact_email, 200);
   const phone = cleanStr(body.contact_phone, 30);
@@ -253,8 +268,8 @@ module.exports = async (req, res) => {
 
       const detail = [
         `Ref: ${ref}`,
-        `Affected component: ${f.component || 'unspecified'}`,
-        `Reproducible: ${f.reproducible || 'unspecified'}`,
+        `Affected component: ${mdEsc(f.component || 'unspecified')}`,
+        `Reproducible: ${mdEsc(f.reproducible || 'unspecified')}`,
         '',
         '### Description',
         mdEsc(f.description || 'not provided'),

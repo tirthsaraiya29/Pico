@@ -125,7 +125,18 @@ fn default_config_path() -> PathBuf {
 
 fn load_or_default_config(path: &Path) -> PicoConfig {
     if path.exists() {
-        PicoConfig::load_from_file(path).unwrap_or_default()
+        match PicoConfig::load_from_file(path) {
+            Ok(cfg) => cfg,
+            Err(err) => {
+                warn!(path = %path.display(), error = %err, "Failed to parse config; falling back to defaults");
+                eprintln!(
+                    "Warning: failed to load config '{}': {}. Using defaults.",
+                    path.display(),
+                    err
+                );
+                PicoConfig::default()
+            }
+        }
     } else {
         PicoConfig::default()
     }
@@ -217,7 +228,10 @@ fn spawn_background_daemon(config_path: &Path) -> std::result::Result<(), String
         }
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
-    Ok(())
+    Err(format!(
+        "Pico daemon did not become reachable within 2s; check log file {}",
+        log_path.display()
+    ))
 }
 
 #[cfg(unix)]

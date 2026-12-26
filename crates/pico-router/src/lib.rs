@@ -1,7 +1,7 @@
 use pico_core::routing::{
     match_emergency_privacy_command, DeterministicBypassFlags, DeterministicCommandKind,
     DeterministicIntentRouter, DeterministicRouteMatch, ExecutionPath, MediaAction, RoutePriority,
-    RouteTrace, RoutingContext, ScrollDirection,
+    RouteTrace, RoutingContext, ScrollDirection, SteeringAction,
 };
 use serde::{Deserialize, Serialize};
 use std::time::Instant;
@@ -177,6 +177,34 @@ fn match_exact_command(
         "paste" | "paste here" | "paste this" => (DeterministicCommandKind::PasteClipboard, false),
         "select all" => (DeterministicCommandKind::SelectAll, false),
         "undo" => (DeterministicCommandKind::Undo, false),
+        "send it" | "enter" | "press enter" | "submit" => {
+            (DeterministicCommandKind::SendEnter, false)
+        }
+        "new line" | "next line" => (DeterministicCommandKind::NewLine, false),
+        "pause workflow" | "pause agent" => (
+            DeterministicCommandKind::SteeringControl {
+                action: SteeringAction::Pause,
+            },
+            false,
+        ),
+        "resume workflow" | "resume agent" => (
+            DeterministicCommandKind::SteeringControl {
+                action: SteeringAction::Resume,
+            },
+            false,
+        ),
+        "skip that" | "skip step" | "skip that step" => (
+            DeterministicCommandKind::SteeringControl {
+                action: SteeringAction::SkipStep,
+            },
+            false,
+        ),
+        "abort workflow" | "abort agent" | "cancel workflow" => (
+            DeterministicCommandKind::SteeringControl {
+                action: SteeringAction::AbortWorkflow,
+            },
+            false,
+        ),
         "minimize" | "minimize window" | "minimize this window" | "minimise this window" => {
             (DeterministicCommandKind::MinimizeActiveWindow, false)
         }
@@ -313,14 +341,14 @@ fn match_contextual_command(
         }
     }
 
-    for prefix in ["switch to ", "focus ", "activate "] {
+    for prefix in ["switch to ", "go to ", "focus ", "activate "] {
         if let Some(target) = normalized.strip_prefix(prefix) {
             let target = target.trim();
             if !target.is_empty() {
                 return Some(DeterministicRouteMatch {
                     priority: RoutePriority::ContextualDeterministic,
                     command: DeterministicCommandKind::SwitchApplication {
-                        target: target.to_string(),
+                        target: normalize_app_alias(target),
                     },
                     bypass: DeterministicBypassFlags::full_bypass(),
                     requires_confirmation: false,
@@ -336,7 +364,7 @@ fn match_contextual_command(
                 return Some(DeterministicRouteMatch {
                     priority: RoutePriority::ContextualDeterministic,
                     command: DeterministicCommandKind::LaunchApplication {
-                        target: target.to_string(),
+                        target: normalize_app_alias(target),
                     },
                     bypass: DeterministicBypassFlags::full_bypass(),
                     requires_confirmation: false,
@@ -358,11 +386,29 @@ fn match_contextual_command(
     None
 }
 
+/// Maps spoken multi-agent and desktop app aliases to canonical executable/app identifiers.
+pub fn normalize_app_alias(target: &str) -> String {
+    match target.trim().to_lowercase().as_str() {
+        "open code" | "opencode" => "opencode",
+        "claude code" | "claude-code" => "claude-code",
+        "vs code" | "vscode" | "visual studio code" => "code",
+        "apple notes" | "notes" => "notes",
+        "codex" => "codex",
+        "cursor" => "cursor",
+        "slack" => "slack",
+        "perplexity" => "perplexity",
+        other => return other.to_string(),
+    }
+    .to_string()
+}
+
 fn command_label(cmd: &DeterministicCommandKind) -> &'static str {
     match cmd {
         DeterministicCommandKind::EmergencyMuteMicrophone => "emergency.mute_microphone",
         DeterministicCommandKind::EmergencyStopListening => "emergency.stop_listening",
         DeterministicCommandKind::TypeText { .. } => "edit.type_text",
+        DeterministicCommandKind::SendEnter => "edit.send_enter",
+        DeterministicCommandKind::NewLine => "edit.new_line",
         DeterministicCommandKind::SearchCurrentPage { .. } => "browser.search_page",
         DeterministicCommandKind::CopySelection => "edit.copy",
         DeterministicCommandKind::PasteClipboard => "edit.paste",
@@ -378,6 +424,7 @@ fn command_label(cmd: &DeterministicCommandKind) -> &'static str {
         DeterministicCommandKind::OpenSettings => "app.open_settings",
         DeterministicCommandKind::LaunchApplication { .. } => "app.launch",
         DeterministicCommandKind::MediaControl { .. } => "media.control",
+        DeterministicCommandKind::SteeringControl { .. } => "workflow.steering",
         DeterministicCommandKind::Custom { .. } => "custom.deterministic",
     }
 }
@@ -489,5 +536,79 @@ mod tests {
                 &ctx
             )
             .is_none());
+    }
+
+    #[test]
+    fn infina_loop_and_multi_agent_aliases_route_deterministically() {
+        let router = PicoDeterministicRouter::default();
+        let ctx = RoutingContext::default();
+
+        for phrase in ["send it", "enter", "press enter", "submit"] {
+            let dec = router.route_with_trace(phrase, &ctx).unwrap();
+            assert_eq!(dec.matched.command, DeterministicCommandKind::SendEnter);
+            assert_eq!(dec.trace.command_kind, "edit.send_enter");
+        }
+        for phrase in ["new line", "next line"] {
+            let dec = router.route_with_trace(phrase, &ctx).unwrap();
+            assert_eq!(dec.matched.command, DeterministicCommandKind::NewLine);
+            assert_eq!(dec.trace.command_kind, "edit.new_line");
+        }
+
+        let cases = [
+            ("go to open code", "opencode"),
+            ("switch to claude code", "claude-code"),
+            ("focus vs code", "code"),
+            ("go to apple notes", "notes"),
+            ("switch to cursor", "cursor"),
+            ("focus slack", "slack"),
+            ("go to perplexity", "perplexity"),
+            ("switch to codex", "codex"),
+        ];
+        for (phrase, expected) in cases {
+            let dec = router.route_with_trace(phrase, &ctx).unwrap();
+            assert_eq!(
+                dec.matched.command,
+                DeterministicCommandKind::SwitchApplication {
+                    target: expected.to_string(),
+                }
+            );
+        }
+
+        let launch = router.route_with_trace("open vs code", &ctx).unwrap();
+        assert_eq!(
+            launch.matched.command,
+            DeterministicCommandKind::LaunchApplication {
+                target: "code".to_string(),
+            }
+        );
+    }
+
+    #[test]
+    fn skydive_steering_controls_route_deterministically() {
+        let router = PicoDeterministicRouter::default();
+        let ctx = RoutingContext::default();
+
+        let cases = [
+            ("pause workflow", SteeringAction::Pause),
+            ("pause agent", SteeringAction::Pause),
+            ("resume workflow", SteeringAction::Resume),
+            ("resume agent", SteeringAction::Resume),
+            ("skip that", SteeringAction::SkipStep),
+            ("skip step", SteeringAction::SkipStep),
+            ("skip that step", SteeringAction::SkipStep),
+            ("abort workflow", SteeringAction::AbortWorkflow),
+            ("abort agent", SteeringAction::AbortWorkflow),
+            ("cancel workflow", SteeringAction::AbortWorkflow),
+        ];
+        for (phrase, expected_action) in cases {
+            let dec = router.route_with_trace(phrase, &ctx).unwrap();
+            assert_eq!(
+                dec.matched.command,
+                DeterministicCommandKind::SteeringControl {
+                    action: expected_action,
+                }
+            );
+            assert_eq!(dec.trace.command_kind, "workflow.steering");
+        }
     }
 }

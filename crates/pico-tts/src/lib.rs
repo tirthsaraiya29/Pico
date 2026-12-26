@@ -78,10 +78,42 @@ impl PronunciationDictionary {
     }
 
     pub fn apply(&self, text: &str) -> String {
-        let mut out = text.to_string();
-        for (k, v) in &self.replacements {
-            if out.contains(k.as_str()) {
-                out = out.replace(k.as_str(), v.as_str());
+        let mut entries: Vec<(&str, &str)> = self
+            .replacements
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.as_str()))
+            .collect();
+        // Match longer keys first so e.g. "AT-SPI" wins over any shorter prefix.
+        entries.sort_by_key(|a| std::cmp::Reverse(a.0.len()));
+
+        let mut out = String::with_capacity(text.len());
+        let mut i = 0;
+        while i < text.len() {
+            let rest = &text[i..];
+            let prev_is_alnum = text[..i]
+                .chars()
+                .last()
+                .is_some_and(|c| c.is_alphanumeric());
+
+            let matched = if prev_is_alnum {
+                None
+            } else {
+                entries.iter().find(|(k, _)| {
+                    if !rest.starts_with(*k) {
+                        return false;
+                    }
+                    let after = &rest[k.len()..];
+                    !after.chars().next().is_some_and(|c| c.is_alphanumeric())
+                })
+            };
+
+            if let Some((k, v)) = matched {
+                out.push_str(v);
+                i += k.len();
+            } else {
+                let ch = rest.chars().next().unwrap();
+                out.push(ch);
+                i += ch.len_utf8();
             }
         }
         out
@@ -236,5 +268,15 @@ mod tests {
             .unwrap_err();
         assert!(matches!(err, PicoError::Cancelled(_)));
         assert!(!barge.is_speaking());
+    }
+
+    #[test]
+    fn pronunciation_dictionary_respects_word_boundaries() {
+        let dict = PronunciationDictionary::default();
+        assert_eq!(dict.apply("CLIENT CLICK IPCONFIG"), "CLIENT CLICK IPCONFIG");
+        assert_eq!(
+            dict.apply("Use the CLI, IPC, and AT-SPI (CLI)."),
+            "Use the C L I, I P C, and A T S P I (C L I)."
+        );
     }
 }

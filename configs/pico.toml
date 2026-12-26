@@ -3,7 +3,7 @@
 # Cross-platform local execution on Windows 11 and Linux
 
 [decision]
-model_version = "pico-decision-v1.0.0"
+model_version = "pico-decision-v2.0.0"
 confidence_threshold = 0.60
 max_candidates = 15
 enable_cross_encoder = true                 # Enables multi-feature candidate ranking pass
@@ -49,7 +49,12 @@ policy_mode = "Strict"                      # Options: "Strict", "Permissive"
 allowed_directories = ["."]
 blocked_directories = [
     "C:\\Windows",
-    "C:\\Windows\\System32"
+    "C:\\Windows\\System32",
+    "/etc",
+    "/usr",
+    "/boot",
+    "/sys",
+    "/proc"
 ]
 require_confirmation_for_shell = true
 audit_log_path = "logs/security_audit.jsonl"

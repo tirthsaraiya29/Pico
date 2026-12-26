@@ -1,267 +1,862 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#090c0b">
-  <title>Pico — A quieter kind of intelligence</title>
-  <meta name="description" content="A local-first desktop assistant engineered in Rust. Deterministic tool routing, a private voice pipeline, platform-native actions and a lightweight companion for Windows and Linux.">
-  <meta property="og:title" content="Pico — A quieter kind of intelligence">
-  <meta property="og:description" content="Local by design. Precise by architecture. Built in Rust for Windows and Linux.">
+  <meta name="theme-color" content="#0e1210" id="theme-color-meta">
+  <title>Pico: Local-first voice assistant for Windows and Linux</title>
+  <meta name="description" content="Native Rust desktop voice assistant for Windows 11 and Linux. Zero-key deterministic commands, local Jev-2 System-1 routing, and Skydive live steering with no LLM in the loop.">
+  <meta property="og:title" content="Pico: Local-first voice assistant for Windows and Linux">
+  <meta property="og:description" content="Zero-key voice routing, local Jev-2 System-1 decisions, and Skydive live steering. Built in Rust.">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://tirthsaraiya29.github.io/Pico/">
   <link rel="canonical" href="https://tirthsaraiya29.github.io/Pico/">
-  <meta name="color-scheme" content="dark">
+  <meta name="color-scheme" content="dark light">
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem('pico-theme');
+        if (saved === 'light' || saved === 'dark') {
+          document.documentElement.setAttribute('data-theme', saved);
+        }
+      } catch (e) {}
+    })();
+  </script>
   <style>
-    :root {
-      --bg: #090c0b;
-      --panel: #111715;
-      --panel-2: #171f1b;
-      --panel-3: #202b24;
-      --line: rgba(224, 245, 224, .12);
-      --line-strong: rgba(224, 245, 224, .22);
-      --text: #eff5ec;
-      --muted: #a4b2a6;
-      --dim: #718074;
-      --acid: #c6f36b;
-      --acid-2: #93c94e;
-      --cyan: #94d6c7;
-      --orange: #f3a975;
-      --danger: #f08f84;
+    :root,
+    [data-theme="dark"] {
+      --bg: #0e1210;
+      --surface: #151b18;
+      --surface-alt: #1b221e;
+      --border: #2a342e;
+      --ink: #edf2ee;
+      --muted: #9ca9a0;
+      --accent: #8fd14f;
+      --accent-ink: #0e1210;
+      --danger: #e57373;
+      --warn: #e0b25c;
+      --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
       --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-      --sans: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-      --wrap: 1240px;
-      --radius: 20px;
-      --shadow: 0 30px 100px rgba(0,0,0,.35);
+      --r-ctrl: 6px;
+      --r-panel: 10px;
+      --wrap: 1180px;
     }
+
+    [data-theme="light"] {
+      --bg: #f5f7f4;
+      --surface: #ffffff;
+      --surface-alt: #edf1ec;
+      --border: #c6d0c8;
+      --ink: #131915;
+      --muted: #4c594f;
+      --accent: #2e7d32;
+      --accent-ink: #ffffff;
+      --danger: #b71c1c;
+      --warn: #8a5a00;
+    }
+
     * { box-sizing: border-box; }
-    html { scroll-behavior: smooth; background: var(--bg); }
+
+    html {
+      scroll-behavior: smooth;
+      background: var(--bg);
+      color: var(--ink);
+    }
+
     body {
       margin: 0;
-      color: var(--text);
-      background:
-        radial-gradient(ellipse at 78% 4%, rgba(125, 176, 88, .11), transparent 32rem),
-        radial-gradient(ellipse at 2% 35%, rgba(92, 149, 135, .07), transparent 36rem),
-        var(--bg);
       font-family: var(--sans);
+      font-size: 16px;
       line-height: 1.55;
+      background: var(--bg);
+      color: var(--ink);
       -webkit-font-smoothing: antialiased;
-      overflow-x: hidden;
     }
-    a { color: inherit; text-decoration: none; }
-    a:hover { color: var(--acid); }
-    button, input, select, textarea { font: inherit; }
-    button, a, input, select, textarea { -webkit-tap-highlight-color: transparent; }
-    a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible {
-      outline: 2px solid var(--acid);
-      outline-offset: 4px;
+
+    a {
+      color: inherit;
+      text-decoration: none;
     }
-    ::selection { color: #10150d; background: var(--acid); }
-    .skip-link { position: absolute; top: -100px; left: 20px; z-index: 999; padding: 12px 16px; background: var(--acid); color: #10150d; border-radius: 10px; }
+
+    a:hover { color: var(--accent); }
+
+    button, input, select, textarea {
+      font: inherit;
+      color: inherit;
+    }
+
+    :focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+
+    .skip-link {
+      position: absolute;
+      left: 16px;
+      top: -80px;
+      z-index: 200;
+      padding: 10px 14px;
+      border-radius: var(--r-ctrl);
+      background: var(--accent);
+      color: var(--accent-ink);
+      font-weight: 600;
+    }
+
     .skip-link:focus { top: 12px; }
-    .wrap { width: min(var(--wrap), calc(100% - 48px)); margin: 0 auto; }
+
+    .wrap {
+      width: min(var(--wrap), calc(100% - 40px));
+      margin: 0 auto;
+    }
+
     .mono { font-family: var(--mono); }
-    .tiny-label { color: var(--dim); font: 10px/1.3 var(--mono); text-transform: uppercase; letter-spacing: .16em; }
+
+    /* Header */
     .topbar {
-      position: sticky; top: 0; z-index: 100;
-      border-bottom: 1px solid var(--line);
-      background: rgba(9,12,11,.82);
-      backdrop-filter: blur(20px);
+      position: sticky;
+      top: 0;
+      z-index: 100;
+      background: var(--bg);
+      border-bottom: 1px solid var(--border);
     }
-    .topbar-inner { min-height: 76px; display: flex; align-items: center; justify-content: space-between; gap: 24px; }
-    .brand { display: inline-flex; align-items: center; gap: 12px; font-weight: 760; letter-spacing: -.04em; font-size: 20px; }
-    .brand-mark { width: 30px; height: 30px; display: grid; place-items: center; border-radius: 10px; background: var(--acid); color: #10150d; position: relative; overflow: hidden; }
-    .brand-mark:before, .brand-mark:after { content: ""; position: absolute; border: 2px solid #10150d; border-radius: 50%; width: 12px; height: 12px; }
-    .brand-mark:after { width: 22px; height: 22px; opacity: .42; }
-    .nav { display: flex; align-items: center; gap: 30px; color: var(--muted); font-size: 13px; }
-    .nav a { transition: color .2s ease; }
-    .nav a:hover { color: var(--text); }
-    .nav-cta, .button {
-      min-height: 44px; display: inline-flex; justify-content: center; align-items: center; gap: 9px;
-      padding: 0 18px; border-radius: 999px; font-size: 13px; font-weight: 700;
-      transition: transform .2s ease, background .2s ease, border-color .2s ease;
+
+    .topbar-inner {
+      min-height: 64px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
     }
-    .nav-cta, .button-primary { background: var(--acid); color: #11170d; }
-    .nav-cta:hover, .button-primary:hover { color: #11170d; background: #d5fa8a; transform: translateY(-2px); }
-    .button-secondary { border: 1px solid var(--line-strong); background: rgba(255,255,255,.025); color: var(--text); }
-    .button-secondary:hover { border-color: rgba(198,243,107,.55); color: var(--acid); transform: translateY(-2px); }
-    .arrow { font-size: 17px; line-height: 0; }
 
-    .hero { position: relative; padding: 108px 0 86px; display: grid; grid-template-columns: minmax(0, 1.02fr) minmax(440px, .98fr); gap: 70px; align-items: center; }
-    .hero:before { content: ""; pointer-events: none; position: absolute; width: 630px; height: 630px; border-radius: 50%; border: 1px solid rgba(198,243,107,.055); left: -420px; top: 10px; box-shadow: 0 0 0 70px rgba(198,243,107,.018), 0 0 0 150px rgba(198,243,107,.012); }
-    .eyebrow { display: inline-flex; align-items: center; gap: 10px; color: var(--cyan); font: 11px var(--mono); text-transform: uppercase; letter-spacing: .14em; margin-bottom: 24px; }
-    .live-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--acid); box-shadow: 0 0 12px rgba(198,243,107,.65); }
-    h1 { margin: 0; max-width: 720px; font-size: clamp(3.7rem, 7vw, 6.9rem); line-height: .94; letter-spacing: -.085em; font-weight: 670; }
-    h1 .accent { color: var(--acid); }
-    .hero-copy { color: var(--muted); font-size: 17px; max-width: 590px; line-height: 1.75; margin: 28px 0 30px; }
-    .hero-actions { display: flex; flex-wrap: wrap; gap: 12px; }
-    .hero-foot { display: flex; flex-wrap: wrap; gap: 22px; margin-top: 35px; color: var(--dim); font: 10px var(--mono); text-transform: uppercase; letter-spacing: .11em; }
-    .hero-foot span { display: inline-flex; align-items: center; gap: 8px; }
-    .hero-foot b { color: var(--acid); font-weight: 500; }
-
-    .console {
-      position: relative; isolation: isolate; min-height: 520px; border: 1px solid rgba(198,243,107,.23);
-      border-radius: 28px; overflow: hidden; background: linear-gradient(145deg, rgba(24,34,27,.92), rgba(12,17,14,.97) 62%);
-      box-shadow: var(--shadow), inset 0 1px 0 rgba(255,255,255,.035);
+    .brand {
+      font-weight: 700;
+      font-size: 1.125rem;
+      letter-spacing: -0.02em;
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      min-height: 44px;
     }
-    .console:before { content: ""; position: absolute; inset: 0; z-index: -1; background-image: linear-gradient(rgba(201,245,190,.035) 1px, transparent 1px), linear-gradient(90deg, rgba(201,245,190,.035) 1px, transparent 1px); background-size: 36px 36px; mask-image: linear-gradient(to bottom, black, transparent 88%); }
-    .console-head { display: flex; justify-content: space-between; align-items: center; padding: 20px 22px; border-bottom: 1px solid var(--line); }
-    .console-status { display: flex; align-items: center; gap: 8px; font: 10px var(--mono); color: var(--muted); text-transform: uppercase; letter-spacing: .1em; }
-    .console-status i { width: 6px; height: 6px; background: var(--acid); border-radius: 50%; box-shadow: 0 0 10px rgba(198,243,107,.7); }
-    .console-content { display: grid; grid-template-columns: 1fr 160px; gap: 12px; min-height: 352px; padding: 24px; }
-    .orb-area { display: grid; place-items: center; position: relative; min-height: 310px; }
-    .orb { width: 212px; height: 212px; border-radius: 50%; position: relative; display: grid; place-items: center; background: radial-gradient(circle, rgba(198,243,107,.2) 0, rgba(198,243,107,.06) 42%, rgba(198,243,107,.015) 69%, transparent 70%); border: 1px solid rgba(198,243,107,.22); box-shadow: 0 0 80px rgba(146,201,90,.13), inset 0 0 30px rgba(198,243,107,.08); }
-    .orb:before, .orb:after { content: ""; position: absolute; border: 1px solid rgba(198,243,107,.22); border-radius: 50%; inset: -27px; animation: orbit 22s linear infinite; }
-    .orb:after { inset: -51px; border-color: rgba(148,214,199,.12); animation-direction: reverse; animation-duration: 36s; }
-    .orb-core { width: 88px; height: 88px; display: grid; place-items: center; border-radius: 50%; background: linear-gradient(145deg, #d8ff91, #85b94e); color: #13190d; box-shadow: 0 0 42px rgba(198,243,107,.24); font-size: 18px; font-weight: 850; letter-spacing: -.09em; }
-    .orb-caption { position: absolute; bottom: 14px; color: var(--dim); font: 9px var(--mono); letter-spacing: .16em; text-transform: uppercase; }
-    .orbit-label { position: absolute; font: 9px var(--mono); text-transform: uppercase; letter-spacing: .12em; color: var(--cyan); }
-    .orbit-label.left { top: 28%; left: 3%; }
-    .orbit-label.right { bottom: 30%; right: 1%; color: var(--acid); }
-    .console-side { border-left: 1px solid var(--line); padding: 6px 0 6px 18px; display: flex; flex-direction: column; gap: 24px; }
-    .side-metric strong { display: block; color: var(--acid); font: 21px var(--mono); letter-spacing: -.08em; }
-    .side-metric span { display: block; margin-top: 5px; color: var(--dim); font: 9px/1.5 var(--mono); text-transform: uppercase; letter-spacing: .1em; }
-    .trace { padding: 0 24px 24px; }
-    .trace-title { display: flex; justify-content: space-between; color: var(--dim); font: 9px var(--mono); text-transform: uppercase; letter-spacing: .12em; margin-bottom: 12px; }
-    .trace-bars { display: flex; align-items: center; gap: 4px; height: 42px; overflow: hidden; opacity: .9; }
-    .trace-bars i { display: block; width: 4px; min-width: 3px; height: var(--h); border-radius: 99px; background: linear-gradient(to top, rgba(198,243,107,.22), var(--acid)); animation: trace 1.9s ease-in-out infinite alternate; animation-delay: var(--d); }
-    .console-foot { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10px; padding: 14px 22px; border-top: 1px solid var(--line); color: var(--dim); font: 9px var(--mono); text-transform: uppercase; letter-spacing: .09em; }
 
-    .ticker { border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); background: rgba(255,255,255,.018); }
-    .ticker-inner { min-height: 66px; display: flex; justify-content: space-between; align-items: center; gap: 25px; flex-wrap: wrap; }
-    .ticker-item { color: var(--muted); font: 10px var(--mono); text-transform: uppercase; letter-spacing: .12em; display: flex; align-items: center; gap: 10px; }
-    .ticker-item b { color: var(--acid); font-weight: 500; }
+    .brand-mark {
+      display: inline-block;
+      width: 12px;
+      height: 12px;
+      border-radius: 3px;
+      background: var(--accent);
+    }
 
-    section.section { padding: 112px 0; }
-    .section-head { display: flex; justify-content: space-between; align-items: end; gap: 40px; margin-bottom: 42px; }
-    .kicker { color: var(--acid); font: 10px var(--mono); text-transform: uppercase; letter-spacing: .18em; margin-bottom: 17px; }
-    h2 { margin: 0; font-size: clamp(2.2rem, 4.2vw, 4.2rem); font-weight: 650; line-height: .98; letter-spacing: -.07em; }
-    .section-intro { max-width: 410px; color: var(--muted); font-size: 14px; line-height: 1.8; margin: 0; }
-    .pipeline { display: grid; grid-template-columns: repeat(6, 1fr); gap: 10px; border-top: 1px solid var(--line-strong); border-bottom: 1px solid var(--line-strong); padding: 24px 0; }
-    .pipe-step { min-height: 136px; padding: 14px 14px 16px; position: relative; background: linear-gradient(145deg, rgba(255,255,255,.035), transparent); border: 1px solid var(--line); border-radius: 15px; }
-    .pipe-step .num { color: var(--acid); font: 10px var(--mono); }
-    .pipe-step h3 { margin: 25px 0 6px; font-size: 15px; letter-spacing: -.035em; }
-    .pipe-step p { margin: 0; color: var(--dim); font-size: 11px; line-height: 1.5; }
-    .pipe-arrow { color: var(--acid); position: absolute; right: 12px; top: 10px; font-size: 15px; }
+    .nav {
+      display: flex;
+      align-items: center;
+      gap: 20px;
+      font-size: 0.92rem;
+      color: var(--muted);
+    }
 
-    .feature-grid { display: grid; grid-template-columns: repeat(12, 1fr); gap: 14px; }
-    .feature-card { border: 1px solid var(--line); border-radius: var(--radius); background: linear-gradient(155deg, rgba(22,31,26,.93), rgba(15,20,17,.95)); padding: 28px; min-height: 245px; position: relative; overflow: hidden; }
-    .feature-card.large { grid-column: span 7; }
-    .feature-card.small { grid-column: span 5; }
-    .feature-card.half { grid-column: span 6; }
-    .feature-card:after { content: ""; position: absolute; width: 230px; height: 230px; right: -90px; bottom: -130px; border-radius: 50%; border: 1px solid rgba(198,243,107,.12); box-shadow: 0 0 0 28px rgba(198,243,107,.025), 0 0 0 58px rgba(198,243,107,.015); pointer-events: none; }
-    .feature-icon { width: 38px; height: 38px; display: grid; place-items: center; border: 1px solid rgba(198,243,107,.24); color: var(--acid); border-radius: 12px; font-size: 16px; margin-bottom: 34px; }
-    .feature-card h3 { margin: 0 0 10px; font-size: 22px; letter-spacing: -.05em; }
-    .feature-card p { color: var(--muted); margin: 0; max-width: 520px; font-size: 13px; line-height: 1.75; }
-    .feature-code { margin-top: 18px; padding: 11px 13px; display: inline-flex; border: 1px solid var(--line); border-radius: 10px; color: var(--cyan); background: rgba(0,0,0,.17); font: 10px var(--mono); }
+    .nav a {
+      min-height: 44px;
+      display: inline-flex;
+      align-items: center;
+      transition: color 0.15s ease;
+    }
 
-    .wake-layout { display: grid; grid-template-columns: .82fr 1.18fr; gap: 48px; align-items: center; }
-    .wake-copy p { color: var(--muted); font-size: 14px; line-height: 1.8; max-width: 480px; }
-    .mode-stack { display: grid; grid-template-columns: 1fr; gap: 14px; }
-    .mode-card { min-height: 330px; border: 1px solid var(--line); border-radius: 22px; overflow: hidden; background: linear-gradient(160deg, #18201b, #0e1310); position: relative; padding: 18px; }
-    .mode-top { display: flex; justify-content: space-between; color: var(--dim); font: 9px var(--mono); text-transform: uppercase; letter-spacing: .12em; }
-    .mode-note { position: absolute; bottom: 20px; left: 20px; right: 20px; color: var(--muted); font-size: 12px; }
-    .mode-note b { display: block; color: var(--text); font-size: 15px; margin-bottom: 5px; }
-    .halo-stage { position: absolute; inset: 60px 14px 80px; display: grid; place-items: center; }
-    .halo-stage:before { content: ""; position: absolute; inset: 0; border: 1px solid rgba(198,243,107,.36); box-shadow: inset 0 0 23px rgba(198,243,107,.05), 0 0 25px rgba(198,243,107,.07); border-radius: 10px; }
-    .halo-stage:after { content: ""; width: 122px; height: 122px; border: 1px solid rgba(198,243,107,.45); border-radius: 50%; box-shadow: 0 0 0 13px rgba(198,243,107,.05), 0 0 0 27px rgba(148,214,199,.035), 0 0 55px rgba(198,243,107,.09); }
-    .halo-core { position: absolute; z-index: 1; width: 55px; height: 55px; border-radius: 50%; background: radial-gradient(circle at 35% 30%, #e3ffab, #89bb50 70%); box-shadow: 0 0 40px rgba(198,243,107,.21); display: grid; place-items: center; color: #16200e; font-size: 10px; font-weight: 850; }
-    .privacy-line { margin-top: 26px; display: flex; align-items: start; gap: 12px; color: var(--dim); font-size: 11px; line-height: 1.6; }
-    .privacy-line b { color: var(--cyan); font: 10px var(--mono); white-space: nowrap; }
+    .nav a:hover { color: var(--ink); }
 
-    .platform-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
-    .platform-card { padding: 28px; background: var(--panel); border: 1px solid var(--line); border-radius: 18px; }
-    .platform-head { display: flex; align-items: center; justify-content: space-between; gap: 20px; margin-bottom: 24px; }
-    .platform-head h3 { margin: 0; font-size: 20px; letter-spacing: -.045em; }
-    .platform-tag { color: var(--acid); border: 1px solid rgba(198,243,107,.22); border-radius: 99px; padding: 5px 9px; font: 9px var(--mono); }
-    .platform-card ul { list-style: none; padding: 0; margin: 0; display: grid; gap: 11px; }
-    .platform-card li { color: var(--muted); font-size: 12px; display: flex; align-items: start; gap: 11px; }
-    .platform-card li:before { content: "↗"; color: var(--acid); font: 12px var(--mono); }
-    .platform-note { color: var(--dim); font-size: 11px; margin-top: 18px; }
+    .header-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
 
-    .metrics { display: grid; grid-template-columns: repeat(4, 1fr); border-top: 1px solid var(--line-strong); border-bottom: 1px solid var(--line-strong); }
-    .metric { padding: 26px 18px; border-right: 1px solid var(--line); }
-    .metric:last-child { border-right: 0; }
-    .metric strong { display: block; color: var(--acid); font: 28px var(--mono); letter-spacing: -.09em; }
-    .metric span { display: block; margin-top: 10px; color: var(--dim); font: 9px/1.5 var(--mono); text-transform: uppercase; letter-spacing: .12em; }
-    .metric-note { color: var(--dim); margin-top: 16px; font-size: 11px; line-height: 1.7; }
+    .icon-btn {
+      min-height: 44px;
+      min-width: 44px;
+      padding: 0 12px;
+      border: 1px solid var(--border);
+      border-radius: var(--r-ctrl);
+      background: var(--surface);
+      color: var(--ink);
+      font-size: 0.85rem;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      transition: border-color 0.15s ease, background 0.15s ease;
+    }
 
-    .install-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
-    .install-card { padding: 25px; border: 1px solid var(--line); border-radius: 18px; background: var(--panel); }
-    .install-card h3 { margin: 0 0 5px; font-size: 18px; letter-spacing: -.045em; }
-    .install-card p { color: var(--muted); font-size: 12px; margin: 0 0 20px; }
-    .codebox { padding: 15px; border-radius: 12px; border: 1px solid var(--line); background: #080b09; color: var(--cyan); font: 11px/1.75 var(--mono); overflow-x: auto; }
-    .install-links { margin-top: 20px; display: flex; flex-wrap: wrap; gap: 16px; color: var(--muted); font-size: 12px; }
+    .icon-btn:hover { border-color: var(--accent); }
 
-    .feedback-section { background: linear-gradient(180deg, rgba(198,243,107,.045), transparent); border-top: 1px solid var(--line); }
-    .feedback-grid { display: grid; grid-template-columns: .7fr 1.3fr; gap: 50px; align-items: start; }
-    .feedback-copy p { color: var(--muted); font-size: 13px; line-height: 1.8; }
-    .feedback-copy .mono-note { margin-top: 26px; color: var(--dim); font: 10px/1.7 var(--mono); }
-    .tab-row { display: flex; flex-wrap: wrap; gap: 7px; margin-bottom: 13px; }
-    .tab-btn { cursor: pointer; border: 1px solid var(--line); background: var(--panel); color: var(--muted); border-radius: 999px; padding: 8px 13px; font-size: 11px; }
-    .tab-btn[aria-selected="true"] { background: var(--acid); color: #11170d; border-color: var(--acid); font-weight: 800; }
-    form.submit-form { background: var(--panel); border: 1px solid var(--line); border-radius: 18px; padding: 20px; display: grid; gap: 15px; }
-    .field-grid { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 12px; }
-    label.field { display: flex; flex-direction: column; gap: 6px; color: var(--muted); font-size: 11px; }
-    input[type="text"], input[type="email"], select, textarea { width: 100%; border: 1px solid var(--line-strong); border-radius: 10px; background: #090d0b; color: var(--text); padding: 11px 12px; font-size: 12px; }
-    input::placeholder, textarea::placeholder { color: #627064; }
-    textarea { min-height: 90px; resize: vertical; }
-    .checkbox-row { display: flex; align-items: center; gap: 9px; color: var(--muted); font-size: 11px; }
-    .checkbox-row input { accent-color: var(--acid); }
-    .hp-trap { position: absolute; left: -9999px; width: 1px; height: 1px; overflow: hidden; }
-    .form-status { min-height: 22px; font: 10px var(--mono); color: var(--muted); }
-    .status-ok { color: var(--acid); }
+    .menu-toggle { display: none; }
+
+    .mobile-drawer {
+      display: none;
+      border-top: 1px solid var(--border);
+      background: var(--surface);
+      padding: 12px 20px 20px;
+    }
+
+    .mobile-drawer.open { display: block; }
+
+    .mobile-drawer a {
+      display: flex;
+      align-items: center;
+      min-height: 44px;
+      border-bottom: 1px solid var(--border);
+      font-weight: 500;
+    }
+
+    .mobile-drawer a:last-child { border-bottom: none; }
+
+    /* Buttons */
+    .btn {
+      min-height: 44px;
+      padding: 0 18px;
+      border-radius: var(--r-ctrl);
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--ink);
+      font-size: 0.92rem;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
+    }
+
+    .btn:hover { border-color: var(--accent); color: var(--ink); }
+
+    .btn-primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: var(--accent-ink);
+    }
+
+    .btn-primary:hover {
+      opacity: 0.92;
+      color: var(--accent-ink);
+    }
+
+    .btn-sm {
+      min-height: 44px;
+      padding: 0 12px;
+      font-size: 0.82rem;
+    }
+
+    /* Sections */
+    .section {
+      padding: 64px 0;
+      border-top: 1px solid var(--border);
+    }
+
+    .section-tight { padding: 48px 0; }
+
+    .section-label {
+      font-family: var(--mono);
+      font-size: 0.78rem;
+      color: var(--accent);
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      margin-bottom: 10px;
+    }
+
+    h1 {
+      margin: 0 0 16px;
+      font-size: clamp(2.1rem, 4.4vw, 3.4rem);
+      line-height: 1.08;
+      letter-spacing: -0.03em;
+      font-weight: 700;
+    }
+
+    h2 {
+      margin: 0 0 12px;
+      font-size: clamp(1.5rem, 2.8vw, 2.15rem);
+      line-height: 1.18;
+      letter-spacing: -0.025em;
+    }
+
+    h3 {
+      margin: 0 0 8px;
+      font-size: 1.08rem;
+      line-height: 1.3;
+    }
+
+    p { margin: 0 0 14px; color: var(--muted); }
+    p:last-child { margin-bottom: 0; }
+
+    .lead {
+      font-size: 1.06rem;
+      max-width: 54ch;
+    }
+
+    /* Hero asymmetric split */
+    .hero {
+      padding: 48px 0 64px;
+      display: grid;
+      grid-template-columns: minmax(0, 0.88fr) minmax(0, 1.12fr);
+      gap: 40px;
+      align-items: start;
+    }
+
+    .hero-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-top: 24px;
+    }
+
+    .hero-meta {
+      margin-top: 28px;
+      padding-top: 18px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      flex-wrap: wrap;
+      gap: 20px;
+      font-family: var(--mono);
+      font-size: 0.78rem;
+      color: var(--muted);
+    }
+
+    /* Interactive Demo Panel */
+    .demo-panel {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--r-panel);
+      padding: 20px;
+    }
+
+    .demo-header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 8px;
+      padding-bottom: 12px;
+      border-bottom: 1px solid var(--border);
+      margin-bottom: 14px;
+    }
+
+    .demo-title {
+      font-weight: 700;
+      font-size: 0.98rem;
+    }
+
+    .demo-scope {
+      font-family: var(--mono);
+      font-size: 0.75rem;
+      color: var(--muted);
+    }
+
+    .demo-input-row {
+      display: flex;
+      gap: 8px;
+      margin-bottom: 12px;
+    }
+
+    .demo-input {
+      flex: 1;
+      min-height: 44px;
+      padding: 0 12px;
+      border-radius: var(--r-ctrl);
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--ink);
+      font-family: var(--mono);
+      font-size: 0.88rem;
+    }
+
+    .sample-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-bottom: 14px;
+    }
+
+    .sample-btn {
+      min-height: 44px;
+      padding: 0 10px;
+      border: 1px solid var(--border);
+      border-radius: var(--r-ctrl);
+      background: var(--surface-alt);
+      color: var(--ink);
+      font-family: var(--mono);
+      font-size: 0.76rem;
+      cursor: pointer;
+      transition: border-color 0.15s ease;
+    }
+
+    .sample-btn:hover { border-color: var(--accent); }
+
+    .toggle-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-height: 44px;
+      margin-bottom: 14px;
+      font-size: 0.88rem;
+      color: var(--ink);
+    }
+
+    .toggle-row input[type="checkbox"] {
+      width: 18px;
+      height: 18px;
+      accent-color: var(--accent);
+    }
+
+    .demo-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+      margin-bottom: 14px;
+    }
+
+    .kv-box {
+      border: 1px solid var(--border);
+      border-radius: var(--r-ctrl);
+      background: var(--bg);
+      padding: 10px 12px;
+    }
+
+    .kv-label {
+      font-family: var(--mono);
+      font-size: 0.72rem;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      margin-bottom: 4px;
+    }
+
+    .kv-value {
+      font-family: var(--mono);
+      font-size: 0.84rem;
+      color: var(--ink);
+      word-break: break-word;
+    }
+
+    .kv-accent { color: var(--accent); font-weight: 600; }
+
+    .prob-block {
+      border: 1px solid var(--border);
+      border-radius: var(--r-ctrl);
+      background: var(--bg);
+      padding: 12px;
+      margin-bottom: 14px;
+    }
+
+    .prob-row {
+      display: grid;
+      grid-template-columns: minmax(110px, 160px) 1fr 56px;
+      gap: 10px;
+      align-items: center;
+      margin-top: 8px;
+      font-family: var(--mono);
+      font-size: 0.78rem;
+    }
+
+    .prob-row:first-of-type { margin-top: 6px; }
+
+    .prob-track {
+      height: 8px;
+      background: var(--surface-alt);
+      border-radius: 4px;
+      overflow: hidden;
+      border: 1px solid var(--border);
+    }
+
+    .prob-fill {
+      height: 100%;
+      background: var(--accent);
+      transition: width 0.2s ease;
+    }
+
+    .prob-pct {
+      text-align: right;
+      color: var(--ink);
+    }
+
+    .skydive-bar {
+      border-top: 1px solid var(--border);
+      padding-top: 12px;
+    }
+
+    .skydive-head {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 8px;
+      font-family: var(--mono);
+      font-size: 0.78rem;
+      margin-bottom: 10px;
+    }
+
+    .skydive-state {
+      color: var(--accent);
+      font-weight: 600;
+    }
+
+    .skydive-steps {
+      list-style: none;
+      margin: 0 0 12px;
+      padding: 0;
+      display: grid;
+      gap: 6px;
+    }
+
+    .skydive-step {
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 8px 10px;
+      border: 1px solid var(--border);
+      border-radius: var(--r-ctrl);
+      background: var(--bg);
+      font-family: var(--mono);
+      font-size: 0.78rem;
+    }
+
+    .skydive-step.active { border-color: var(--accent); }
+    .skydive-step.done { color: var(--muted); }
+    .skydive-step.skipped { color: var(--warn); }
+    .skydive-step.aborted { color: var(--danger); }
+
+    .skydive-controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    /* Loop section: asymmetric 40/60 */
+    .split-asym {
+      display: grid;
+      grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr);
+      gap: 40px;
+      align-items: start;
+    }
+
+    .cmd-list {
+      border: 1px solid var(--border);
+      border-radius: var(--r-panel);
+      background: var(--surface);
+      overflow: hidden;
+    }
+
+    .cmd-item {
+      display: grid;
+      grid-template-columns: 185px 1fr;
+      gap: 16px;
+      padding: 14px 16px;
+      border-bottom: 1px solid var(--border);
+      align-items: baseline;
+    }
+
+    .cmd-item:last-child { border-bottom: none; }
+
+    .cmd-phrase {
+      font-family: var(--mono);
+      font-size: 0.84rem;
+      color: var(--accent);
+      font-weight: 600;
+    }
+
+    .cmd-desc {
+      font-size: 0.92rem;
+      color: var(--muted);
+    }
+
+    /* Jev-2 table */
+    .table-wrap {
+      overflow-x: auto;
+      border: 1px solid var(--border);
+      border-radius: var(--r-panel);
+      background: var(--surface);
+      margin-top: 20px;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      text-align: left;
+      font-size: 0.92rem;
+    }
+
+    th, td {
+      padding: 13px 16px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+    }
+
+    tr:last-child td { border-bottom: none; }
+
+    th {
+      font-family: var(--mono);
+      font-size: 0.78rem;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--muted);
+      background: var(--surface-alt);
+    }
+
+    /* Skydive 3-column row */
+    .tri-strip {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 16px;
+      margin-top: 20px;
+    }
+
+    .panel {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--r-panel);
+      padding: 20px;
+    }
+
+    /* Two-column platforms & install */
+    .two-col {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 20px;
+      margin-top: 20px;
+    }
+
+    .spec-list {
+      margin: 12px 0 0;
+      padding-left: 18px;
+      color: var(--muted);
+      font-size: 0.92rem;
+    }
+
+    .spec-list li { margin-bottom: 6px; }
+
+    .bench-strip {
+      margin-top: 24px;
+      border: 1px solid var(--border);
+      border-radius: var(--r-panel);
+      background: var(--surface);
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+
+    .bench-cell {
+      padding: 16px;
+      border-right: 1px solid var(--border);
+    }
+
+    .bench-cell:last-child { border-right: none; }
+
+    .bench-val {
+      font-family: var(--mono);
+      font-size: 1.25rem;
+      font-weight: 700;
+      color: var(--ink);
+    }
+
+    .bench-lbl {
+      font-size: 0.82rem;
+      color: var(--muted);
+      margin-top: 4px;
+    }
+
+    .scope-note {
+      margin-top: 12px;
+      font-size: 0.85rem;
+      color: var(--muted);
+    }
+
+    .code-row {
+      margin-top: 14px;
+      display: flex;
+      gap: 8px;
+      align-items: stretch;
+    }
+
+    .code-block {
+      flex: 1;
+      margin: 0;
+      padding: 12px;
+      border: 1px solid var(--border);
+      border-radius: var(--r-ctrl);
+      background: var(--bg);
+      color: var(--ink);
+      font-family: var(--mono);
+      font-size: 0.82rem;
+      overflow-x: auto;
+      white-space: pre;
+    }
+
+    .copy-status {
+      font-family: var(--mono);
+      font-size: 0.78rem;
+      color: var(--accent);
+      margin-top: 6px;
+      min-height: 1.2em;
+    }
+
+    /* Report portal */
+    .tab-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 16px;
+    }
+
+    .tab-btn {
+      min-height: 44px;
+      padding: 0 14px;
+      border: 1px solid var(--border);
+      border-radius: var(--r-ctrl);
+      background: var(--surface);
+      color: var(--muted);
+      font-size: 0.88rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .tab-btn[aria-selected="true"] {
+      border-color: var(--accent);
+      color: var(--ink);
+      background: var(--surface-alt);
+    }
+
+    .submit-form {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--r-panel);
+      padding: 20px;
+    }
+
+    .field-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 14px;
+      margin-bottom: 14px;
+    }
+
+    .field {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      font-size: 0.86rem;
+      color: var(--ink);
+      font-weight: 500;
+    }
+
+    .field input,
+    .field textarea {
+      width: 100%;
+      padding: 10px 12px;
+      border: 1px solid var(--border);
+      border-radius: var(--r-ctrl);
+      background: var(--bg);
+      color: var(--ink);
+      font-weight: 400;
+    }
+
+    .field input { min-height: 44px; }
+    .field textarea { min-height: 88px; resize: vertical; }
+
+    .checkbox-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-height: 44px;
+      font-size: 0.86rem;
+      color: var(--muted);
+    }
+
+    .checkbox-row input[type="checkbox"] {
+      width: 18px;
+      height: 18px;
+      accent-color: var(--accent);
+      flex-shrink: 0;
+    }
+
+    .hp-trap {
+      position: absolute;
+      left: -10000px;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+    }
+
+    .submit-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 16px;
+      margin-top: 8px;
+    }
+
+    .submit-row a {
+      font-size: 0.88rem;
+      color: var(--muted);
+      text-decoration: underline;
+    }
+
+    .form-status {
+      margin-top: 12px;
+      font-size: 0.9rem;
+      min-height: 1.4em;
+    }
+
+    .status-ok { color: var(--accent); }
     .status-err { color: var(--danger); }
-    .submit-row { display: flex; align-items: center; flex-wrap: wrap; gap: 14px; }
-    .submit-row a { color: var(--muted); font-size: 11px; }
 
-    footer { border-top: 1px solid var(--line); padding: 35px 0 45px; }
-    .footer-inner { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 16px; color: var(--dim); font: 10px var(--mono); }
-    .footer-brand { color: var(--text); font: 700 15px var(--sans); letter-spacing: -.04em; }
-    .reveal { opacity: 0; transform: translateY(16px); transition: opacity .7s ease, transform .7s ease; }
-    .reveal.visible { opacity: 1; transform: translateY(0); }
+    /* Footer */
+    footer {
+      border-top: 1px solid var(--border);
+      padding: 28px 0;
+      font-size: 0.88rem;
+      color: var(--muted);
+    }
 
-    @keyframes orbit { to { transform: rotate(360deg); } }
-    @keyframes trace { from { transform: scaleY(.35); opacity: .5; } to { transform: scaleY(1); opacity: 1; } }
-    @media (prefers-reduced-motion: reduce) {
-      *, *:before, *:after { scroll-behavior: auto !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
-      .reveal { opacity: 1; transform: none; }
+    .footer-inner {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
     }
-    @media (max-width: 980px) {
-      .hero { grid-template-columns: 1fr; gap: 45px; padding-top: 78px; }
-      .console { max-width: 700px; width: 100%; margin: 0 auto; }
-      .section-head { display: block; }
-      .section-intro { margin-top: 20px; }
-      .pipeline { grid-template-columns: repeat(3, 1fr); }
-      .wake-layout { grid-template-columns: 1fr; }
-      .feedback-grid { grid-template-columns: 1fr; gap: 25px; }
+
+    @media (max-width: 960px) {
+      .hero,
+      .split-asym,
+      .tri-strip,
+      .two-col,
+      .demo-grid,
+      .field-grid {
+        grid-template-columns: 1fr;
+      }
+
+      .bench-strip {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+
+      .bench-cell:nth-child(2) { border-right: none; }
+      .bench-cell:nth-child(1),
+      .bench-cell:nth-child(2) { border-bottom: 1px solid var(--border); }
+
+      .cmd-item {
+        grid-template-columns: 1fr;
+        gap: 4px;
+      }
     }
-    @media (max-width: 700px) {
-      .wrap { width: min(var(--wrap), calc(100% - 32px)); }
-      .topbar-inner { min-height: 64px; }
+
+    @media (max-width: 780px) {
       .nav { display: none; }
-      .hero { padding: 64px 0 60px; }
-      h1 { font-size: clamp(3.2rem, 16vw, 5rem); }
-      .hero-copy { font-size: 14px; }
-      .console { min-height: 450px; }
-      .console-content { grid-template-columns: 1fr; min-height: 300px; padding: 13px; }
-      .orb-area { min-height: 260px; }
-      .orb { transform: scale(.82); }
-      .console-side { display: grid; grid-template-columns: repeat(3,1fr); border-left: 0; border-top: 1px solid var(--line); padding: 14px 0 0; gap: 10px; }
-      .side-metric strong { font-size: 17px; }
-      .trace { padding: 0 16px 16px; }
-      .console-foot { padding: 12px 16px; }
-      .ticker-inner { justify-content: flex-start; padding: 18px 0; gap: 13px 24px; }
-      section.section { padding: 76px 0; }
-      .pipeline { grid-template-columns: repeat(2, 1fr); }
-      .feature-card.large, .feature-card.small, .feature-card.half { grid-column: span 12; }
-      .mode-stack, .platform-grid, .install-grid { grid-template-columns: 1fr; }
-      .mode-card { min-height: 290px; }
-      .metrics { grid-template-columns: repeat(2,1fr); }
-      .metric:nth-child(2) { border-right: 0; }
-      .metric:nth-child(1), .metric:nth-child(2) { border-bottom: 1px solid var(--line); }
-      .field-grid { grid-template-columns: 1fr; }
-      .footer-inner { display: grid; }
+      .menu-toggle { display: inline-flex; }
+      .demo-input-row { flex-direction: column; }
+      .code-row { flex-direction: column; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto; }
+      *, *::before, *::after {
+        transition-duration: 0.01ms !important;
+        animation-duration: 0.01ms !important;
+      }
     }
   
 /* Pico visual refinement — calm, tactile, systems-native */
@@ -324,201 +919,286 @@ section.section{padding-block:clamp(76px,9vw,126px)}
 </style>
 </head>
 <body>
-  <a class="skip-link" href="#main">Skip to content</a>
+  <a class="skip-link" href="#main">Skip to main content</a>
+
   <header class="topbar">
     <div class="wrap topbar-inner">
-      <a class="brand" href="#top" aria-label="Pico home"><span class="brand-mark" aria-hidden="true"></span><span>Pico</span></a>
+      <a class="brand" href="#top"><span class="brand-mark" aria-hidden="true"></span>Pico</a>
       <nav class="nav" aria-label="Primary navigation">
-        <a href="#architecture">Architecture</a>
-        <a href="#voice">Voice</a>
+        <a href="#loop">Loop</a>
+        <a href="#jev">Jev-2</a>
+        <a href="#skydive">Skydive</a>
         <a href="#platforms">Platforms</a>
-        <a href="#performance">Performance</a>
         <a href="#install">Install</a>
+        <a href="#report">Report</a>
       </nav>
-      <a class="nav-cta" href="https://github.com/tirthsaraiya29/Pico" target="_blank" rel="noopener">Explore the source <span class="arrow">↗</span></a>
+      <div class="header-actions">
+        <button type="button" class="icon-btn" id="theme-toggle" aria-label="Switch to light theme">Light</button>
+        <button type="button" class="icon-btn menu-toggle" id="menu-toggle" aria-expanded="false" aria-controls="mobile-drawer" aria-label="Open navigation menu">Menu</button>
+      </div>
     </div>
+    <nav class="mobile-drawer" id="mobile-drawer" aria-label="Mobile navigation">
+      <a href="#loop">Loop</a>
+      <a href="#jev">Jev-2</a>
+      <a href="#skydive">Skydive</a>
+      <a href="#platforms">Platforms</a>
+      <a href="#install">Install</a>
+      <a href="#report">Report</a>
+    </nav>
   </header>
 
   <main id="main">
     <section id="top" class="wrap hero">
-      <div class="hero-text">
-        <div class="eyebrow"><span class="live-dot"></span> Local intelligence / Native desktop / Rust</div>
-        <h1>A quieter<br>kind of <span class="accent">intelligence.</span></h1>
-        <p class="hero-copy">Pico is a desktop assistant designed to understand an objective, find the right native action, ask when it needs clarity, and verify what happened. No remote model in the action loop. No giant web wrapper pretending to be a desktop app.</p>
+      <div>
+        <div class="section-label">Pico 2.0 / Rust / No LLM required</div>
+        <h1>Voice control that routes locally without an LLM.</h1>
+        <p class="lead">Pico is a native Rust desktop voice assistant for Windows 11 and Linux. It pairs zero-key deterministic commands with a local Jev-2 System-1 scoring engine and Skydive live steering.</p>
         <div class="hero-actions">
-          <a class="button button-primary" href="#install">Get started <span class="arrow">↗</span></a>
-          <a class="button button-secondary" href="#architecture">See how it works <span class="arrow">↓</span></a>
+          <a class="btn btn-primary" href="#install">Build from source</a>
+          <a class="btn" href="#demo-input">Try routing demo</a>
         </div>
-        <div class="hero-foot">
-          <span><b>01</b> Local by default</span>
-          <span><b>02</b> Platform aware</span>
-          <span><b>03</b> Verified actions</span>
+        <div class="hero-meta">
+          <span>GPL-3.0-only</span>
+          <span>Windows 11 + Linux</span>
+          <span>AT-SPI2 / UIA target matching</span>
         </div>
       </div>
 
-      <div class="console" aria-label="Decorative local assistant runtime diagram">
-        <div class="console-head">
-          <span class="tiny-label">Pico / Runtime status</span>
-          <span class="console-status"><i></i> On-device pipeline</span>
+      <section class="demo-panel" aria-label="Interactive routing and System-1 simulation">
+        <div class="demo-header">
+          <span class="demo-title">Routing &amp; System-1 Demo</span>
+          <span class="demo-scope">Client-side deterministic simulation</span>
         </div>
-        <div class="console-content">
-          <div class="orb-area">
-            <span class="orbit-label left">Intent</span>
-            <span class="orbit-label right">Action</span>
-            <div class="orb"><div class="orb-core">PICO</div><span class="orb-caption">Decision core / Rust</span></div>
+
+        <div class="demo-input-row">
+          <input id="demo-input" class="demo-input" type="text" value="type um Monday, oh actually no, Tuesday" aria-label="Sample utterance">
+          <button type="button" class="btn btn-primary btn-sm" id="demo-run">Route</button>
+        </div>
+
+        <div class="sample-row" aria-label="Sample utterances">
+          <button type="button" class="sample-btn" data-sample="type Ship the patch">type Ship the patch</button>
+          <button type="button" class="sample-btn" data-sample="send it">send it</button>
+          <button type="button" class="sample-btn" data-sample="open claude code">open claude code</button>
+          <button type="button" class="sample-btn" data-sample="Click Submit">Click Submit</button>
+          <button type="button" class="sample-btn" data-sample="mute microphone">mute microphone</button>
+          <button type="button" class="sample-btn" data-sample="set volume to 40">set volume to 40</button>
+        </div>
+
+        <label class="toggle-row">
+          <input type="checkbox" id="cleanup-toggle" checked>
+          <span>Tami-style dictation cleanup (strip fillers and resolve self-corrections)</span>
+        </label>
+
+        <div class="demo-grid">
+          <div class="kv-box">
+            <div class="kv-label">Matched path</div>
+            <div class="kv-value kv-accent" id="demo-path">Infina Zero-Key Deterministic</div>
           </div>
-          <div class="console-side">
-            <div class="side-metric"><strong>0</strong><span>Cloud inference calls</span></div>
-            <div class="side-metric"><strong>OS</strong><span>Native tool registry</span></div>
-            <div class="side-metric"><strong>✓</strong><span>Readback verified</span></div>
+          <div class="kv-box">
+            <div class="kv-label">Cleaned transcript</div>
+            <div class="kv-value" id="demo-cleaned">type Tuesday</div>
           </div>
         </div>
-        <div class="trace">
-          <div class="trace-title"><span>Live signal / illustrative</span><span>16 kHz mono</span></div>
-          <div class="trace-bars" aria-hidden="true">
-            <i style="--h:22%;--d:-.1s"></i><i style="--h:38%;--d:-.8s"></i><i style="--h:68%;--d:-.4s"></i><i style="--h:29%;--d:-1.2s"></i><i style="--h:84%;--d:-.7s"></i><i style="--h:54%;--d:-.2s"></i><i style="--h:35%;--d:-1.5s"></i><i style="--h:71%;--d:-.3s"></i><i style="--h:42%;--d:-1s"></i><i style="--h:93%;--d:-.6s"></i><i style="--h:47%;--d:-.15s"></i><i style="--h:32%;--d:-1.3s"></i><i style="--h:67%;--d:-.45s"></i><i style="--h:83%;--d:-.9s"></i><i style="--h:25%;--d:-.25s"></i><i style="--h:57%;--d:-1.1s"></i><i style="--h:76%;--d:-.55s"></i><i style="--h:36%;--d:-.05s"></i><i style="--h:91%;--d:-.85s"></i><i style="--h:44%;--d:-1.4s"></i><i style="--h:62%;--d:-.38s"></i><i style="--h:33%;--d:-.98s"></i><i style="--h:78%;--d:-.18s"></i><i style="--h:49%;--d:-1.2s"></i><i style="--h:27%;--d:-.68s"></i><i style="--h:72%;--d:-.3s"></i><i style="--h:40%;--d:-1.4s"></i><i style="--h:88%;--d:-.73s"></i><i style="--h:55%;--d:-.1s"></i><i style="--h:31%;--d:-.9s"></i>
+
+        <div class="prob-block">
+          <div class="kv-label">Jev-2 System-1 output (Choice / Score / Noul)</div>
+          <div id="prob-bars"></div>
+        </div>
+
+        <div class="skydive-bar">
+          <div class="skydive-head">
+            <span>Skydive steering loop</span>
+            <span class="skydive-state" id="skydive-state">Running step 1 of 3</span>
+          </div>
+          <ul class="skydive-steps" id="skydive-steps"></ul>
+          <div class="skydive-controls">
+            <button type="button" class="btn btn-sm" id="sky-pause">Pause</button>
+            <button type="button" class="btn btn-sm" id="sky-resume">Resume</button>
+            <button type="button" class="btn btn-sm" id="sky-skip">Skip step</button>
+            <button type="button" class="btn btn-sm" id="sky-abort">Abort</button>
           </div>
         </div>
-        <div class="console-foot"><span>Core / Rust workspace</span><span>Windows 11 + Linux</span><span>Local process</span></div>
-      </div>
+      </section>
     </section>
 
-    <div class="ticker">
-      <div class="wrap ticker-inner">
-        <div class="ticker-item"><b>◆</b> Native tool routing</div>
-        <div class="ticker-item"><b>◆</b> Session-aware memory</div>
-        <div class="ticker-item"><b>◆</b> Permission-first execution</div>
-        <div class="ticker-item"><b>◆</b> No cloud dependency for wake</div>
-      </div>
-    </div>
-
-    <section id="architecture" class="section wrap">
-      <div class="section-head reveal">
-        <div><div class="kicker">01 / Architecture</div><h2>From intent<br>to evidence.</h2></div>
-        <p class="section-intro">Pico does not hand a prompt to a black box and hope. It narrows a large host-specific tool catalogue, ranks a small candidate set, resolves missing arguments, enforces permission and checks the result.</p>
-      </div>
-      <div class="pipeline reveal">
-        <article class="pipe-step"><span class="num">01</span><span class="pipe-arrow">↗</span><h3>Listen</h3><p>Capture, wake gate and normalize.</p></article>
-        <article class="pipe-step"><span class="num">02</span><span class="pipe-arrow">↗</span><h3>Retrieve</h3><p>Search only the current host catalogue.</p></article>
-        <article class="pipe-step"><span class="num">03</span><span class="pipe-arrow">↗</span><h3>Rank</h3><p>Score a compact set of actions.</p></article>
-        <article class="pipe-step"><span class="num">04</span><span class="pipe-arrow">↗</span><h3>Clarify</h3><p>Ask instead of guessing arguments.</p></article>
-        <article class="pipe-step"><span class="num">05</span><span class="pipe-arrow">↗</span><h3>Authorize</h3><p>Apply sandbox and confirmation policy.</p></article>
-        <article class="pipe-step"><span class="num">06</span><h3>Verify</h3><p>Read back the actual system state.</p></article>
-      </div>
-    </section>
-
-    <section id="voice" class="section wrap">
-      <div class="wake-layout">
-        <div class="wake-copy reveal">
-          <div class="kicker">02 / Voice surface</div>
-          <h2>Speak once.<br>Stay in flow.</h2>
-          <p>A local wake phrase opens a short command window. The same audio worker feeds the detector and VAD; speech is withheld from STT until a match. The companion answers with a quiet, focus-safe circular Halo treatment.</p>
-          <p>Pico uses a pretrained streaming Zipformer keyword spotter. No voice samples or personal training are required; the configured English wake phrase is tokenized locally. Audio stays on-device, and the model is downloaded over HTTPS during installation. The threshold is a tuning control, not a 100% accuracy guarantee.</p>
-          <div class="privacy-line"><b>PRIVATE / LOCAL</b><span>Microphone access remains in the signed-in user session. The wake detector does not open a second capture stream or inspect the screen.</span></div>
-          <div class="install-links"><a href="https://github.com/tirthsaraiya29/Pico/blob/main/docs/WAKE_WORD.md">Neural wake-word guide ↗</a><a href="https://github.com/tirthsaraiya29/Pico/blob/main/docs/VOICE_PIPELINE.md">Voice architecture ↗</a></div>
+    <section id="loop" class="section">
+      <div class="wrap split-asym">
+        <div>
+          <div class="section-label">Hands-free loop</div>
+          <h2>Zero-key commands with two-stage dictation.</h2>
+          <p>Spoken commands map directly to actions in <span class="mono">pico-router</span> without holding modifier keys. Streaming partial transcripts appear immediately, then final transcripts run through <span class="mono">DictationCleanup</span> before typing.</p>
+          <p>Push-to-Talk stays available as a fallback when single-utterance <span class="mono">"Pico"</span> wake detection is muted or disabled.</p>
         </div>
-        <div class="mode-stack reveal">
-          <article class="mode-card">
-            <div class="mode-top"><span>Halo</span><span>Focus-safe overlay</span></div>
-            <div class="halo-stage"><div class="halo-core">PICO</div></div>
-            <div class="mode-note"><b>One clear signal.</b>A restrained ring with subtle perimeter highlights, drawn as a lightweight desktop overlay.</div>
-          </article>
+        <div class="cmd-list">
+          <div class="cmd-item">
+            <div class="cmd-phrase">type &lt;text&gt;</div>
+            <div class="cmd-desc">Streams partial text, removes filler words and inline self-corrections on finalization, then inserts clean text into the focused field.</div>
+          </div>
+          <div class="cmd-item">
+            <div class="cmd-phrase">send it / enter</div>
+            <div class="cmd-desc">Dispatches the Return key in the active terminal, chat input, or editor after dictation finishes.</div>
+          </div>
+          <div class="cmd-item">
+            <div class="cmd-phrase">new line</div>
+            <div class="cmd-desc">Inserts a newline without submitting the active prompt or form.</div>
+          </div>
+          <div class="cmd-item">
+            <div class="cmd-phrase">open &lt;app&gt;</div>
+            <div class="cmd-desc">Launches or focuses desktop apps and multi-agent aliases such as <span class="mono">claude code</span> or <span class="mono">codex</span>.</div>
+          </div>
+          <div class="cmd-item">
+            <div class="cmd-phrase">mute microphone</div>
+            <div class="cmd-desc">Emergency privacy override that revokes the audio capture lease ahead of every other route.</div>
+          </div>
         </div>
       </div>
     </section>
 
-    <section id="capabilities" class="section wrap">
-      <div class="section-head reveal">
-        <div><div class="kicker">03 / System capabilities</div><h2>Useful, not noisy.</h2></div>
-        <p class="section-intro">The interesting part is not a voice bubble. It is the infrastructure underneath: discovery, state, authorization and reliable execution across two operating systems.</p>
-      </div>
-      <div class="feature-grid reveal">
-        <article class="feature-card large">
-          <div class="feature-icon">⌘</div><h3>A decision model, not a text generator.</h3>
-          <p>BM25 retrieval and multi-feature ranking search the local tool index. Only a small candidate set reaches the decision stage. Clarification is session-scoped; action execution remains an explicit, validated step.</p>
-          <span class="feature-code">RETRIEVE → RANK → RESOLVE → EXECUTE</span>
-        </article>
-        <article class="feature-card small">
-          <div class="feature-icon">⌖</div><h3>Host-native by construction.</h3>
-          <p>Windows processes receive Windows tools; Linux processes receive Linux tools. Foreign tools are excluded before indexing, not hidden after selection.</p>
-          <span class="feature-code">WINDOWS ≠ LINUX</span>
-        </article>
-        <article class="feature-card half">
-          <div class="feature-icon">◈</div><h3>Security before side effects.</h3>
-          <p>Path boundaries, parameter contracts, confirmation challenges, authenticated local IPC and execution readback sit between an intention and a system change.</p>
-        </article>
-        <article class="feature-card half">
-          <div class="feature-icon">⌁</div><h3>Memory with a purpose.</h3>
-          <p>Conversation state, notes and learned outcomes support context without sending the user's desktop history to a hosted model.</p>
-        </article>
-      </div>
-    </section>
-
-    <section id="platforms" class="section wrap">
-      <div class="section-head reveal">
-        <div><div class="kicker">04 / Platform reach</div><h2>One core.<br>Two real hosts.</h2></div>
-        <p class="section-intro">The goal is behavioural parity, not pretending every command exists everywhere. Each process builds an index for its own platform and reports missing system capabilities honestly.</p>
-      </div>
-      <div class="platform-grid reveal">
-        <article class="platform-card">
-          <div class="platform-head"><h3>Windows 11</h3><span class="platform-tag">NATIVE</span></div>
-          <ul><li>Win32 / WinRT system integration</li><li>WASAPI audio and media sessions</li><li>Per-user logon task and desktop companion</li><li>PowerShell adapters with parameterized inputs</li></ul>
-          <p class="platform-note">MSVC release build · User-scoped startup · No LocalSystem microphone service</p>
-        </article>
-        <article class="platform-card">
-          <div class="platform-head"><h3>Linux</h3><span class="platform-tag">NATIVE</span></div>
-          <ul><li>MPRIS, sysfs and native process tools</li><li>ALSA / PipeWire / PulseAudio integration</li><li>systemd user service and desktop autostart</li><li>Parameterized shell adapters with sandbox boundaries</li></ul>
-          <p class="platform-note">Per-user service · No root daemon · Wayland tray fallback documented</p>
-        </article>
-      </div>
-    </section>
-
-    <section id="performance" class="section wrap">
-      <div class="section-head reveal">
-        <div><div class="kicker">05 / Measured, scoped</div><h2>Small surfaces.<br>Real numbers.</h2></div>
-        <p class="section-intro">Performance claims only mean something with a scope. These are repository-recorded Windows 11 measurements, not guarantees for every machine or the new wake detector.</p>
-      </div>
-      <div class="metrics reveal">
-        <div class="metric"><strong>2.08 MB</strong><span>Companion executable<br>release build</span></div>
-        <div class="metric"><strong>41.04 MB</strong><span>Companion working set<br>measured run</span></div>
-        <div class="metric"><strong>0.47%</strong><span>Single-core idle CPU<br>measured 10s window</span></div>
-        <div class="metric"><strong>21</strong><span>Decision benchmark queries<br>Top-1 95.2% / Top-3 100%</span></div>
-      </div>
-      <p class="metric-note reveal">The decision figures are from a 21-query test suite, not a broad independent benchmark. The wake detector's idle CPU, activation latency and false accept/reject rates are still pending a labelled acoustic test set and real-device measurements.</p>
-    </section>
-
-    <section id="install" class="section wrap">
-      <div class="section-head reveal">
-        <div><div class="kicker">06 / Start here</div><h2>Build it.<br>Keep it yours.</h2></div>
-        <p class="section-intro">Pico currently installs from source. The setup stays in your user account, preserves existing configuration and starts the runtime in your signed-in desktop audio session.</p>
-      </div>
-      <div class="install-grid reveal">
-        <article class="install-card">
-          <div class="platform-head"><h3>Windows</h3><span class="platform-tag">MSVC</span></div>
-          <p>Run the installer from the source checkout. It bootstraps Rust and the Visual Studio C++ workload when they are missing, then builds and installs Pico for your user.</p>
-          <div class="codebox">powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install.ps1</div>
-          <div class="install-links"><a href="https://github.com/tirthsaraiya29/Pico/blob/main/docs/INSTALLATION.md">Full install and uninstall guide ↗</a><a href="https://github.com/tirthsaraiya29/Pico/blob/main/docs/WAKE_WORD.md">Wake-word setup guide ↗</a></div>
-        </article>
-        <article class="install-card">
-          <div class="platform-head"><h3>Linux</h3><span class="platform-tag">SYSTEMD USER</span></div>
-          <p>The installer bootstraps Rust, the compiler, pkg-config, ALSA, Wayland/XKB and CMake headers plus the eSpeak NG local speech-synthesis fallback. It preserves existing commands and installs a dedicated launcher inside Pico's own directory.</p>
-          <div class="codebox">bash install.sh<br><br>~/.local/lib/pico/bin/pico-assistant</div>
-          <div class="install-links"><a href="https://github.com/tirthsaraiya29/Pico/blob/main/docs/INSTALLATION.md">Full install and uninstall guide ↗</a><a href="https://github.com/tirthsaraiya29/Pico/blob/main/docs/WAKE_WORD.md">Wake-word setup guide ↗</a></div>
-        </article>
-      </div>
-      <div class="install-links reveal"><a href="https://github.com/tirthsaraiya29/Pico">Browse the repository ↗</a><a href="https://github.com/tirthsaraiya29/Pico/blob/main/docs/ARCHITECTURE.md">Read the architecture ↗</a><a href="https://github.com/tirthsaraiya29/Pico/blob/main/docs/WAKE_WORD.md">Wake-word setup ↗</a></div>
-    </section>
-
-    <section id="submit" class="section feedback-section">
-      <div class="wrap feedback-grid">
-        <div class="feedback-copy reveal">
-          <div class="kicker">07 / Build in public</div>
-          <h2>Find the edge.<br>Report it.</h2>
-          <p>Report a bug, propose a feature or send feedback. Public submissions create GitHub issues. Security reports are handled privately and are never published as public issues.</p>
-          <p class="mono-note">NO CREDENTIALS / NO ACCESS TOKENS / NO PRIVATE KEYS<br>Include reproducible steps and the commit you tested.</p>
-          <div class="install-links"><a href="https://github.com/tirthsaraiya29/Pico/issues">Existing issues ↗</a><a href="https://github.com/tirthsaraiya29/Pico/blob/main/SECURITY.md">Security policy ↗</a></div>
+    <section id="jev" class="section section-tight">
+      <div class="wrap">
+        <div class="section-label">Decision architecture</div>
+        <h2>Local Jev-2 System-1 instead of an LLM.</h2>
+        <p class="lead">Local LLM inference is intentionally out of scope. When an utterance does not match an emergency or zero-key rule, <span class="mono">crates/pico-inference/src/system_one.rs</span> scores candidate tools and live accessibility-tree controls directly.</p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Primitive / Layer</th>
+                <th>Role</th>
+                <th>Target source</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td class="mono">Choice</td>
+                <td>Normalized probability distribution over candidate tool IDs or UI controls.</td>
+                <td>Tool registry &amp; focused window tree</td>
+              </tr>
+              <tr>
+                <td class="mono">Score</td>
+                <td>Continuous relevance rating for ambiguous phrasing and numeric arguments.</td>
+                <td>AT-SPI2 (Linux) / UIA (Windows) nodes</td>
+              </tr>
+              <tr>
+                <td class="mono">Noul</td>
+                <td>Abstention probability indicating when confidence is too low to act without asking.</td>
+                <td>Threshold gate before tool execution</td>
+              </tr>
+              <tr>
+                <td class="mono">VerifiedToolExecutor</td>
+                <td>Validates JSON schema, permissions, preconditions, retries, and postconditions.</td>
+                <td>Independent of decision scoring</td>
+              </tr>
+            </tbody>
+          </table>
         </div>
-        <div class="reveal">
+      </div>
+    </section>
+
+    <section id="skydive" class="section section-tight">
+      <div class="wrap">
+        <div class="section-label">Live steering</div>
+        <h2>Skydive keeps multi-step runs interruptible.</h2>
+        <p class="lead">Actions execute inside <span class="mono">crates/pico-orchestrator/src/skydive.rs</span> so you can redirect, pause, or stop execution while it is running.</p>
+        <div class="tri-strip">
+          <div class="panel">
+            <h3>Cancel-linked steps</h3>
+            <p>Each step checks a shared cancellation token. Aborting or muting cancels queued work immediately and skips stale follow-up actions.</p>
+          </div>
+          <div class="panel">
+            <h3>User override pause</h3>
+            <p>Pause, resume, or skip the active step from voice or UI controls without losing the remaining plan state.</p>
+          </div>
+          <div class="panel">
+            <h3>Sensitive-action gate</h3>
+            <p>Destructive or privileged actions pause for explicit confirmation before the executor commits side effects.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="platforms" class="section">
+      <div class="wrap">
+        <div class="section-label">Platform support &amp; benchmarks</div>
+        <h2>Honest platform differences and scoped measurements.</h2>
+        <div class="two-col">
+          <div class="panel">
+            <h3>Windows 11</h3>
+            <ul class="spec-list">
+              <li>UI Automation (<span class="mono">ValuePattern</span> / <span class="mono">TextPattern</span>) readback and Win32 postconditions.</li>
+              <li>WASAPI decoupled audio routing to preserve Bluetooth A2DP stereo output.</li>
+              <li>Private named-pipe IPC at <span class="mono">\\.\pipe\pico-assistant-v2-&lt;user&gt;</span>.</li>
+            </ul>
+          </div>
+          <div class="panel">
+            <h3>Linux</h3>
+            <ul class="spec-list">
+              <li>AT-SPI2 focused-first traversal (512-node cycle-safe limit) and X11 <span class="mono">_NET_WM_STATE</span>.</li>
+              <li>Wayland <span class="mono">RemoteDesktop</span> portal lifecycle with explicit denials when unavailable.</li>
+              <li>Private Unix socket IPC at <span class="mono">$XDG_RUNTIME_DIR/pico-assistant-v2.sock</span>.</li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="bench-strip" aria-label="Recorded repository benchmarks">
+          <div class="bench-cell">
+            <div class="bench-val">2.85 us</div>
+            <div class="bench-lbl"><span class="mono">PicoDeterministicRouter</span> avg/call (10k debug calls)</div>
+          </div>
+          <div class="bench-cell">
+            <div class="bench-val">4.52 ms</div>
+            <div class="bench-lbl"><span class="mono">pico --help</span> startup (release)</div>
+          </div>
+          <div class="bench-cell">
+            <div class="bench-val">1.44 ms</div>
+            <div class="bench-lbl"><span class="mono">pico-gui --help</span> startup (release)</div>
+          </div>
+          <div class="bench-cell">
+            <div class="bench-val">87.3 MB</div>
+            <div class="bench-lbl">Headless idle RSS with lazy STT loading</div>
+          </div>
+        </div>
+        <p class="scope-note">Recorded on Linux x86_64 from <span class="mono">docs/TEST_COVERAGE_MATRIX.md</span>. Hardware audio capture, live Bluetooth headsets, and live Windows Win32/UIA runs are unmeasured in the Linux CI container.</p>
+      </div>
+    </section>
+
+    <section id="install" class="section">
+      <div class="wrap">
+        <div class="section-label">Install from source</div>
+        <h2>Build inside your user account.</h2>
+        <div class="two-col">
+          <div class="panel">
+            <h3>Windows (MSVC)</h3>
+            <p>Bootstraps Rust and the Visual Studio C++ workload if missing, then builds and installs Pico.</p>
+            <div class="code-row">
+              <pre class="code-block" id="cmd-win">powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install.ps1</pre>
+              <button type="button" class="btn btn-sm copy-btn" data-copy-target="cmd-win" data-status-id="status-win">Copy</button>
+            </div>
+            <div class="copy-status" id="status-win" role="status" aria-live="polite"></div>
+          </div>
+          <div class="panel">
+            <h3>Linux</h3>
+            <p>Installs required ALSA, Wayland/XKB, CMake, and eSpeak NG packages, then builds the local launcher.</p>
+            <div class="code-row">
+              <pre class="code-block" id="cmd-linux">bash install.sh
+~/.local/lib/pico/bin/pico-assistant</pre>
+              <button type="button" class="btn btn-sm copy-btn" data-copy-target="cmd-linux" data-status-id="status-linux">Copy</button>
+            </div>
+            <div class="copy-status" id="status-linux" role="status" aria-live="polite"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="report" class="section">
+      <div class="wrap split-asym">
+        <div>
+          <div class="section-label">Issue &amp; feedback portal</div>
+          <h2>Report bugs or share ideas.</h2>
+          <p>Public categories create GitHub issues on <span class="mono">tirthsaraiya29/Pico</span>. Security reports are stored privately and never published as public issues.</p>
+          <p>Do not include passwords, tokens, or private keys.</p>
+        </div>
+        <div>
           <div class="tab-row" role="tablist" aria-label="Submission categories">
             <button type="button" class="tab-btn" role="tab" aria-selected="true" data-cat="bug">Bug report</button>
             <button type="button" class="tab-btn" role="tab" aria-selected="false" data-cat="feature">Feature idea</button>
@@ -526,7 +1206,9 @@ section.section{padding-block:clamp(76px,9vw,126px)}
             <button type="button" class="tab-btn" role="tab" aria-selected="false" data-cat="security">Private security report</button>
           </div>
           <form id="portal-form" class="submit-form" novalidate>
-            <div class="hp-trap" aria-hidden="true"><label>Website <input type="text" name="website" tabindex="-1" autocomplete="off"></label></div>
+            <div class="hp-trap" aria-hidden="true">
+              <label>Website <input type="text" name="website" tabindex="-1" autocomplete="off"></label>
+            </div>
             <div id="dynamic-fields"></div>
             <div class="field-grid">
               <label class="field">Contact email (required if no phone)<input type="email" id="contact_email" name="contact_email" placeholder="you@example.com"></label>
@@ -534,10 +1216,13 @@ section.section{padding-block:clamp(76px,9vw,126px)}
             </div>
             <div class="field-grid">
               <label class="field">GitHub username (optional)<input type="text" id="contact_github" name="contact_github" placeholder="octocat"></label>
-              <div class="checkbox-row"><input type="checkbox" id="contact_github_public" name="contact_github_public"><label for="contact_github_public">Credit my GitHub handle publicly on non-security issues</label></div>
+              <div class="checkbox-row">
+                <input type="checkbox" id="contact_github_public" name="contact_github_public">
+                <label for="contact_github_public">Credit my GitHub handle publicly on non-security issues</label>
+              </div>
             </div>
             <div class="submit-row">
-              <button type="submit" class="button button-primary" id="submit-btn">Send report <span class="arrow">↗</span></button>
+              <button type="submit" class="btn btn-primary" id="submit-btn">Send report</button>
               <a href="https://github.com/tirthsaraiya29/Pico/issues" target="_blank" rel="noopener">Open GitHub Issues directly</a>
             </div>
             <div id="form-status" class="form-status" role="status" aria-live="polite"></div>
@@ -549,33 +1234,321 @@ section.section{padding-block:clamp(76px,9vw,126px)}
 
   <footer>
     <div class="wrap footer-inner">
-      <span class="footer-brand">Pico / <span style="color:var(--acid)">Local-first.</span></span>
-      <span>Rust · Windows 11 · Linux · GPL-3.0-only</span>
-      <span><a href="https://github.com/tirthsaraiya29/Pico">Source on GitHub ↗</a></span>
+      <span>Pico: local-first desktop voice assistant</span>
+      <span>Rust / Windows 11 / Linux / GPL-3.0-only</span>
+      <a href="https://github.com/tirthsaraiya29/Pico">GitHub repository</a>
     </div>
   </footer>
+
   <script>
     (function () {
-      const form = document.getElementById('portal-form');
-      const dyn = document.getElementById('dynamic-fields');
-      const statusEl = document.getElementById('form-status');
-      const tabs = Array.from(document.querySelectorAll('.tab-btn'));
-      let category = 'bug';
-      const loadedAt = Date.now();
+      // Theme toggle persisted in localStorage
+      var html = document.documentElement;
+      var themeBtn = document.getElementById('theme-toggle');
+      var themeMeta = document.getElementById('theme-color-meta');
 
-      const schemas = {
+      function applyTheme(theme) {
+        var next = theme === 'light' ? 'light' : 'dark';
+        html.setAttribute('data-theme', next);
+        themeBtn.textContent = next === 'dark' ? 'Light' : 'Dark';
+        themeBtn.setAttribute('aria-label', next === 'dark' ? 'Switch to light theme' : 'Switch to dark theme');
+        themeMeta.setAttribute('content', next === 'dark' ? '#0e1210' : '#f5f7f4');
+        try { localStorage.setItem('pico-theme', next); } catch (e) {}
+      }
+
+      applyTheme(html.getAttribute('data-theme') || 'dark');
+      themeBtn.addEventListener('click', function () {
+        applyTheme(html.getAttribute('data-theme') === 'dark' ? 'light' : 'dark');
+      });
+
+      // Mobile drawer with Escape handling
+      var menuBtn = document.getElementById('menu-toggle');
+      var drawer = document.getElementById('mobile-drawer');
+
+      function setMenuOpen(open) {
+        drawer.classList.toggle('open', open);
+        menuBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+        menuBtn.setAttribute('aria-label', open ? 'Close navigation menu' : 'Open navigation menu');
+      }
+
+      menuBtn.addEventListener('click', function () {
+        setMenuOpen(!drawer.classList.contains('open'));
+      });
+
+      drawer.querySelectorAll('a').forEach(function (link) {
+        link.addEventListener('click', function () { setMenuOpen(false); });
+      });
+
+      document.addEventListener('keydown', function (ev) {
+        if (ev.key === 'Escape' && drawer.classList.contains('open')) {
+          setMenuOpen(false);
+          menuBtn.focus();
+        }
+      });
+
+      // Copy-to-clipboard buttons
+      document.querySelectorAll('.copy-btn').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          var target = document.getElementById(btn.getAttribute('data-copy-target'));
+          var status = document.getElementById(btn.getAttribute('data-status-id'));
+          if (!target || !status) return;
+          var text = target.textContent;
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(text).then(function () {
+              status.textContent = 'Copied to clipboard.';
+            }).catch(function () {
+              status.textContent = 'Clipboard unavailable. Copy manually.';
+            });
+          } else {
+            status.textContent = 'Clipboard unavailable. Copy manually.';
+          }
+        });
+      });
+
+      // Interactive Routing, DictationCleanup & Skydive Demo
+      var demoInput = document.getElementById('demo-input');
+      var demoRun = document.getElementById('demo-run');
+      var cleanupToggle = document.getElementById('cleanup-toggle');
+      var demoPath = document.getElementById('demo-path');
+      var demoCleaned = document.getElementById('demo-cleaned');
+      var probBars = document.getElementById('prob-bars');
+      var skyStateEl = document.getElementById('skydive-state');
+      var skyStepsEl = document.getElementById('skydive-steps');
+
+      var skydive = {
+        status: 'running',
+        index: 0,
+        steps: []
+      };
+
+      function cleanupDictation(raw, enabled) {
+        var text = raw.trim();
+        if (!enabled) return text;
+        text = text.replace(/\b(um|uh|er|like)\b[,\s]*/gi, '');
+        var corr = text.match(/^(type\s+)?.*?(?:,\s*)?\boh\s+actually\s+(?:no|wait)[,\s]+(.+)$/i);
+        if (corr) {
+          text = (corr[1] || '') + corr[2];
+        }
+        return text.replace(/\s+/g, ' ').trim();
+      }
+
+      function classify(text) {
+        var lower = text.toLowerCase();
+        if (/(mute microphone|stop listening|privacy mute)/.test(lower)) {
+          return {
+            path: 'Emergency Privacy Override',
+            bars: [
+              { label: 'Choice: privacy.mute', p: 0.99 },
+              { label: 'Score: urgency', p: 1.00 },
+              { label: 'Noul: abstain', p: 0.01 }
+            ],
+            steps: ['Revoke CaptureLease epoch', 'Drop active audio input', 'Emit Halo Muted state']
+          };
+        }
+        if (/^type\s+/.test(lower)) {
+          return {
+            path: 'Infina Zero-Key Deterministic',
+            bars: [
+              { label: 'Choice: input.type_text', p: 0.97 },
+              { label: 'Score: exact_prefix', p: 0.96 },
+              { label: 'Noul: abstain', p: 0.02 }
+            ],
+            steps: ['Finalize DictationCleanup', 'Insert text into focused control', 'Verify readback']
+          };
+        }
+        if (/^(send it|enter|press enter)$/.test(lower)) {
+          return {
+            path: 'Infina Zero-Key Deterministic',
+            bars: [
+              { label: 'Choice: input.press_enter', p: 0.98 },
+              { label: 'Score: exact_match', p: 0.98 },
+              { label: 'Noul: abstain', p: 0.01 }
+            ],
+            steps: ['Resolve focused window', 'Send Return key', 'Record ExecutionReceipt']
+          };
+        }
+        if (/^open\s+/.test(lower)) {
+          return {
+            path: 'Infina Zero-Key Deterministic',
+            bars: [
+              { label: 'Choice: app.focus_or_launch', p: 0.94 },
+              { label: 'Score: alias_match', p: 0.91 },
+              { label: 'Noul: abstain', p: 0.04 }
+            ],
+            steps: ['Resolve app alias', 'Focus existing window or launch', 'Confirm foreground PID']
+          };
+        }
+        if (/volume/.test(lower)) {
+          return {
+            path: 'Local Jev-2 System-1',
+            bars: [
+              { label: 'Choice: audio.set_volume', p: 0.89 },
+              { label: 'Score: arg_numeric', p: 0.92 },
+              { label: 'Noul: abstain', p: 0.07 }
+            ],
+            steps: ['Extract target volume', 'Apply OS sink level', 'Verify reported level']
+          };
+        }
+        if (/click\s+/.test(lower)) {
+          return {
+            path: 'Local Jev-2 System-1',
+            bars: [
+              { label: 'Choice: ui.invoke_a11y', p: 0.84 },
+              { label: 'Score: a11y_node_match', p: 0.81 },
+              { label: 'Noul: abstain', p: 0.11 }
+            ],
+            steps: ['Query AT-SPI2 / UIA tree', 'Match target button node', 'Invoke default action']
+          };
+        }
+        return {
+          path: 'Local Jev-2 System-1 (Clarify)',
+          bars: [
+            { label: 'Choice: tool.unknown', p: 0.24 },
+            { label: 'Score: top_candidate', p: 0.31 },
+            { label: 'Noul: abstain', p: 0.72 }
+          ],
+          steps: ['Hold execution gate', 'Request clarification', 'Await follow-up utterance']
+        };
+      }
+
+      function renderProbBars(bars) {
+        probBars.innerHTML = '';
+        bars.forEach(function (b) {
+          var row = document.createElement('div');
+          row.className = 'prob-row';
+          var lbl = document.createElement('span');
+          lbl.textContent = b.label;
+          var track = document.createElement('div');
+          track.className = 'prob-track';
+          var fill = document.createElement('div');
+          fill.className = 'prob-fill';
+          fill.style.width = Math.round(b.p * 100) + '%';
+          track.appendChild(fill);
+          var pct = document.createElement('span');
+          pct.className = 'prob-pct';
+          pct.textContent = b.p.toFixed(2);
+          row.appendChild(lbl);
+          row.appendChild(track);
+          row.appendChild(pct);
+          probBars.appendChild(row);
+        });
+      }
+
+      function renderSkydive() {
+        var total = skydive.steps.length;
+        var labelMap = {
+          running: 'Running step ' + Math.min(skydive.index + 1, total) + ' of ' + total,
+          paused: 'Paused at step ' + Math.min(skydive.index + 1, total),
+          done: 'Plan complete',
+          aborted: 'Aborted by user override'
+        };
+        skyStateEl.textContent = labelMap[skydive.status] || skydive.status;
+        skyStepsEl.innerHTML = '';
+        skydive.steps.forEach(function (s, idx) {
+          var li = document.createElement('li');
+          li.className = 'skydive-step';
+          if (s.state === 'active') li.classList.add('active');
+          if (s.state === 'done') li.classList.add('done');
+          if (s.state === 'skipped') li.classList.add('skipped');
+          if (s.state === 'aborted') li.classList.add('aborted');
+          var name = document.createElement('span');
+          name.textContent = (idx + 1) + '. ' + s.name;
+          var st = document.createElement('span');
+          st.textContent = s.state;
+          li.appendChild(name);
+          li.appendChild(st);
+          skyStepsEl.appendChild(li);
+        });
+      }
+
+      function runDemo() {
+        var cleaned = cleanupDictation(demoInput.value, cleanupToggle.checked);
+        var result = classify(cleaned);
+        demoPath.textContent = result.path;
+        demoCleaned.textContent = cleaned || '(empty)';
+        renderProbBars(result.bars);
+        skydive.status = 'running';
+        skydive.index = 0;
+        skydive.steps = result.steps.map(function (name, idx) {
+          return { name: name, state: idx === 0 ? 'active' : 'pending' };
+        });
+        renderSkydive();
+      }
+
+      demoRun.addEventListener('click', runDemo);
+      cleanupToggle.addEventListener('change', runDemo);
+      demoInput.addEventListener('keydown', function (ev) {
+        if (ev.key === 'Enter') {
+          ev.preventDefault();
+          runDemo();
+        }
+      });
+
+      document.querySelectorAll('.sample-btn').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          demoInput.value = btn.getAttribute('data-sample');
+          runDemo();
+        });
+      });
+
+      document.getElementById('sky-pause').addEventListener('click', function () {
+        if (skydive.status === 'running') {
+          skydive.status = 'paused';
+          renderSkydive();
+        }
+      });
+
+      document.getElementById('sky-resume').addEventListener('click', function () {
+        if (skydive.status === 'paused') {
+          skydive.status = 'running';
+          renderSkydive();
+        }
+      });
+
+      document.getElementById('sky-skip').addEventListener('click', function () {
+        if (skydive.status === 'aborted' || skydive.status === 'done') return;
+        skydive.steps[skydive.index].state = 'skipped';
+        skydive.index += 1;
+        if (skydive.index >= skydive.steps.length) {
+          skydive.status = 'done';
+        } else {
+          skydive.steps[skydive.index].state = 'active';
+          skydive.status = 'running';
+        }
+        renderSkydive();
+      });
+
+      document.getElementById('sky-abort').addEventListener('click', function () {
+        skydive.status = 'aborted';
+        skydive.steps.forEach(function (s, idx) {
+          if (idx >= skydive.index) s.state = 'aborted';
+        });
+        renderSkydive();
+      });
+
+      runDemo();
+
+      // Issue / feedback portal form
+      var form = document.getElementById('portal-form');
+      var dyn = document.getElementById('dynamic-fields');
+      var statusEl = document.getElementById('form-status');
+      var tabs = Array.prototype.slice.call(document.querySelectorAll('.tab-btn'));
+      var category = 'bug';
+      var loadedAt = Date.now();
+
+      var schemas = {
         bug: [
-          { name: 'component', label: 'Affected component', type: 'text', placeholder: 'pico-voice, pico-desktop, pico-decision...' },
+          { name: 'component', label: 'Affected component', type: 'text', placeholder: 'pico-voice, pico-desktop, pico-inference' },
           { name: 'version', label: 'Pico version / commit', type: 'text', placeholder: 'e.g. main' },
           { name: 'os_env', label: 'OS & hardware', type: 'text', placeholder: 'Windows 11 / Ubuntu 24.04' },
-          { name: 'audio_env', label: 'Audio / TTS backend', type: 'text', placeholder: 'WinRT / Piper / WASAPI / PulseAudio' },
+          { name: 'audio_env', label: 'Audio / TTS backend', type: 'text', placeholder: 'WASAPI / PipeWire / PulseAudio' },
           { name: 'description', label: 'Describe the bug *', type: 'textarea', required: true },
           { name: 'reproduce', label: 'Steps to reproduce', type: 'textarea' },
           { name: 'expected', label: 'Expected behaviour', type: 'textarea' },
           { name: 'actual', label: 'Actual behaviour', type: 'textarea' }
         ],
         feature: [
-          { name: 'component', label: 'Relevant component', type: 'text', placeholder: 'companion, tools, voice, decision' },
+          { name: 'component', label: 'Relevant component', type: 'text', placeholder: 'router, tools, voice, skydive' },
           { name: 'problem', label: 'Problem or use case *', type: 'textarea', required: true },
           { name: 'solution', label: 'Proposed solution *', type: 'textarea', required: true },
           { name: 'alternatives', label: 'Alternatives considered', type: 'textarea' }
@@ -586,7 +1559,7 @@ section.section{padding-block:clamp(76px,9vw,126px)}
           { name: 'ack', label: 'I confirm this contains no secrets, keys, or private credentials', type: 'checkbox', required: true }
         ],
         security: [
-          { name: 'component', label: 'Affected component *', type: 'text', required: true, placeholder: 'sandbox, ipc_server, fetch_web_content' },
+          { name: 'component', label: 'Affected component *', type: 'text', required: true, placeholder: 'sandbox, ipc_server, api/submit.js' },
           { name: 'reproducible', label: 'Reproducible?', type: 'text', placeholder: 'Yes / Intermittent' },
           { name: 'description', label: 'Vulnerability description *', type: 'textarea', required: true },
           { name: 'impact', label: 'Potential security impact', type: 'textarea' },
@@ -597,46 +1570,48 @@ section.section{padding-block:clamp(76px,9vw,126px)}
 
       function renderFields(cat) {
         dyn.innerHTML = '';
-        const list = schemas[cat] || schemas.bug;
-        const grid = document.createElement('div');
+        var list = schemas[cat] || schemas.bug;
+        var grid = document.createElement('div');
         grid.className = 'field-grid';
-        for (const f of list) {
+        list.forEach(function (f) {
           if (f.type === 'checkbox') {
-            const row = document.createElement('div');
+            var row = document.createElement('div');
             row.className = 'checkbox-row';
             row.style.gridColumn = '1 / -1';
-            const inp = document.createElement('input');
+            var inp = document.createElement('input');
             inp.type = 'checkbox';
             inp.id = 'fld_' + f.name;
             inp.dataset.fname = f.name;
             if (f.required) inp.required = true;
-            const lbl = document.createElement('label');
+            var lbl = document.createElement('label');
             lbl.htmlFor = inp.id;
             lbl.textContent = f.label;
             row.appendChild(inp);
             row.appendChild(lbl);
             grid.appendChild(row);
           } else {
-            const lbl = document.createElement('label');
-            lbl.className = 'field';
-            if (f.type === 'textarea') lbl.style.gridColumn = '1 / -1';
-            lbl.textContent = f.label;
-            const el = document.createElement(f.type === 'textarea' ? 'textarea' : 'input');
+            var fieldLbl = document.createElement('label');
+            fieldLbl.className = 'field';
+            if (f.type === 'textarea') fieldLbl.style.gridColumn = '1 / -1';
+            fieldLbl.textContent = f.label;
+            var el = document.createElement(f.type === 'textarea' ? 'textarea' : 'input');
             if (f.type !== 'textarea') el.type = 'text';
             el.dataset.fname = f.name;
             if (f.placeholder) el.placeholder = f.placeholder;
             if (f.required) el.required = true;
-            lbl.appendChild(el);
-            grid.appendChild(lbl);
+            fieldLbl.appendChild(el);
+            grid.appendChild(fieldLbl);
           }
-        }
+        });
         dyn.appendChild(grid);
       }
 
-      tabs.forEach(btn => {
-        btn.addEventListener('click', () => {
-          category = btn.dataset.cat;
-          tabs.forEach(t => t.setAttribute('aria-selected', t === btn ? 'true' : 'false'));
+      tabs.forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          category = btn.getAttribute('data-cat');
+          tabs.forEach(function (t) {
+            t.setAttribute('aria-selected', t === btn ? 'true' : 'false');
+          });
           statusEl.textContent = '';
           renderFields(category);
         });
@@ -644,34 +1619,55 @@ section.section{padding-block:clamp(76px,9vw,126px)}
 
       renderFields(category);
 
-      form.addEventListener('submit', async (ev) => {
+      form.addEventListener('submit', async function (ev) {
         ev.preventDefault();
         statusEl.className = 'form-status';
-        statusEl.textContent = 'Submitting...';
 
-        const fields = {};
-        dyn.querySelectorAll('[data-fname]').forEach(el => {
+        var requiredMissing = false;
+        dyn.querySelectorAll('[required]').forEach(function (el) {
+          if (el.type === 'checkbox' ? !el.checked : !el.value.trim()) {
+            requiredMissing = true;
+          }
+        });
+        var emailVal = document.getElementById('contact_email').value.trim();
+        var phoneVal = document.getElementById('contact_phone').value.trim();
+        if (requiredMissing) {
+          statusEl.className = 'form-status status-err';
+          statusEl.textContent = 'Please complete all required fields marked with *.';
+          return;
+        }
+        if (!emailVal && !phoneVal) {
+          statusEl.className = 'form-status status-err';
+          statusEl.textContent = 'Provide a contact email or phone number for follow-up.';
+          return;
+        }
+
+        statusEl.textContent = 'Submitting...';
+        var fields = {};
+        dyn.querySelectorAll('[data-fname]').forEach(function (el) {
           fields[el.dataset.fname] = el.type === 'checkbox' ? el.checked : el.value;
         });
 
-        const payload = {
-          category,
-          fields,
+        var payload = {
+          category: category,
+          fields: fields,
           website: form.website.value,
           _ts: loadedAt,
-          contact_email: document.getElementById('contact_email').value,
-          contact_phone: document.getElementById('contact_phone').value,
+          contact_email: emailVal,
+          contact_phone: phoneVal,
           contact_github: document.getElementById('contact_github').value,
           contact_github_public: document.getElementById('contact_github_public').checked
         };
 
         try {
-          const resp = await fetch('/api/submit', {
+          var resp = await fetch('/api/submit', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(payload)
           });
-          const data = await resp.json().catch(() => ({ ok: false, error: 'Non-JSON response' }));
+          var data = await resp.json().catch(function () {
+            return { ok: false, error: 'Non-JSON response' };
+          });
           if (!resp.ok || !data.ok) {
             statusEl.className = 'form-status status-err';
             statusEl.textContent = data.error || ('Submission failed (' + resp.status + ').');
@@ -689,6 +1685,5 @@ section.section{padding-block:clamp(76px,9vw,126px)}
       });
     })();
   </script>
-
 </body>
 </html>

@@ -13,6 +13,7 @@ use pico_core::error::Result;
 use pico_core::session::{ClarificationKind, ClarificationOption};
 use pico_core::traits::{CandidateAction, CandidateScore, DecisionModel};
 use pico_inference::ranking::{MultiFeatureRanker, RankingWeights};
+use pico_inference::system_one::{DecisionQuestion, SystemOneEngine, TypedDecision};
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, RwLock};
 use tracing::{debug, info};
@@ -47,6 +48,7 @@ pub struct DecisionEngine {
     classifier: IntentClassifier,
     index: Arc<RwLock<ToolIndex>>,
     ranker: Arc<RwLock<MultiFeatureRanker>>,
+    system_one: SystemOneEngine,
     config: Arc<RwLock<DecisionConfig>>,
     history_provider: Arc<RwLock<Option<Arc<dyn ToolHistoryProvider>>>>,
     memory_store: Arc<RwLock<Option<Arc<dyn MemoryStore>>>>,
@@ -72,6 +74,7 @@ impl DecisionEngine {
             classifier: IntentClassifier::new(),
             index: Arc::new(RwLock::new(ToolIndex::new())),
             ranker: Arc::new(RwLock::new(MultiFeatureRanker::new(initial_weights))),
+            system_one: SystemOneEngine::default(),
             config: Arc::new(RwLock::new(config)),
             history_provider: Arc::new(RwLock::new(None)),
             memory_store: Arc::new(RwLock::new(None)),
@@ -107,6 +110,16 @@ impl DecisionEngine {
     /// Gets current model weights.
     pub fn current_weights(&self) -> RankingWeights {
         self.ranker.read().unwrap().weights().clone()
+    }
+
+    /// Returns the active decision model version updated by checkpoint promotion.
+    pub fn current_version(&self) -> String {
+        self.model_version.read().unwrap().clone()
+    }
+
+    /// Evaluates a fast typed System-1 decision locally without LLM inference.
+    pub fn decide_system_one(&self, context: &str, question: &DecisionQuestion) -> TypedDecision {
+        self.system_one.decide(context, question)
     }
 
     /// Primary decision-making method evaluating user query into an actionable decision.
@@ -439,7 +452,7 @@ impl DecisionModel for DecisionEngine {
     }
 
     fn model_version(&self) -> &str {
-        "pico-decision-v1.0.0"
+        "pico-decision-v2.0.0"
     }
 
     async fn score_candidates(

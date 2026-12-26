@@ -137,7 +137,12 @@ impl ArtworkCache {
 
     pub fn get_or_decode(&mut self, raw_bytes: &[u8]) -> Option<&CachedArtwork> {
         let key = fnv1a_bytes(raw_bytes);
-        if !self.entries.contains_key(&key) {
+        if self.entries.contains_key(&key) {
+            if let Some(pos) = self.order.iter().position(|&k| k == key) {
+                self.order.remove(pos);
+            }
+            self.order.push_back(key);
+        } else {
             let decoded = decode_and_extract_palette(raw_bytes)?;
             while self.order.len() >= self.capacity {
                 if let Some(evicted) = self.order.pop_front() {
@@ -252,5 +257,39 @@ mod tests {
         assert!(contrast_ratio(p.text_secondary, p.bg_left) >= 4.5);
         assert!(contrast_ratio(p.text_primary, p.bg_right) >= 7.0);
         assert!(contrast_ratio(p.text_secondary, p.bg_right) >= 4.5);
+    }
+
+    fn make_solid_png(r: u8, g: u8, b: u8) -> Vec<u8> {
+        let img = image::RgbaImage::from_pixel(2, 2, image::Rgba([r, g, b, 255]));
+        let mut buf = Vec::new();
+        image::DynamicImage::ImageRgba8(img)
+            .write_to(&mut std::io::Cursor::new(&mut buf), image::ImageFormat::Png)
+            .unwrap();
+        buf
+    }
+
+    #[test]
+    fn test_artwork_cache_evicts_least_recently_used() {
+        let a = make_solid_png(220, 40, 40);
+        let b = make_solid_png(40, 220, 40);
+        let c = make_solid_png(40, 40, 220);
+
+        let key_a = fnv1a_bytes(&a);
+        let key_b = fnv1a_bytes(&b);
+        let key_c = fnv1a_bytes(&c);
+
+        let mut cache = ArtworkCache::new(2);
+        assert!(cache.get_or_decode(&a).is_some());
+        assert!(cache.get_or_decode(&b).is_some());
+        // Touch A so B becomes least recently used.
+        assert!(cache.get_or_decode(&a).is_some());
+        assert!(cache.get_or_decode(&c).is_some());
+
+        assert!(cache.entries.contains_key(&key_a));
+        assert!(cache.entries.contains_key(&key_c));
+        assert!(!cache.entries.contains_key(&key_b));
+        assert_eq!(cache.order.len(), 2);
+        assert_eq!(cache.order.front().copied(), Some(key_a));
+        assert_eq!(cache.order.back().copied(), Some(key_c));
     }
 }

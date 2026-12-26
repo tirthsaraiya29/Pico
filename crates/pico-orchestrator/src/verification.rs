@@ -176,10 +176,13 @@ impl ObjectiveVerifier {
                 let expected_content = arguments.get("content").and_then(|c| c.as_str());
 
                 let content_verified = if let Some(expected) = expected_content {
-                    if let Ok(actual) = tokio::fs::read_to_string(path).await {
-                        actual.contains(expected)
-                    } else {
-                        size > 0
+                    match tokio::fs::read_to_string(path).await {
+                        Ok(actual) => {
+                            let norm_actual = actual.replace("\r\n", "\n");
+                            let norm_expected = expected.replace("\r\n", "\n");
+                            norm_actual == norm_expected
+                        }
+                        Err(_) => false,
                     }
                 } else {
                     true
@@ -621,5 +624,40 @@ mod tests {
         .await;
         assert!(!ver.verified);
         assert_eq!(ver.details["path_missing"], serde_json::Value::Bool(true));
+    }
+
+    #[tokio::test]
+    async fn test_verify_file_write_rejects_stale_substring_and_binary_unreadable() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let test_file = temp_dir.path().join("stale_test.txt");
+        let path_str = test_file.to_str().unwrap();
+
+        tokio::fs::write(&test_file, "prefix Autonomous Pico Test suffix")
+            .await
+            .unwrap();
+        let args = serde_json::json!({ "path": path_str, "content": "Autonomous Pico Test" });
+        let res = ToolResult {
+            call_id: "stale".into(),
+            name: "write_file".into(),
+            content: serde_json::json!({ "status": "Wrote file" }),
+            error: None,
+            success: true,
+            execution_duration_ms: 1,
+        };
+        let ver = ObjectiveVerifier::verify_execution("write_file", &args, &res).await;
+        assert!(
+            !ver.verified,
+            "Extra stale content must not pass exact write verification"
+        );
+
+        // Non-UTF-8 bytes fail closed instead of succeeding on size > 0.
+        tokio::fs::write(&test_file, [0xffu8, 0xfeu8, 0x00u8, 0x01u8])
+            .await
+            .unwrap();
+        let ver_bin = ObjectiveVerifier::verify_execution("write_file", &args, &res).await;
+        assert!(
+            !ver_bin.verified,
+            "Unreadable UTF-8 content must fail closed"
+        );
     }
 }

@@ -852,7 +852,7 @@ fn theme_colors(palette: &HaloPalette) -> ThemeColors {
             card.b.saturating_sub(12),
         )
     };
-    let dark_txt = Rgb::new(14, 18, 22);
+    let dark_txt = Rgb::new(14, 18, 16);
     let light_txt = Rgb::new(248, 250, 252);
     let accent_fg = if contrast_ratio(accent, dark_txt) >= contrast_ratio(accent, light_txt) {
         dark_txt

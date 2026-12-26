@@ -90,23 +90,38 @@ impl DecisionCache {
         let mut g = self.inner.lock().expect("cache lock poisoned");
         if let Some((out, ts)) = g.1.get(key).cloned() {
             if now_ms.saturating_sub(ts) <= self.ttl_ms {
+                if let Some(pos) = g.0.iter().position(|k| k == key) {
+                    g.0.remove(pos);
+                }
+                g.0.push_back(key.to_string());
                 return Some(out);
             }
             g.1.remove(key);
+            if let Some(pos) = g.0.iter().position(|k| k == key) {
+                g.0.remove(pos);
+            }
         }
         None
     }
 
+    pub fn remove(&self, key: &str) {
+        let mut g = self.inner.lock().expect("cache lock poisoned");
+        g.1.remove(key);
+        if let Some(pos) = g.0.iter().position(|k| k == key) {
+            g.0.remove(pos);
+        }
+    }
+
     pub fn insert(&self, key: String, output: DecisionModelOutput, now_ms: i64) {
         let mut g = self.inner.lock().expect("cache lock poisoned");
-        if !g.1.contains_key(&key) {
-            if g.0.len() >= self.max_entries {
-                if let Some(oldest) = g.0.pop_front() {
-                    g.1.remove(&oldest);
-                }
+        if let Some(pos) = g.0.iter().position(|k| k == &key) {
+            g.0.remove(pos);
+        } else if g.0.len() >= self.max_entries {
+            if let Some(oldest) = g.0.pop_front() {
+                g.1.remove(&oldest);
             }
-            g.0.push_back(key.clone());
         }
+        g.0.push_back(key.clone());
         g.1.insert(key, (output, now_ms));
     }
 }
@@ -233,9 +248,21 @@ impl HybridDecisionOrchestrator {
         let mut last_err: Option<PicoError> = None;
 
         if let Some(cached) = self.cache.get(&resolved_utterance, now_ms) {
-            chosen_provider_id = Some("decision-cache".into());
-            decision_opt = Some(cached);
-        } else {
+            if validate_output_against_tools(
+                &cached,
+                &self.registered_tools,
+                budget.confidence_threshold,
+            )
+            .is_ok()
+            {
+                chosen_provider_id = Some("decision-cache".into());
+                decision_opt = Some(cached);
+            } else {
+                // Evict stale entry when tool catalog or confidence threshold changes.
+                self.cache.remove(&resolved_utterance);
+            }
+        }
+        if decision_opt.is_none() {
             for pid in provider_chain {
                 if cancel.is_cancelled() {
                     return Err(PicoError::Cancelled(
@@ -565,5 +592,124 @@ mod tests {
         let future_ms = (chrono::Utc::now().timestamp_millis() as u64) + 120_000;
         assert!(provider.unload_if_idle(future_ms, 60));
         assert!(!provider.is_loaded());
+    }
+
+    #[test]
+    fn decision_cache_refreshes_lru_order_on_hit_and_update() {
+        let cache = DecisionCache::new(8, 60);
+        let mk = |tool: &str| DecisionModelOutput {
+            selected_tool_id: Some(tool.into()),
+            arguments: serde_json::json!({}),
+            confidence: 0.9,
+            requires_clarification: false,
+            clarification_question: None,
+            escalate_to_reasoning: false,
+            token_usage: Default::default(),
+            latency_ms: 0,
+        };
+        for i in 0..8 {
+            cache.insert(format!("k{i}"), mk("t"), 1_000);
+        }
+        // Touch k0 so k1 becomes the least recently used entry.
+        assert!(cache.get("k0", 1_100).is_some());
+        cache.insert("k8".into(), mk("t"), 1_200);
+        assert!(cache.get("k0", 1_300).is_some());
+        assert!(cache.get("k1", 1_300).is_none());
+
+        // Re-inserting k2 should refresh its recency over k3.
+        cache.insert("k2".into(), mk("t2"), 1_400);
+        cache.insert("k9".into(), mk("t"), 1_500);
+        assert!(cache.get("k2", 1_600).is_some());
+        assert!(cache.get("k3", 1_600).is_none());
+    }
+
+    #[tokio::test]
+    async fn decision_cache_evicts_entry_when_tool_missing_or_threshold_tightens() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let mut orch = HybridDecisionOrchestrator::new(
+            PicoDeterministicRouter::default(),
+            FallbackPolicy {
+                primary_provider_id: "p".into(),
+                fallback_provider_ids: vec![],
+                escalate_on_low_confidence: false,
+            },
+        );
+        orch.register_tool(sample_tool("web.search"));
+        orch.register_provider(Arc::new(MockProvider {
+            id: "p".into(),
+            delay_ms: 0,
+            output: Some(DecisionModelOutput {
+                selected_tool_id: Some("web.search".into()),
+                arguments: serde_json::json!({ "query": "pico" }),
+                confidence: 0.72,
+                requires_clarification: false,
+                clarification_question: None,
+                escalate_to_reasoning: false,
+                token_usage: Default::default(),
+                latency_ms: 0,
+            }),
+            calls: calls.clone(),
+        }));
+
+        let q = "search the web for pico";
+        let loose = InferenceBudget {
+            confidence_threshold: 0.65,
+            ..Default::default()
+        };
+        let out1 = orch
+            .route(
+                q,
+                RoutingContext::default(),
+                loose,
+                CancellationHandle::new(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(out1.priority(), RoutePriority::LightweightDecisionModel);
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+        // Tighter threshold invalidates the cached 0.72 result and forces re-evaluation.
+        let strict = InferenceBudget {
+            confidence_threshold: 0.85,
+            ..Default::default()
+        };
+        let _ = orch
+            .route(
+                q,
+                RoutingContext::default(),
+                strict,
+                CancellationHandle::new(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+
+        // Removing the registered tool must also evict stale cache entries.
+        let now_ms = chrono::Utc::now().timestamp_millis();
+        let resolved = orch.context_resolver().resolve_references(q, now_ms);
+        orch.cache.insert(
+            resolved.clone(),
+            DecisionModelOutput {
+                selected_tool_id: Some("removed.tool".into()),
+                arguments: serde_json::json!({ "query": "pico" }),
+                confidence: 0.99,
+                requires_clarification: false,
+                clarification_question: None,
+                escalate_to_reasoning: false,
+                token_usage: Default::default(),
+                latency_ms: 0,
+            },
+            now_ms,
+        );
+        let _ = orch
+            .route(
+                q,
+                RoutingContext::default(),
+                loose,
+                CancellationHandle::new(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(calls.load(Ordering::SeqCst), 3);
     }
 }

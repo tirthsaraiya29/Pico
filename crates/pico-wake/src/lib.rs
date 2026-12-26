@@ -77,6 +77,7 @@ impl NoiseSuppressor {
 pub struct AcousticEchoCanceller {
     taps: Vec<f32>,
     weights: Vec<f32>,
+    head: usize,
     mu: f32,
 }
 
@@ -86,6 +87,7 @@ impl AcousticEchoCanceller {
         Self {
             taps: vec![0.0; len],
             weights: vec![0.0; len],
+            head: 0,
             mu: mu.clamp(0.01, 0.9),
         }
     }
@@ -96,20 +98,35 @@ impl AcousticEchoCanceller {
         let len = self.taps.len();
         for (idx, &m) in mic.iter().enumerate() {
             let r = far_end_ref.get(idx).copied().unwrap_or(0.0);
-            self.taps.rotate_right(1);
-            self.taps[0] = r;
+            self.head = if self.head == 0 {
+                len - 1
+            } else {
+                self.head - 1
+            };
+            self.taps[self.head] = r;
 
             let mut est = 0.0f32;
             let mut energy = 1e-6f32;
+            let mut tap_idx = self.head;
             for i in 0..len {
-                est += self.weights[i] * self.taps[i];
-                energy += self.taps[i] * self.taps[i];
+                let t = self.taps[tap_idx];
+                est += self.weights[i] * t;
+                energy += t * t;
+                tap_idx += 1;
+                if tap_idx == len {
+                    tap_idx = 0;
+                }
             }
 
             let err = (m - est).clamp(-1.0, 1.0);
             let step = self.mu * err / energy;
+            let mut tap_idx = self.head;
             for i in 0..len {
-                self.weights[i] = (self.weights[i] + step * self.taps[i]).clamp(-2.0, 2.0);
+                self.weights[i] = (self.weights[i] + step * self.taps[tap_idx]).clamp(-2.0, 2.0);
+                tap_idx += 1;
+                if tap_idx == len {
+                    tap_idx = 0;
+                }
             }
             out.push(err);
         }
@@ -125,18 +142,28 @@ pub struct VoicePrint {
 }
 
 impl VoicePrint {
+    const SAMPLE_RATE_HZ: f32 = 16_000.0;
+    const MIN_FREQ_HZ: f32 = 150.0;
+    const MAX_FREQ_HZ: f32 = 4_000.0;
+
     pub fn from_audio(speaker_id: impl Into<String>, samples: &[f32]) -> Result<Self> {
         if samples.len() < 64 {
             return Err(PicoError::Audio(
                 "Enrollment audio too short (minimum 64 samples)".into(),
             ));
         }
+        if compute_rms(samples) <= 1e-6 {
+            return Err(PicoError::Audio(
+                "Enrollment audio contains only silence".into(),
+            ));
+        }
+        // 8 log-spaced Goertzel DFT bins across speech band for time-shift invariant spectrum.
         let mut bands = [0.0f32; 8];
-        let chunk = (samples.len() / 8).max(1);
+        let ratio = Self::MAX_FREQ_HZ / Self::MIN_FREQ_HZ;
         for (b, slot) in bands.iter_mut().enumerate() {
-            let start = b * chunk;
-            let end = ((b + 1) * chunk).min(samples.len());
-            *slot = compute_rms(&samples[start..end]);
+            let freq = Self::MIN_FREQ_HZ * ratio.powf(b as f32 / 7.0);
+            let mag = goertzel_magnitude(samples, freq, Self::SAMPLE_RATE_HZ);
+            *slot = (1.0 + mag * 100.0).ln();
         }
         let norm: f32 = bands.iter().map(|v| v * v).sum::<f32>().sqrt();
         if norm <= 1e-6 {
@@ -161,6 +188,20 @@ impl VoicePrint {
             .sum::<f32>()
             .clamp(0.0, 1.0)
     }
+}
+
+fn goertzel_magnitude(samples: &[f32], freq_hz: f32, sample_rate_hz: f32) -> f32 {
+    let omega = 2.0 * std::f32::consts::PI * freq_hz / sample_rate_hz;
+    let coeff = 2.0 * omega.cos();
+    let mut s_prev = 0.0f32;
+    let mut s_prev2 = 0.0f32;
+    for &x in samples {
+        let s = x + coeff * s_prev - s_prev2;
+        s_prev2 = s_prev;
+        s_prev = s;
+    }
+    let power = (s_prev2 * s_prev2 + s_prev * s_prev - coeff * s_prev * s_prev2).max(0.0);
+    power.sqrt() / samples.len() as f32
 }
 
 /// Optional speaker verification layer using enrolled voiceprints.
@@ -280,7 +321,7 @@ pub struct PicoWakeFrontend {
 impl Default for PicoWakeFrontend {
     fn default() -> Self {
         Self {
-            aec: AcousticEchoCanceller::new(32, 0.25),
+            aec: AcousticEchoCanceller::new(256, 0.25),
             noise: NoiseSuppressor::default(),
             agc: AdaptiveGainControl::default(),
             guard: FalseActivationGuard::new(800, 1.5),
@@ -373,18 +414,27 @@ mod tests {
     #[test]
     fn speaker_enrollment_and_verification_distinguishes_profiles() {
         let mut verifier = SpeakerVerifier::new(0.85);
-        let mut enrolled_audio = vec![0.02f32; 256];
-        for s in &mut enrolled_audio[..64] {
-            *s = 0.5;
-        }
-        let vp = VoicePrint::from_audio("owner", &enrolled_audio).unwrap();
-        verifier.enroll(vp);
-        assert!(verifier.verify(&enrolled_audio).unwrap());
+        let low_freq = sine_wave(250.0, 1024);
+        let shifted_low_freq = sine_wave_with_phase(250.0, 1024, 1.37);
+        let high_freq = sine_wave(2800.0, 1024);
 
-        let mut other_audio = vec![0.02f32; 256];
-        for s in &mut other_audio[192..] {
-            *s = 0.5;
-        }
-        assert!(!verifier.verify(&other_audio).unwrap());
+        let vp = VoicePrint::from_audio("owner", &low_freq).unwrap();
+        verifier.enroll(vp);
+        assert!(verifier.verify(&low_freq).unwrap());
+        assert!(verifier.verify(&shifted_low_freq).unwrap());
+        assert!(!verifier.verify(&high_freq).unwrap());
+    }
+
+    fn sine_wave(freq_hz: f32, len: usize) -> Vec<f32> {
+        sine_wave_with_phase(freq_hz, len, 0.0)
+    }
+
+    fn sine_wave_with_phase(freq_hz: f32, len: usize, phase: f32) -> Vec<f32> {
+        (0..len)
+            .map(|i| {
+                let t = i as f32 / 16_000.0;
+                0.4 * (2.0 * std::f32::consts::PI * freq_hz * t + phase).sin()
+            })
+            .collect()
     }
 }
